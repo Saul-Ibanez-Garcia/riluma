@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install system multimedia tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+
+      - name: Install project, desktop and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[desktop,dev]"
+
+      - name: Compile Python modules
+        run: python -m compileall -q src tests tools
+
+      - name: Run tests
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: python -m pytest -q
+
+  macos:
+    name: macOS (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: Apple Silicon arm64
+          - runner: macos-15-intel
+            architecture: Intel x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install multimedia tools
+        run: brew install ffmpeg
+
+      - name: Install project, desktop and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[desktop,dev]"
+
+      - name: Compile Python modules
+        run: python -m compileall -q src tests tools
+
+      - name: Run tests
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: python -m pytest -q
+
+  macos-package:
+    name: macOS app bundle (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install multimedia tools
+        run: brew install ffmpeg
+
+      - name: Build native macOS app bundle
+        run: bash packaging/macos/build_macos.sh --no-ai
+
+      - name: Verify app bundle metadata and executable architecture
+        run: |
+          test -x dist/Riluma.app/Contents/MacOS/Riluma
+          plutil -lint dist/Riluma.app/Contents/Info.plist
+          file dist/Riluma.app/Contents/MacOS/Riluma
+          test -s dist/Riluma-0.1.0-macos-${{ matrix.architecture }}.zip
+
+      - name: Upload unsigned macOS build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Riluma-0.1.0-macos-${{ matrix.architecture }}-unsigned
+          path: dist/Riluma-0.1.0-macos-${{ matrix.architecture }}.zip
+          if-no-files-found: error

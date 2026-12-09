@@ -1,0 +1,73 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+*.egg-info/
+.eggs/
+.wheels/
+
+# Entornos y herramientas
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Construcción y distribución
+.build_env/
+.build_assets/
+build/
+dist/
+*.AppImage
+*.flatpak
+*.exe
+*.msi
+
+# Modelos y multimedia local
+models/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.aac
+*.srt
+*.ass
+*.vtt
+
+# Cachés y salidas locales
+.cache/
+output/
+outputs/
+exports/
+logs/
+*.log
+packaging/linux/cache/
+
+# Configuración local de editores
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Archivos de entrega que nunca deben formar parte del repositorio
+*.zip
+*.patch
+*.whl
+*.tar.gz
+*.tar.xz
+*.AppImage
+*.flatpak

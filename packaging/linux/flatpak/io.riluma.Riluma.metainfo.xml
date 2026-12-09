@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.riluma.Riluma</id>
+  <name>Riluma</name>
+  <summary>Editor audiovisual inteligente local</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>Riluma es un entorno local de edición audiovisual con herramientas de análisis, montaje, subtitulado y renderizado.</p>
+  </description>
+  <launchable type="desktop-id">io.riluma.Riluma.desktop</launchable>
+  <provides>
+    <binary>riluma</binary>
+  </provides>
+</component>

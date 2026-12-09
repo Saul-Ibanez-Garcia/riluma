@@ -1,0 +1,37 @@
+name: Reportar un error
+description: Informar de un comportamiento reproducible de Riluma.
+title: "[Error]: "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Riluma
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Sistema operativo y versión
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Pasos para reproducir
+      description: No adjuntes archivos multimedia privados ni credenciales.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamiento esperado
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Comportamiento observado y registros sanitizados
+    validations:
+      required: true

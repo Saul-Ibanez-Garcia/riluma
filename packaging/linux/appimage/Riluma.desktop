@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Riluma
+GenericName=Editor audiovisual
+Comment=Edición audiovisual inteligente local
+Exec=AppRun
+Icon=riluma
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+StartupWMClass=Riluma

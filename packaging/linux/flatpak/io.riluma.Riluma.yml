@@ -1,0 +1,37 @@
+app-id: io.riluma.Riluma
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: riluma
+branch: stable
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=pulseaudio
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+  - --filesystem=/media:ro
+  - --filesystem=/run/media:ro
+
+modules:
+  - name: riluma
+    buildsystem: simple
+    build-options:
+      # Construcción local. Las fuentes y los pesos se descargan durante el
+      # empaquetado. La aplicación sí recibe red para descargas opcionales
+      # que el usuario seleccione (p. ej., otros modelos Whisper).
+      # Para enviar a Flathub hay que generar fuentes pip fijadas y eliminar
+      # este acceso de red, siguiendo sus requisitos de compilación offline.
+      build-args:
+        - --share=network
+      env:
+        PIP_DISABLE_PIP_VERSION_CHECK: '1'
+        PIP_NO_INPUT: '1'
+    build-commands:
+      - bash packaging/linux/flatpak/build-app.sh
+    sources:
+      - type: dir
+        path: ../../..

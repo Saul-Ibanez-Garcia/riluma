@@ -1,0 +1,5 @@
+# Dependencias Python. FFmpeg/FFprobe se incorporan en las distribuciones oficiales de escritorio Linux.
+faster-whisper>=1.1.0
+Pillow>=10.0.0
+av>=14.0.0,<17.0.0
+

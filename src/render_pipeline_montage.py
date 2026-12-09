@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Planificación de montaje y transiciones para la exportación."""
+from __future__ import annotations
+
+from typing import Any
+
+from montage_planner import plan_unique_montage
+from render_pipeline_models import ExportProfile, MontagePreparation, SourceAnalysis
+from transition_engine import (
+    align_montage_cuts_to_audio, analyze_narration, plan_automatic_transitions, recommend_shot_duration,
+)
+
+
+def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, Any]:
+    """Retiene métricas de montaje sin rutas ni contenido de narración."""
+    import math
+    import statistics
+
+    items = [item for item in montage_plan if isinstance(item, dict)]
+    semantic = []
+    margins = []
+    selection_scores = []
+    visual_tiebreak_count = 0
+    opening_hook_tiebreak_count = 0
+    takes = []
+    source_counts: dict[str, int] = {}
+    for item in items:
+        try:
+            take = float(item.get("take", 0.0))
+            if math.isfinite(take) and take > 0:
+                takes.append(take)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        path = item.get("path")
+        if path is not None:
+            key = str(path).casefold()
+            source_counts[key] = source_counts.get(key, 0) + 1
+        score = item.get("semantic_match_score")
+        if score is not None:
+            try:
+                value = float(score)
+                if math.isfinite(value):
+                    semantic.append(value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        margin = item.get("semantic_match_margin")
+        if margin is not None:
+            try:
+                value = float(margin)
+                if math.isfinite(value):
+                    margins.append(value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        selection_score = item.get("semantic_selection_score")
+        if selection_score is not None:
+            try:
+                value = float(selection_score)
+                if math.isfinite(value):
+                    selection_scores.append(value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        selection_mode = item.get("semantic_selection_mode")
+        if selection_mode == "visual_quality_tiebreak":
+            visual_tiebreak_count += 1
+        elif selection_mode == "opening_visual_hook_tiebreak":
+            opening_hook_tiebreak_count += 1
+    return {
+        "scene_count": len(items),
+        "semantic_scene_count": len(semantic),
+        "mean_semantic_match": round(statistics.fmean(semantic), 5) if semantic else None,
+        "low_confidence_scene_count": sum(1 for value in margins if value < 0.015),
+        "mean_selection_score": round(statistics.fmean(selection_scores), 5) if selection_scores else None,
+        "visual_tiebreak_scene_count": visual_tiebreak_count,
+        "opening_hook_tiebreak_scene_count": opening_hook_tiebreak_count,
+        "reused_source_count": sum(1 for count in source_counts.values() if count > 1),
+        "mean_shot_seconds": round(statistics.fmean(takes), 3) if takes else None,
+    }
+
+
+def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
+                    profile: ExportProfile, log, cancel_event=None) -> MontagePreparation:
+    framing = settings.get("framing", "Rellenar y recortar")
+    automatic_transitions = bool(settings.get("auto_transitions", True)) and source.duration > 0.6
+    narration_profile = analyze_narration(source.narration_words, source.duration)
+    shot_duration = recommend_shot_duration(
+        narration_profile, float(settings.get("shot_duration", 4.0)), source.music_beats
+    )
+    log(f"Ritmo visual automático: duración media objetivo de {shot_duration:.2f} s por plano, adaptada a la narración.")
+
+    montage_plan, _transition_duration, _raw_total, _shortfall = plan_unique_montage(
+        source.valid_clips,
+        source.duration,
+        automatic_transitions,
+        framing,
+        log,
+        width=profile.width,
+        height=profile.height,
+        fps=profile.fps,
+        manual_order=bool(settings.get("manual_order", False)),
+        trim_ranges=settings.get("clip_trim_ranges", {}),
+        semantic_words=source.narration_words
+        if str(settings.get("montage_order", "")) == "Semántico (CLIP local)" else None,
+        semantic_prompt=str(settings.get("semantic_prompt", "")),
+        semantic_model_path=str(settings.get("semantic_model_path", "")),
+        cancel_event=cancel_event,
+        shot_duration=shot_duration,
+        semantic_fallback=bool(settings.get("_autodirector_requested", False)),
+    )
+    settings["_riluma_editorial_plan"] = _summarize_editorial_plan(montage_plan)
+
+    if automatic_transitions and len(montage_plan) > 1:
+        alignment = align_montage_cuts_to_audio(
+            montage_plan, source.narration_words, source.music_beats, profile.fps, log,
+        )
+        rhythm = alignment.get("rhythm", {}) if isinstance(alignment, dict) else {}
+        if isinstance(rhythm, dict):
+            settings["_riluma_music_rhythm"] = {
+                "status": str(rhythm.get("status", "insufficient_data")),
+                "estimated_bpm": rhythm.get("estimated_bpm"),
+                "confidence": float(rhythm.get("confidence", 0.0) or 0.0),
+                "beat_count": int(rhythm.get("beat_count", 0) or 0),
+            }
+        music_sync = alignment.get("music_sync", {}) if isinstance(alignment, dict) else {}
+        if isinstance(music_sync, dict):
+            settings["_riluma_music_sync"] = {
+                "status": str(music_sync.get("status", "not_available")),
+                "measured_cut_count": int(music_sync.get("measured_cut_count", 0) or 0),
+                "mean_error_before_seconds": music_sync.get("mean_error_before_seconds"),
+                "mean_error_after_seconds": music_sync.get("mean_error_after_seconds"),
+                "aligned_cut_count": int(music_sync.get("aligned_cut_count", 0) or 0),
+            }
+
+    automatic_plan = plan_automatic_transitions(
+        montage_plan,
+        source.narration_words,
+        source.music,
+        source.duration,
+        profile.fps,
+        log,
+        cancel_event=cancel_event,
+        music_beats=source.music_beats,
+        subject_tracking=bool(settings.get("_autodirector_requested") or settings.get("_autodirector_active")),
+        subject_model_path=settings.get("subject_model_path"),
+    ) if automatic_transitions else {"transitions": [], "clips": []}
+
+    settings["_automatic_transition_summary"] = dict(automatic_plan.get("counts", {}))
+    from action_story_director import summarize_action_continuity
+    settings["_riluma_action_continuity"] = summarize_action_continuity(
+        automatic_plan.get("transitions", [])
+    )
+    if isinstance(automatic_plan.get("music_rhythm"), dict):
+        rhythm = automatic_plan["music_rhythm"]
+        settings["_riluma_music_rhythm"] = {
+            "status": str(rhythm.get("status", "insufficient_data")),
+            "estimated_bpm": rhythm.get("estimated_bpm"),
+            "confidence": float(rhythm.get("confidence", 0.0) or 0.0),
+            "beat_count": int(rhythm.get("beat_count", 0) or 0),
+        }
+    return MontagePreparation(
+        montage_plan=montage_plan,
+        transition_plan=automatic_plan.get("transitions", []),
+        clip_effects=automatic_plan.get("clips", []),
+    )

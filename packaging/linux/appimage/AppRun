@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+set -eu
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export RILUMA_REQUIRE_BUNDLED_MEDIA=1
+BUNDLE_LIB="$HERE/usr/lib/riluma/_internal"
+if [ -d "$BUNDLE_LIB" ]; then
+  # PyTorch and PyAV keep native libraries in dedicated subdirectories.
+  # Keep both visible at runtime, including for PyTorch helper executables.
+  export LD_LIBRARY_PATH="$BUNDLE_LIB/torch/lib:$BUNDLE_LIB/av.libs:$BUNDLE_LIB:$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+export QT_PLUGIN_PATH="$BUNDLE_LIB/PySide6/Qt/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+exec "$HERE/usr/lib/riluma/Riluma" "$@"

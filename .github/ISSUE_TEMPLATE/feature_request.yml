@@ -1,0 +1,31 @@
+name: Proponer una mejora
+description: Proponer una mejora concreta para Riluma.
+title: "[Mejora]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema o necesidad
+      description: Describe qué limitación encuentras y en qué flujo aparece.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Solución propuesta
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+    validations:
+      required: false
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibilidad, rendimiento y licencias
+      description: Indica si afecta a proyectos existentes, modelos, dependencias o distribución.
+    validations:
+      required: false

@@ -1,0 +1,507 @@
+from __future__ import annotations
+
+import pytest
+
+import transition_engine as transitions
+
+
+def _descriptor(focus_x: float, motion_x: float = 0.0) -> dict:
+    frame = {
+        "red": 0.4, "green": 0.5, "blue": 0.6,
+        "brightness": 0.5, "edge_density": 0.2,
+        "focus_x": focus_x, "focus_y": 0.5,
+    }
+    return {
+        **frame,
+        "start": dict(frame),
+        "end": dict(frame),
+        "motion_x": motion_x,
+        "motion_y": 0.0,
+        "motion_strength": abs(motion_x),
+        "scene_cut_count": 0,
+    }
+
+
+def test_transition_direction_uses_motion_when_focus_shift_is_negligible() -> None:
+    direction, filter_name = transitions._transition_direction_and_filter(
+        "whip_pan",
+        {"motion_x": 0.12},
+        {"motion_x": 0.08},
+        {"focus_x": 0.5},
+        {"focus_x": 0.51},
+        transitions._TRANSITIONS["whip_pan"],
+    )
+    assert direction == "left"
+    assert filter_name == "smoothleft"
+
+
+def test_automatic_transition_plan_creates_one_transition_per_boundary(monkeypatch) -> None:
+    monkeypatch.setattr(transitions, "find_ffmpeg", lambda: "/usr/bin/ffmpeg")
+    descriptors = [_descriptor(0.25), _descriptor(0.7, -0.15), _descriptor(0.4, 0.1)]
+    plan = [
+        {"path": f"clip-{index}.mp4", "take": 4.0}
+        for index in range(3)
+    ]
+    logs: list[str] = []
+
+    result = transitions.plan_automatic_transitions(
+        plan,
+        narration_words=[],
+        music_path=None,
+        duration=10.0,
+        fps=30,
+        log=logs.append,
+        music_beats=[],
+        descriptor_fn=lambda item, *_args: descriptors[int(item["path"].split("-")[1].split(".")[0])],
+    )
+
+    assert len(result["transitions"]) == 2
+    assert len(result["clips"]) == 3
+    assert sum(result["counts"].values()) == 2
+    assert result["music_beats"] == []
+    assert all(item["duration"] > 0 for item in result["transitions"])
+    assert result["transitions"][0]["type"] != result["transitions"][1]["type"]
+    assert any("transiciones seleccionadas" in item for item in logs)
+
+
+def test_automatic_transition_plan_handles_empty_montage() -> None:
+    result = transitions.plan_automatic_transitions(
+        [], [], None, 5.0, 30, lambda _message: None, music_beats=[],
+    )
+    assert result["transitions"] == []
+    assert result["clips"] == []
+    assert result["music_beats"] == []
+    assert result["narration"]["events"] == []
+
+
+def test_subject_tracker_receives_motion_profile_for_adaptive_sampling(monkeypatch) -> None:
+    monkeypatch.setattr(transitions, "find_ffmpeg", lambda: "/usr/bin/ffmpeg")
+    captured = {}
+    plan = [{"path": "fast.mp4", "take": 4.0}]
+
+    def tracker(tracking_plan, _log, _cancel, **_kwargs):
+        captured["plan"] = tracking_plan
+        return [None] * len(tracking_plan)
+
+    result = transitions.plan_automatic_transitions(
+        plan,
+        narration_words=[],
+        music_path=None,
+        duration=4.0,
+        fps=30,
+        log=lambda _message: None,
+        music_beats=[],
+        descriptor_fn=lambda _item, *_args: {
+            **_descriptor(0.5, 0.72),
+            "motion_strength": 0.72,
+            "motion_energy": 0.51,
+            "start_motion_strength": 0.22,
+            "end_motion_strength": 0.83,
+        },
+        subject_tracking=True,
+        subject_tracker_fn=tracker,
+    )
+    assert captured["plan"][0]["motion_strength"] == pytest.approx(0.72)
+    assert captured["plan"][0]["motion_energy"] == pytest.approx(0.51)
+    assert captured["plan"][0]["end_motion_strength"] == pytest.approx(0.83)
+    assert result["subject_tracks"] == [None]
+
+
+def test_narration_analysis_extracts_revelations_phrases_pauses_and_emphasis() -> None:
+    result = transitions.analyze_narration([
+        {"start": 0.0, "end": 0.2, "word": "¡ATENCIÓN!"},
+        {"start": 0.8, "end": 1.0, "word": "descubre"},
+        {"start": 1.1, "end": 1.4, "word": "el secreto."},
+        None,
+        {"start": "bad", "end": 4, "word": "omitida"},
+    ], 5.0)
+    kinds = {item["kind"] for item in result["events"]}
+    assert {"spoken_emphasis", "revelation", "sentence_end", "pause"} <= kinds
+    assert result["word_count"] == 3
+    assert result["duration"] == 5.0
+    assert result["revelations"] == [0.8]
+
+
+def test_shot_duration_is_bounded_and_responds_to_narration_and_beats() -> None:
+    assert 2.0 <= transitions.recommend_shot_duration({"word_count": 0}) <= 6.2
+    fast_narration = {
+        "word_count": 80, "words_per_second": 4.0,
+        "phrase_ends": [1, 2, 3, 4], "active_span": 20,
+    }
+    result = transitions.recommend_shot_duration(fast_narration, 20, [index * 0.5 for index in range(12)])
+    assert 2.0 <= result <= 6.2
+
+
+def test_frame_descriptor_rejects_invalid_input_and_describes_uniform_frame() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="Fotograma incompleto"):
+        transitions._describe_frame(b"short")
+    frame = bytes((120, 120, 120)) * (transitions._FRAME_WIDTH * transitions._FRAME_HEIGHT)
+    descriptor = transitions._describe_frame(frame)
+    assert descriptor["brightness"] == pytest.approx(120 / 255, abs=0.01)
+    assert descriptor["contrast"] == pytest.approx(0.0, abs=0.001)
+    assert descriptor["focus_x"] == pytest.approx(0.5, abs=0.01)
+    assert descriptor["focus_y"] == pytest.approx(0.5, abs=0.01)
+
+
+def test_video_segment_uses_cache_and_falls_back_on_decode_failure(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    import transition_engine as engine
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    frame = bytes((30, 90, 180)) * (engine._FRAME_WIDTH * engine._FRAME_HEIGHT)
+    payload = frame * 3
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
+
+    monkeypatch.setattr(engine.subprocess, "run", run)
+    monkeypatch.setattr(engine, "_detect_scene_boundaries", lambda *_args, **_kwargs: [0.5, 1.0])
+    engine._DESCRIPTOR_CACHE.clear()
+    item = {"path": str(video), "start": 0.0, "take": 3.0, "source_duration": 5.0}
+    first = engine._analyze_video_segment(item, "/usr/bin/ffmpeg", lambda _message: None)
+    second = engine._analyze_video_segment(item, "/usr/bin/ffmpeg", lambda _message: None)
+    assert first["sample_count"] == 3
+    assert first["scene_cut_count"] == 2
+    assert second == first
+    assert len(calls) == 1
+
+    engine._DESCRIPTOR_CACHE.clear()
+    logs = []
+    monkeypatch.setattr(engine.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"decoder error"))
+    fallback = engine._analyze_video_segment(item, "/usr/bin/ffmpeg", logs.append)
+    assert fallback["sample_count"] == 1
+    assert any("análisis visual simplificado" in message for message in logs)
+
+
+
+def test_frame_motion_energy_distinguishes_static_and_changed_frames() -> None:
+    static = bytes((80, 100, 120)) * (transitions._FRAME_WIDTH * transitions._FRAME_HEIGHT)
+    changed = bytes((230, 30, 10)) * (transitions._FRAME_WIDTH * transitions._FRAME_HEIGHT)
+
+    assert transitions._frame_motion_energy(static, static) == 0.0
+    assert transitions._frame_motion_energy(static, changed) > 0.3
+
+
+def test_boundary_motion_reduces_flash_glitch_and_whip_effects() -> None:
+    scores = {
+        "jump_cut": 0.2, "zoom_punch": 0.3, "whip_pan": 0.9,
+        "flash_cut": 0.8, "match_cut": 0.2, "object_wipe": 0.4,
+        "glitch": 0.7, "speed_ramp": 0.8,
+    }
+
+    calm = transitions._adjust_transition_scores_for_boundary_motion(scores, 0.0, 0.0)
+    active = transitions._adjust_transition_scores_for_boundary_motion(scores, 0.9, 0.0)
+
+    assert calm == scores
+    assert active["flash_cut"] < scores["flash_cut"]
+    assert active["glitch"] < scores["glitch"]
+    assert active["whip_pan"] < scores["whip_pan"]
+    assert active["jump_cut"] > scores["jump_cut"]
+
+
+def test_clip_effects_track_saliency_around_semantic_focus() -> None:
+    plan = [{"semantic_focus": {"x": 0.5, "y": 0.5, "source": "clip_region"}}]
+    descriptor = {
+        "focus_x": 0.5, "focus_y": 0.5, "motion_strength": 0.1, "motion_energy": 0.05,
+        "start": {"focus_x": 0.2, "focus_y": 0.4},
+        "end": {"focus_x": 0.8, "focus_y": 0.6},
+    }
+    result = transitions._build_clip_effects(plan, [descriptor], [])[0]
+
+    assert result["focus_x"] < 0.5 < result["focus_x_end"]
+    assert result["focus_y"] < result["focus_y_end"]
+    assert result["focus_source"] == "clip_region"
+
+def test_music_beat_analysis_handles_missing_tools_errors_and_pulses(tmp_path, monkeypatch) -> None:
+    from array import array
+    from types import SimpleNamespace
+    import transition_engine as engine
+    import pytest
+
+    assert engine.analyze_music_beats(None, 10, lambda _message: None) == []
+    assert engine.analyze_music_beats(tmp_path / "missing.wav", 10, lambda _message: None, ffmpeg="ffmpeg") == []
+    music = tmp_path / "music.wav"
+    music.write_bytes(b"audio")
+    assert engine.analyze_music_beats(music, 0.2, lambda _message: None, ffmpeg="ffmpeg") == []
+    monkeypatch.setattr(engine, "_check_cancel", lambda _event: None)
+    monkeypatch.setattr(engine.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b""))
+    assert engine.analyze_music_beats(music, 4.0, lambda _message: None, ffmpeg="ffmpeg") == []
+
+    sample_rate = 4000
+    window = int(sample_rate * 0.09)
+    samples = array("h", [0] * (window * 45))
+    for index in range(3, len(samples) // window, 5):
+        start = index * window
+        for position in range(start, min(len(samples), start + window)):
+            samples[position] = 20000
+    monkeypatch.setattr(engine.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=samples.tobytes(), stderr=b""))
+    logs = []
+    beats = engine.analyze_music_beats(music, 4.0, logs.append, ffmpeg="ffmpeg")
+    assert beats
+    assert all(right - left >= 0.24 for left, right in zip(beats, beats[1:]))
+    assert "ataques rítmicos" in logs[-1]
+
+    monkeypatch.setattr(engine.subprocess, "run", lambda *_args, **_kwargs: (_ for _ in ()).throw(engine.subprocess.TimeoutExpired("ffmpeg", 10)))
+    assert engine.analyze_music_beats(music, 4.0, logs.append, ffmpeg="ffmpeg") == []
+    assert any("no se pudo analizar el ritmo" in message for message in logs)
+
+
+def test_transition_graph_and_clip_filters_cover_single_and_multiple_segments() -> None:
+    import pytest
+
+    graph, duration = transitions.build_transition_graph([2.0], [])
+    assert graph == "[0:v]format=yuv420p[vout]"
+    assert duration == 2.0
+    with pytest.raises(ValueError, match="exactamente una transición"):
+        transitions.build_transition_graph([2.0, 2.0], [])
+    graph, duration = transitions.build_transition_graph(
+        [3.0, 4.0], [{"duration": 0.5, "ffmpeg_transition": "fade"}],
+    )
+    assert "xfade=transition=fade" in graph
+    assert duration == 6.5
+
+    assert transitions.build_clip_effect_filter({}, 2.0, 360, 640, 30) == "trim=duration=2.0000,setpts=PTS-STARTPTS"
+    speed_glitch = transitions.build_clip_effect_filter(
+        {"speed_ramp": True, "camera_motion": "pan_left", "glitch_entry": True, "intensity": 0.7},
+        3.0, 360, 640, 30,
+    )
+    assert "setpts=" in speed_glitch and "zoompan" in speed_glitch and "noise=" in speed_glitch
+    assert "trim=duration=3.0000" in speed_glitch
+
+
+def test_transition_selection_and_reasoning_avoid_repetition() -> None:
+    scores = {key: 1.0 for key in transitions._TRANSITIONS}
+    selected = transitions._select_effect(scores, [("glitch", 1.0)], 2.0)
+    assert selected != "glitch"
+    reason = transitions._transition_reason(
+        "match_cut", {"kind": "revelation"}, {"strength": 0.7}, 0.9, 0.1,
+    )
+    assert "revelación" in reason
+    assert "ataque musical" in reason
+    assert "continuidad" in reason
+
+
+def test_transition_plan_uses_fallback_descriptors_without_ffmpeg(monkeypatch) -> None:
+    monkeypatch.setattr(transitions, "find_ffmpeg", lambda: None)
+    log_messages = []
+    result = transitions.plan_automatic_transitions(
+        [{"path": "one.mp4", "take": 4.0}, {"path": "two.mp4", "take": 5.0}],
+        [{"start": 1.0, "end": 1.2, "word": "descubre"}], None, 9.0, 30,
+        log_messages.append, music_beats=[2.0],
+    )
+    assert len(result["transitions"]) == 1
+    assert len(result["clips"]) == 2
+    assert result["music_beats"] == [2.0]
+    assert any("transiciones seleccionadas" in message for message in log_messages)
+
+
+def test_reused_source_segments_get_a_short_continuity_cut(tmp_path) -> None:
+    source = tmp_path / "same-source.mp4"
+    plan = [
+        {"path": source, "start": 0.0, "take": 4.25},
+        {"path": source, "start": 4.0, "take": 4.0},
+    ]
+    descriptors = [_descriptor(0.5), _descriptor(0.52)]
+
+    transition, _center = transitions._build_transition_record(
+        0, plan, descriptors,
+        transitions.analyze_narration([], 8.0), [], [], 4.0, 30,
+    )
+
+    assert transition["type"] == "jump_cut"
+    assert transition["same_source"] is True
+    assert transition["duration"] <= 0.05
+    assert "misma fuente" in transition["reason"]
+
+
+def test_automatic_plan_integrates_subject_tracker_when_enabled(monkeypatch) -> None:
+    monkeypatch.setattr(transitions, "find_ffmpeg", lambda: "/usr/bin/ffmpeg")
+    descriptor = _descriptor(0.5)
+    calls = []
+
+    def tracker(plan, log, cancel_event, *, model_dir, ffmpeg):
+        calls.append((len(plan), model_dir, ffmpeg))
+        return [{"start": (0.2, 0.5), "middle": (0.5, 0.5), "end": (0.8, 0.5),
+                 "label": "person", "confidence": 0.9} for _ in plan]
+
+    result = transitions.plan_automatic_transitions(
+        [{"path": "clip.mp4", "take": 3.0}], [], None, 3.0, 30,
+        lambda _message: None, music_beats=[], descriptor_fn=lambda *_args: descriptor,
+        subject_tracking=True, subject_model_path="/models/yolos", subject_tracker_fn=tracker,
+    )
+
+    assert calls == [(1, "/models/yolos", "/usr/bin/ffmpeg")]
+    assert result["clips"][0]["tracked_subject"] == "person"
+    assert result["clips"][0]["focus_source"] == "yolos:person"
+
+
+def test_directional_continuity_distinguishes_aligned_and_opposed_motion() -> None:
+    aligned = transitions._directional_continuity(
+        {"motion_x": 0.2, "motion_y": 0.1},
+        {"motion_x": 0.3, "motion_y": 0.15},
+    )
+    opposed = transitions._directional_continuity(
+        {"motion_x": 0.2, "motion_y": 0.0},
+        {"motion_x": -0.2, "motion_y": 0.0},
+    )
+    unknown = transitions._directional_continuity(
+        {"motion_x": 0.0, "motion_y": 0.0},
+        {"motion_x": 0.3, "motion_y": 0.0},
+    )
+    assert aligned == pytest.approx(1.0)
+    assert opposed == pytest.approx(0.0)
+    assert unknown == pytest.approx(0.5)
+
+
+def test_directional_continuity_biases_toward_clean_match_cuts() -> None:
+    scores = {
+        "jump_cut": 0.2, "zoom_punch": 0.3, "whip_pan": 0.8,
+        "flash_cut": 0.6, "match_cut": 0.2, "object_wipe": 0.4,
+        "glitch": 0.7, "speed_ramp": 0.5,
+    }
+    aligned = transitions._adjust_scores_for_directional_continuity(scores, 1.0)
+    opposed = transitions._adjust_scores_for_directional_continuity(scores, 0.0)
+    assert aligned["match_cut"] > scores["match_cut"]
+    assert aligned["glitch"] < scores["glitch"]
+    assert opposed["jump_cut"] > scores["jump_cut"]
+    assert opposed["whip_pan"] < scores["whip_pan"]
+
+
+def test_montage_cut_alignment_moves_boundary_to_sentence_end_and_preserves_total() -> None:
+    plan = [
+        {"path": "/media/first.mp4", "start": 0.0, "take": 2.0, "source_duration": 4.0, "trim_end": 4.0},
+        {"path": "/media/second.mp4", "start": 0.0, "take": 3.0, "source_duration": 5.0, "trim_end": 5.0},
+    ]
+    original_total = sum(item["take"] for item in plan)
+    result = transitions.align_montage_cuts_to_audio(
+        plan,
+        [{"start": 1.75, "end": 2.0, "word": "termina."}],
+        [], 30, lambda _message: None,
+    )
+    assert result["adjusted"] == 1
+    assert plan[0]["take"] > 2.0
+    assert plan[1]["take"] < 3.0
+    assert sum(item["take"] for item in plan) == pytest.approx(original_total)
+
+
+def test_montage_cut_alignment_uses_music_beat_when_no_speech_event_is_near() -> None:
+    plan = [
+        {"path": "/media/first.mp4", "start": 0.0, "take": 2.0, "source_duration": 4.0, "trim_end": 4.0},
+        {"path": "/media/second.mp4", "start": 0.0, "take": 3.0, "source_duration": 5.0, "trim_end": 5.0},
+    ]
+    result = transitions.align_montage_cuts_to_audio(
+        plan, [], [2.0], 30, lambda _message: None,
+    )
+    assert result["adjusted"] == 1
+    assert plan[0]["take"] > 2.0
+    assert plan[1]["take"] < 3.0
+
+
+def test_montage_cut_alignment_skips_same_source_and_unsafe_extensions() -> None:
+    same_source = [
+        {"path": "/media/same.mp4", "start": 0.0, "take": 2.0, "source_duration": 5.0, "trim_end": 5.0},
+        {"path": "/media/same.mp4", "start": 2.0, "take": 2.0, "source_duration": 5.0, "trim_end": 5.0},
+    ]
+    result = transitions.align_montage_cuts_to_audio(
+        same_source, [{"start": 1.75, "end": 2.0, "word": "termina."}], [], 30,
+        lambda _message: None,
+    )
+    assert result["adjusted"] == 0
+    assert same_source[0]["take"] == 2.0
+    assert same_source[1]["take"] == 2.0
+
+    no_room = [
+        {"path": "/media/first.mp4", "start": 0.0, "take": 2.0, "source_duration": 2.0, "trim_end": 2.0},
+        {"path": "/media/second.mp4", "start": 0.0, "take": 3.0, "source_duration": 3.0, "trim_end": 3.0},
+    ]
+    result = transitions.align_montage_cuts_to_audio(
+        no_room, [{"start": 1.75, "end": 2.0, "word": "termina."}], [], 30,
+        lambda _message: None,
+    )
+    assert result["adjusted"] == 0
+
+
+def test_clip_effects_include_conservative_cinematic_color_matching() -> None:
+    plan = [{"path": "dark.mp4"}, {"path": "normal.mp4"}, {"path": "normal2.mp4"}]
+    descriptors = [
+        {"brightness": 0.22, "contrast": 0.10, "saturation": 0.12, "sample_count": 3,
+         "focus_x": 0.5, "focus_y": 0.5},
+        {"brightness": 0.49, "contrast": 0.22, "saturation": 0.34, "sample_count": 3,
+         "focus_x": 0.5, "focus_y": 0.5},
+        {"brightness": 0.50, "contrast": 0.23, "saturation": 0.35, "sample_count": 3,
+         "focus_x": 0.5, "focus_y": 0.5},
+    ]
+    effects = transitions._build_clip_effects(plan, descriptors, [{"type": "jump_cut", "intensity": 0.2}, {"type": "jump_cut", "intensity": 0.2}])
+    assert len(effects) == 3
+    assert effects[0]["color_grade"]["matched"] is True
+    assert effects[0]["color_grade"]["brightness"] > 0
+    assert effects[1]["color_grade"]["matched"] is False
+
+
+def test_action_continuity_annotation_softens_flashy_transition_on_direction_change():
+    from transition_engine import _annotate_action_continuity
+
+    transitions = [{
+        "type": "flash_cut", "intensity": 0.9,
+        "reason": "transición por cambio visual",
+    }]
+    tracks = [
+        {"action_story": {"direction": "right", "confidence": 0.9, "subject_category": "person"}},
+        {"action_story": {"direction": "left", "confidence": 0.9, "subject_category": "person"}},
+    ]
+    result = _annotate_action_continuity(transitions, tracks)
+    assert result[0]["action_continuity"] == "direction_change"
+    assert result[0]["intensity"] == 0.56
+    assert "cambio de dirección" in result[0]["reason"]
+
+
+def test_action_continuity_preserves_transition_on_matching_motion():
+    from transition_engine import _annotate_action_continuity
+
+    transitions = [{"type": "whip_pan", "intensity": 0.8, "reason": "movimiento"}]
+    tracks = [
+        {"action_story": {"direction": "right", "confidence": 0.9, "subject_category": "car"}},
+        {"action_story": {"direction": "right", "confidence": 0.8, "subject_category": "car"}},
+    ]
+    result = _annotate_action_continuity(transitions, tracks)
+    assert result[0]["action_continuity"] == "matching_direction"
+    assert result[0]["intensity"] == 0.8
+    assert "movimiento compatible" in result[0]["reason"]
+
+
+def test_music_rhythm_summary_estimates_stable_tempo_and_rejects_bad_values() -> None:
+    profile = transitions.summarize_music_rhythm(
+        [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, float('nan'), 'bad'], duration=3.0,
+    )
+    assert profile['status'] == 'estimated'
+    assert profile['estimated_bpm'] == pytest.approx(120.0)
+    assert profile['confidence'] == pytest.approx(1.0)
+    assert len(profile['grid']) == 7
+    assert profile['downbeats'][0] == 0.0
+
+
+def test_music_rhythm_summary_does_not_invent_tempo_from_sparse_beats() -> None:
+    profile = transitions.summarize_music_rhythm([0.1, 0.8, 2.4])
+    assert profile['status'] == 'insufficient_data'
+    assert profile['estimated_bpm'] is None
+    assert profile['grid'] == []
+
+
+def test_cut_alignment_ignores_malformed_music_timestamps() -> None:
+    plan = [
+        {'path': 'first.mp4', 'take': 3.0, 'start': 0.0, 'source_duration': 5.0, 'trim_end': 5.0},
+        {'path': 'second.mp4', 'take': 3.0, 'start': 0.0, 'source_duration': 5.0, 'trim_end': 5.0},
+    ]
+    result = transitions.align_montage_cuts_to_audio(
+        plan, [], [0.0, 0.5, 1.0, 1.5, 2.0, 'bad', None, float('nan')], 30,
+        lambda _message: None,
+    )
+    assert result['rhythm']['status'] == 'estimated'
+    assert result['music_sync']['status'] == 'measured'
+    assert result['music_sync']['measured_cut_count'] == 1
+    assert result['music_sync']['mean_error_after_seconds'] <= result['music_sync']['mean_error_before_seconds']

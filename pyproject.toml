@@ -1,0 +1,93 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riluma-backend"
+version = "0.1.0"
+description = "Generador local de videos cortos para redes sociales"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "LICENSES/*"]
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["video", "audio", "whisper", "clip", "yolos", "object-detection", "motion-tracking", "identity-tracking", "action-analysis", "intelligent-composition", "audio-director", "ffmpeg", "local-ai"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: MacOS :: MacOS X",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Environment :: X11 Applications :: Qt",
+]
+dependencies = [
+  "faster-whisper>=1.1.0",
+  "Pillow>=10.0.0",
+  "av>=14.0.0,<17.0.0",
+]
+
+[project.optional-dependencies]
+ai = [
+  "torch>=2.9,<3",
+  "transformers==4.57.6",
+  "safetensors>=0.5.3",
+]
+dev = [
+  "pytest>=8.0,<9.0",
+  "coverage>=7.0,<8.0",
+  "tomli>=2.0; python_version < '3.11'",
+]
+desktop = ["PySide6-Essentials>=6.7,<7"]
+
+[project.scripts]
+riluma-desktop = "riluma_desktop.main:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = [
+  "audio_direction", "audio_visual_analysis", "auto_director", "autodirector_engine", "editorial_quality_engine", "batch_generation_service",
+  "batch_queue_service", "clip_analysis", "cinematic_director", "delivery_pack", "diagnostics_service",
+  "environment_check", "editorial_autorepair", "editorial_improvement_loop", "editorial_scene_repair", "generation_service", "logging_setup",
+  "media_metadata_service", "media_relinking", "media_runtime", "montage_planner",
+  "preferences_service", "production_queue", "project_recovery", "quality_director", "reel_evaluator",
+  "project_service", "project_workspace", "quality_report", "reel_constants", "reel_core",
+  "reel_render_pipeline", "render_helpers", "render_pipeline_assets",
+  "render_pipeline_composition", "render_pipeline_filters", "render_pipeline_final",
+  "render_pipeline_join", "render_pipeline_models", "render_pipeline_montage",
+  "render_pipeline_segments", "render_pipeline_sources", "render_pipeline_verification",
+  "scene_director", "scene_planning_service", "semantic_montage", "semantic_assignment",
+  "subject_tracking", "action_story_director", "intelligent_composition",
+  "semantic_transcript", "subtitle_editing",
+  "subtitle_preview", "subtitle_rendering", "subtitle_sidecar", "subtitle_timing",
+  "timeline_history", "torch_runtime", "transcription", "transcription_service", "transition_engine",
+  "watermark_assets", "waveform_service",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["riluma_backend*", "riluma_desktop*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["integration: pruebas de integración con medios y FFmpeg reales"]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+omit = ["*/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.setuptools.package-data]
+riluma_desktop = ["assets/*.svg", "assets/*.png", "assets/*.ico"]

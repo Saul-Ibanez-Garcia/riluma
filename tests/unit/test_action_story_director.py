@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from action_story_director import build_action_story_profile, compare_action_continuity
+
+
+def _keyframes(xs, *, label_area=0.10, ys=None, confidences=None):
+    ys = ys or [0.5] * len(xs)
+    confidences = confidences or [0.9] * len(xs)
+    return [
+        {
+            "time": float(index), "x": 0.5, "y": 0.5,
+            "subject_center": [x, ys[index]],
+            "subject_box": [x - 0.1, ys[index] - 0.2, x + 0.1, ys[index] + 0.2],
+            "area": label_area, "confidence": confidences[index],
+        }
+        for index, x in enumerate(xs)
+    ]
+
+
+def test_action_profile_detects_rightward_motion_and_matches_narration():
+    result = build_action_story_profile(
+        _keyframes([0.2, 0.35, 0.52, 0.7]), label="person",
+        narration_text="La persona camina hacia la derecha",
+    )
+    assert result["action"] == "moving_horizontally"
+    assert result["direction"] == "right"
+    assert result["narration_intent"] == "move"
+    assert result["alignment"] == "supported"
+    assert result["confidence"] > 0.5
+
+
+def test_action_profile_detects_approach_from_bbox_growth():
+    frames = _keyframes([0.48, 0.49, 0.50, 0.51], label_area=0.08)
+    for index, frame in enumerate(frames):
+        frame["area"] = [0.08, 0.09, 0.12, 0.15][index]
+    result = build_action_story_profile(frames, label="person", narration_text="Se acerca a la cámara")
+    assert result["action"] == "approaching"
+    assert result["alignment"] == "supported"
+
+
+def test_action_profile_does_not_claim_unmeasurable_hand_action():
+    result = build_action_story_profile(
+        _keyframes([0.5, 0.5, 0.5]), label="person", narration_text="La persona abre la puerta",
+    )
+    assert result["narration_intent"] == "manipulate"
+    assert result["alignment"] == "not_measurable"
+    assert result["evidence"] == "tracked_bbox_trajectory"
+
+
+def test_action_continuity_compares_direction_and_subject_category():
+    left = {"direction": "right", "confidence": 0.9, "subject_category": "person"}
+    right = {"direction": "right", "confidence": 0.8, "subject_category": "person"}
+    assert compare_action_continuity(left, right)["status"] == "matching_direction"
+    reverse = {"direction": "left", "confidence": 0.8, "subject_category": "person"}
+    assert compare_action_continuity(left, reverse)["status"] == "direction_change"
+
+
+def test_action_continuity_declines_low_confidence_evidence():
+    left = {"direction": "right", "confidence": 0.1, "subject_category": "person"}
+    right = {"direction": "right", "confidence": 0.9, "subject_category": "person"}
+    assert compare_action_continuity(left, right)["status"] == "not_measurable"
+
+
+def test_action_continuity_summary_reports_measured_coverage_without_false_penalty():
+    from action_story_director import summarize_action_continuity
+
+    summary = summarize_action_continuity([
+        {"action_continuity": "matching_direction", "action_continuity_score": 0.82},
+        {"action_continuity": "direction_change", "action_continuity_score": 0.22},
+        {"action_continuity": "not_measurable", "action_continuity_score": None},
+    ])
+    assert summary["status"] == "measured"
+    assert summary["transition_count"] == 3
+    assert summary["measured_boundary_count"] == 2
+    assert summary["matching_direction_count"] == 1
+    assert summary["direction_change_count"] == 1
+    assert summary["not_measurable_count"] == 1
+    assert summary["measurement_coverage_ratio"] == 0.667
+    assert summary["matching_direction_ratio"] == 0.5
+    assert summary["mean_continuity_score"] == 0.52
+
+
+def test_action_continuity_summary_does_not_invent_measurements():
+    from action_story_director import summarize_action_continuity
+
+    summary = summarize_action_continuity([
+        {"action_continuity": "not_measurable", "action_continuity_score": None},
+    ])
+    assert summary["status"] == "not_available"
+    assert summary["measured_boundary_count"] == 0
+    assert summary["matching_direction_ratio"] is None
+    assert summary["mean_continuity_score"] is None
