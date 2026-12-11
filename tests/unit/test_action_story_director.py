@@ -178,7 +178,7 @@ def test_action_story_progression_refuses_low_confidence_tracks() -> None:
     from action_story_director import compare_action_story_progression
 
     result = compare_action_story_progression(
-        _action_profile("moving_horizontally", "right", confidence=0.2),
+        _action_profile("moving_horizontally", "right", confidence=0.4),
         _action_profile("moving_horizontally", "right", confidence=0.9),
     )
 
