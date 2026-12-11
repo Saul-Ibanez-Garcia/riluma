@@ -1252,6 +1252,57 @@ class RilumaEditorWindow(QMainWindow):
                 7000,
             )
 
+    def _apply_editor_state(self, raw_state: object) -> None:
+        """Restaura selección, cabezal, zoom y scroll desde el estado persistido."""
+        state = raw_state if isinstance(raw_state, dict) else {}
+        selected_clip_id = str(state.get("selected_clip_id", "") or "")
+        self._selected_clip_id = (
+            selected_clip_id
+            if self._find_clip(selected_clip_id)[1] is not None
+            else ""
+        )
+        selected_asset_id = str(state.get("selected_asset_id", "") or "")
+        self._selected_asset_id = (
+            selected_asset_id
+            if any(asset.asset_id == selected_asset_id for asset in self._editor.document.assets)
+            else ""
+        )
+        selected_marker_id = str(state.get("selected_marker_id", "") or "")
+        self._selected_marker_id = (
+            selected_marker_id
+            if any(
+                marker.marker_id == selected_marker_id
+                for marker in self._editor.document.markers
+            )
+            else ""
+        )
+        try:
+            requested_playhead = max(0.0, float(state.get("playhead_seconds", 0.0)))
+        except (TypeError, ValueError, OverflowError):
+            requested_playhead = 0.0
+        self._playhead_seconds = min(
+            self._editor.document.duration,
+            requested_playhead,
+        )
+        try:
+            zoom = int(state.get("zoom", self.zoom_slider.value()))
+        except (TypeError, ValueError, OverflowError):
+            zoom = self.zoom_slider.value()
+        self.zoom_slider.setValue(max(10, min(120, zoom)))
+        try:
+            horizontal = max(0, int(state.get("horizontal_scroll", 0) or 0))
+            vertical = max(0, int(state.get("vertical_scroll", 0) or 0))
+        except (TypeError, ValueError, OverflowError):
+            horizontal = 0
+            vertical = 0
+        QTimer.singleShot(
+            0,
+            lambda: (
+                self.timeline_scroll.horizontalScrollBar().setValue(horizontal),
+                self.timeline_scroll.verticalScrollBar().setValue(vertical),
+            ),
+        )
+
     def _offer_session_recovery(self) -> None:
         assessment = ProjectRecoveryService.inspect_recovery(
             self._autosave_path,
@@ -1291,37 +1342,7 @@ class RilumaEditorWindow(QMainWindow):
             return
 
         self._project_path = None
-        state = loaded.data.get("editor_state", {})
-        if not isinstance(state, dict):
-            state = {}
-        selected_clip_id = str(state.get("selected_clip_id", "") or "")
-        if self._find_clip(selected_clip_id)[1] is not None:
-            self._selected_clip_id = selected_clip_id
-        else:
-            self._selected_clip_id = ""
-        selected_asset_id = str(state.get("selected_asset_id", "") or "")
-        if any(asset.asset_id == selected_asset_id for asset in document.assets):
-            self._selected_asset_id = selected_asset_id
-        else:
-            self._selected_asset_id = ""
-        selected_marker_id = str(state.get("selected_marker_id", "") or "")
-        self._selected_marker_id = (
-            selected_marker_id
-            if any(marker.marker_id == selected_marker_id for marker in document.markers)
-            else ""
-        )
-        try:
-            requested_playhead = max(0.0, float(state.get("playhead_seconds", 0.0)))
-        except (TypeError, ValueError, OverflowError):
-            requested_playhead = 0.0
-        self._playhead_seconds = min(document.duration, requested_playhead)
-        try:
-            zoom = int(state.get("zoom", self.zoom_slider.value()))
-        except (TypeError, ValueError, OverflowError):
-            zoom = self.zoom_slider.value()
-        self.zoom_slider.setValue(max(10, min(120, zoom)))
-        horizontal = max(0, int(state.get("horizontal_scroll", 0) or 0))
-        vertical = max(0, int(state.get("vertical_scroll", 0) or 0))
+        self._apply_editor_state(loaded.data.get("editor_state", {}))
         self._saved_session_signature = ""
         self._last_autosave_signature = ""
         try:
@@ -1329,13 +1350,6 @@ class RilumaEditorWindow(QMainWindow):
         except OSError:
             pass
         self._refresh_timeline()
-        QTimer.singleShot(
-            0,
-            lambda: (
-                self.timeline_scroll.horizontalScrollBar().setValue(horizontal),
-                self.timeline_scroll.verticalScrollBar().setValue(vertical),
-            ),
-        )
         self.statusBar().showMessage(
             "Sesión recuperada. Guarda el proyecto para conservar los cambios.",
             7000,
@@ -2958,6 +2972,7 @@ class RilumaEditorWindow(QMainWindow):
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0
+        self._apply_editor_state(loaded.data.get("editor_state", {}))
         self._saved_session_signature = ""
         self._last_autosave_signature = ""
         self._refresh_timeline()
