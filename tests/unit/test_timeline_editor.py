@@ -106,11 +106,13 @@ def test_speed_change_and_remove_are_reversible():
     assert editor.can_undo
 
     assert editor.undo()
-    assert editor.document.duration == 4.0
+    assert editor.document.duration == 9.0
     assert editor.document.tracks[0].clips[0].playback_rate == 2.0
     assert editor.undo()
+    assert editor.document.duration == 13.0
     assert editor.document.tracks[0].clips[0].playback_rate == 1.0
     assert editor.redo()
+    assert editor.document.duration == 9.0
     assert editor.document.tracks[0].clips[0].playback_rate == 2.0
 
 
