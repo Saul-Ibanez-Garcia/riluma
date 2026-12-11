@@ -8,6 +8,12 @@ from typing import Any, Mapping
 
 ASSET_TYPES = frozenset({"video", "audio", "image", "text"})
 TRACK_TYPES = frozenset({"video", "audio", "overlay", "subtitle"})
+TRACK_MEDIA_TYPES = {
+    "video": frozenset({"video", "image"}),
+    "audio": frozenset({"audio", "video"}),
+    "overlay": frozenset({"video", "image", "text"}),
+    "subtitle": frozenset({"text"}),
+}
 
 
 def _identifier(value: Any, label: str) -> str:
@@ -269,13 +275,15 @@ class TimelineDocument:
                 asset = assets_by_id.get(clip.asset_id)
                 if asset is None:
                     raise ValueError(f"El clip '{clip.clip_id}' referencia un medio inexistente.")
+                if asset.media_type not in TRACK_MEDIA_TYPES[track.kind]:
+                    raise ValueError(
+                        f"El medio '{asset.asset_id}' no es compatible con la pista '{track.name}'."
+                    )
                 if asset.duration_seconds is not None and clip.source_end > asset.duration_seconds + 1e-6:
                     raise ValueError(f"El clip '{clip.clip_id}' excede la duración de su medio.")
         if type(self.schema_version) is not int or self.schema_version != 1:
             raise ValueError("La versión de línea de tiempo no es compatible.")
         version = self.schema_version
-        if version != 1:
-            raise ValueError("La versión de línea de tiempo no es compatible.")
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "width", width)
         object.__setattr__(self, "height", height)
@@ -342,6 +350,6 @@ class TimelineDocument:
 
 
 __all__ = [
-    "ASSET_TYPES", "TRACK_TYPES", "TimelineAsset", "TimelineClip",
+    "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset", "TimelineClip",
     "TimelineDocument", "TimelineTrack",
 ]
