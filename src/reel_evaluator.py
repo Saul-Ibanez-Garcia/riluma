@@ -499,6 +499,10 @@ def _action_continuity_assessment(settings: dict[str, Any]) -> dict[str, Any]:
         "mean_action_progression_score": (
             max(0.0, min(1.0, progression_score)) if progression_score is not None else None
         ),
+        "action_progression_coverage_ratio": (
+            max(0.0, min(1.0, _finite(summary.get("action_progression_coverage_ratio"))))
+            if _finite(summary.get("action_progression_coverage_ratio")) is not None else 0.0
+        ),
         "action_progression_counts": _safe_count_mapping(
             summary.get("action_progression_counts")
         ),
