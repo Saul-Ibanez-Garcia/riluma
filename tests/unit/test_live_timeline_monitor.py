@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QGraphicsPixmapItem, QGraphicsScene
+from PySide6.QtWidgets import QApplication, QGraphicsPixmapItem, QGraphicsScene, QGraphicsTextItem
 
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
@@ -318,3 +318,42 @@ def test_video_decoders_are_created_only_when_the_playhead_enters_a_clip(
         assert compositor._layers["clip-b"].active
     finally:
         compositor.close()
+
+
+
+def test_live_monitor_includes_overlay_titles_and_subtitles(qapp):
+    title = TimelineAsset(
+        "title", "", "text", 4.0,
+        text_content="Título en vivo", font_size=68, font_color="#FFFFFF",
+    )
+    subtitle = TimelineAsset(
+        "subtitle", "", "text", 4.0,
+        text_content="Subtítulo en vivo", font_size=42,
+    )
+    title_clip = TimelineClip("title-clip", "title", "overlay-1", 0, 0, 4)
+    subtitle_clip = TimelineClip("subtitle-clip", "subtitle", "subtitle-1", 0, 0, 4)
+    document = TimelineDocument(
+        "Texto en vivo", width=1280, height=720,
+        assets=(title, subtitle),
+        tracks=(
+            TimelineTrack("overlay-1", "Títulos", "overlay", 0, (title_clip,)),
+            TimelineTrack("subtitle-1", "Subtítulos", "subtitle", 1, (subtitle_clip,)),
+        ),
+    )
+
+    specs = build_live_layer_specs(document)
+    assert [spec.clip.clip_id for spec in specs] == ["title-clip", "subtitle-clip"]
+    assert all(spec.visual for spec in specs)
+
+    scene = QGraphicsScene()
+    compositor = LiveTimelineCompositor(scene, qapp)
+    compositor.set_document(document)
+    compositor.seek(1.0)
+    items = [item for item in scene.items() if isinstance(item, QGraphicsTextItem)]
+
+    assert len(items) == 2
+    assert all(item.isVisible() for item in items)
+    assert {item.toPlainText() for item in items} == {
+        "Título en vivo", "Subtítulo en vivo",
+    }
+    compositor.close()
