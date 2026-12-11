@@ -199,7 +199,7 @@ def transcript_segments(
     if step_value is None or step_value <= 0.0:
         raise ValueError("La duración de los segmentos debe ser un número finito y positivo.")
 
-    duration = max(0.1, duration_value)
+    duration = duration_value
     step = max(1.5, min(8.0, step_value))
     valid_words = _clip_transcript_words(_normalize_transcript_words(words), duration)
     chunks = _build_transcript_chunks(duration, step)
