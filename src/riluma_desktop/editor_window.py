@@ -2388,12 +2388,17 @@ class RilumaEditorWindow(QMainWindow):
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
         if asset is not None:
             self._selected_asset_id = asset.asset_id
-            self._show_asset_preview(asset)
-            if self.player is not None and asset.media_type != "image":
-                self.player.setPosition(int(clip.source_start * 1000))
+            if asset.media_type == "text":
+                self._start_live_timeline_monitor()
+                if self._live_compositor is not None:
+                    self._live_compositor.seek(self._playhead_seconds)
+            else:
+                self._show_asset_preview(asset)
+                if self.player is not None and asset.media_type == "video":
+                    self.player.setPosition(int(clip.source_start * 1000))
             self.preview_note.setText(
-            "Texto editable" if asset.media_type == "text" else Path(asset.path).name
-        )
+                "Texto editable" if asset.media_type == "text" else Path(asset.path).name
+            )
         self._refresh_timeline()
 
     def _refresh_transform_inspector(self) -> None:
@@ -2419,9 +2424,9 @@ class RilumaEditorWindow(QMainWindow):
         has_visual_clip = (
             clip is not None
             and track is not None
-            and track.kind in ("video", "overlay")
+            and track.kind in ("video", "overlay", "subtitle")
             and asset is not None
-            and asset.media_type in ("video", "image")
+            and asset.media_type in ("video", "image", "text")
         )
         can_transform = has_visual_clip and not track.locked
         source_is_visible = (
@@ -2442,8 +2447,11 @@ class RilumaEditorWindow(QMainWindow):
         )
 
         self.transform_clip_label.setText(
-            Path(asset.path).name if has_visual_clip
-            else "Selecciona un clip de vídeo o imagen"
+            (
+                " ".join(asset.text_content.split())[:32] or "Texto"
+                if asset.media_type == "text" else Path(asset.path).name
+            ) if has_visual_clip
+            else "Selecciona un clip visual o de texto"
         )
         if clip is not None:
             local_time = self._clip_local_time(clip)
