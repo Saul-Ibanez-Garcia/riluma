@@ -8,14 +8,17 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QEvent, QPoint, QPointF, QRectF, QSizeF, QStandardPaths,
+    Qt, QTimer, QUrl, Signal,
+)
 from PySide6.QtGui import (
-    QAction, QBrush, QColor, QKeySequence, QPainter, QPen, QPixmap,
-    QPolygonF, QTransform,
+    QAction, QBrush, QColor, QKeySequence, QPainter, QPainterPath, QPen,
+    QPixmap, QPolygonF, QTransform,
 )
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QThreadPool,
     QMessageBox, QPushButton, QScrollArea, QDoubleSpinBox, QFormLayout,
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget, QComboBox,
@@ -37,6 +40,11 @@ from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
 )
 from .preview_worker import TimelinePreviewWorker
+from .timeline_media_previews import (
+    TimelineAssetPreviewTask,
+    asset_preview_fingerprint,
+    asset_preview_paths,
+)
 
 try:
     from .live_timeline_monitor import LiveTimelineCompositor
@@ -134,6 +142,18 @@ class TimelineCanvas(QWidget):
         self._snap_enabled = True
         self._snap_tolerance_pixels = 9.0
         self._snap_guide_seconds: float | None = None
+        self._assets_by_id: dict[str, TimelineAsset] = {}
+        self._asset_preview_fingerprints: dict[str, str] = {}
+        self._asset_preview_pixmaps: dict[str, tuple[str, QPixmap, QPixmap]] = {}
+        self._asset_preview_tasks: dict[tuple[str, str], TimelineAssetPreviewTask] = {}
+        cache_root = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.CacheLocation
+        )
+        self._preview_cache_directory = (
+            Path(cache_root) / "timeline-media"
+            if cache_root
+            else Path.home() / ".cache" / "riluma" / "timeline-media"
+        )
         self.setMouseTracking(True)
         self.setMinimumHeight(self.RULER_HEIGHT + 2 * self.TRACK_HEIGHT)
 
@@ -265,6 +285,56 @@ class TimelineCanvas(QWidget):
         )
         self.update()
 
+    def _request_asset_preview(self, asset: TimelineAsset) -> None:
+        if asset.media_type not in {"video", "audio", "image"}:
+            return
+        fingerprint = asset_preview_fingerprint(asset)
+        if self._asset_preview_fingerprints.get(asset.asset_id) == fingerprint:
+            return
+
+        self._asset_preview_fingerprints[asset.asset_id] = fingerprint
+        self._asset_preview_pixmaps.pop(asset.asset_id, None)
+        cached = asset_preview_paths(asset, self._preview_cache_directory)
+        thumbnail = QPixmap(cached.thumbnail_path) if (
+            cached.thumbnail_path
+            and Path(cached.thumbnail_path).is_file()
+        ) else QPixmap()
+        waveform = QPixmap(cached.waveform_path) if (
+            cached.waveform_path
+            and Path(cached.waveform_path).is_file()
+        ) else QPixmap()
+        if not thumbnail.isNull() or not waveform.isNull():
+            self._asset_preview_pixmaps[asset.asset_id] = (
+                fingerprint, thumbnail, waveform,
+            )
+
+        task_key = (asset.asset_id, fingerprint)
+        task = TimelineAssetPreviewTask(asset, self._preview_cache_directory)
+        task.signals.completed.connect(self._on_asset_preview_completed)
+        self._asset_preview_tasks[task_key] = task
+        QThreadPool.globalInstance().start(task)
+
+    def _on_asset_preview_completed(
+        self,
+        asset_id: str,
+        fingerprint: str,
+        thumbnail_path: str,
+        waveform_path: str,
+        error: str,
+    ) -> None:
+        self._asset_preview_tasks.pop((asset_id, fingerprint), None)
+        if self._asset_preview_fingerprints.get(asset_id) != fingerprint:
+            return
+        thumbnail = QPixmap(thumbnail_path) if thumbnail_path else QPixmap()
+        waveform = QPixmap(waveform_path) if waveform_path else QPixmap()
+        self._asset_preview_pixmaps[asset_id] = (
+            fingerprint, thumbnail, waveform,
+        )
+        self.update()
+        if error:
+            # Una vista previa fallida nunca debe impedir editar ni exportar.
+            self.setToolTip(f"No se pudo preparar la vista previa de {asset_id}: {error}")
+
     def set_state(
         self,
         document: TimelineDocument,
@@ -274,6 +344,14 @@ class TimelineCanvas(QWidget):
     ) -> None:
         self._document = document
         self._selected_clip_id = str(selected_clip_id or "")
+        next_assets = {asset.asset_id: asset for asset in document.assets}
+        for removed_id in set(self._assets_by_id) - set(next_assets):
+            self._asset_preview_fingerprints.pop(removed_id, None)
+            self._asset_preview_pixmaps.pop(removed_id, None)
+        for asset_id, asset in next_assets.items():
+            if self._assets_by_id.get(asset_id) != asset:
+                self._request_asset_preview(asset)
+        self._assets_by_id = next_assets
         self._playhead_seconds = max(0.0, float(playhead_seconds))
         if pixels_per_second is not None:
             self._pixels_per_second = max(8.0, min(150.0, float(pixels_per_second)))
@@ -336,7 +414,7 @@ class TimelineCanvas(QWidget):
                 width = max(5.0, clip.duration * self._pixels_per_second)
                 rectangle = QRectF(left, top + 7, width, self.TRACK_HEIGHT - 14)
                 self._clip_rects[clip.clip_id] = (rectangle, clip)
-                asset = next((item for item in self._document.assets if item.asset_id == clip.asset_id), None)
+                asset = self._assets_by_id.get(clip.asset_id)
                 kind = asset.media_type if asset else track.kind
                 fill = QColor("#82c5e8") if kind in ("video", "image") else QColor("#7ed9cc")
                 if clip.clip_id == self._selected_clip_id:
@@ -346,8 +424,68 @@ class TimelineCanvas(QWidget):
                     painter.setPen(QPen(fill.darker(112), 1))
                     painter.setBrush(fill)
                 painter.drawRoundedRect(rectangle, 6, 6)
+
+                preview = self._asset_preview_pixmaps.get(clip.asset_id)
+                thumbnail = QPixmap()
+                waveform = QPixmap()
+                if preview is not None and asset is not None:
+                    preview_fingerprint, thumbnail, waveform = preview
+                    if preview_fingerprint != self._asset_preview_fingerprints.get(clip.asset_id):
+                        thumbnail = QPixmap()
+                        waveform = QPixmap()
+
+                inner = rectangle.adjusted(2, 2, -2, -2)
+                if asset is not None and not thumbnail.isNull():
+                    source_rect = QRectF(thumbnail.rect())
+                    if asset.media_type == "video" and asset.duration_seconds:
+                        duration = max(0.001, float(asset.duration_seconds))
+                        source_left = min(1.0, max(0.0, clip.source_start / duration))
+                        source_right = min(1.0, max(source_left, clip.source_end / duration))
+                        source_rect = QRectF(
+                            source_left * thumbnail.width(),
+                            0,
+                            max(1.0, (source_right - source_left) * thumbnail.width()),
+                            thumbnail.height(),
+                        )
+                    clip_path = QPainterPath()
+                    clip_path.addRoundedRect(inner, 4, 4)
+                    painter.save()
+                    painter.setClipPath(clip_path)
+                    painter.setOpacity(0.72)
+                    painter.drawPixmap(inner, thumbnail, source_rect)
+                    painter.restore()
+
+                if asset is not None and not waveform.isNull():
+                    source_rect = QRectF(waveform.rect())
+                    if asset.duration_seconds:
+                        duration = max(0.001, float(asset.duration_seconds))
+                        source_left = min(1.0, max(0.0, clip.source_start / duration))
+                        source_right = min(1.0, max(source_left, clip.source_end / duration))
+                        source_rect = QRectF(
+                            source_left * waveform.width(),
+                            0,
+                            max(1.0, (source_right - source_left) * waveform.width()),
+                            waveform.height(),
+                        )
+                    if asset.media_type == "audio":
+                        waveform_target = inner.adjusted(3, 6, -3, -6)
+                    else:
+                        waveform_target = QRectF(
+                            inner.left() + 3,
+                            inner.bottom() - 14,
+                            max(1.0, inner.width() - 6),
+                            11,
+                        )
+                    clip_path = QPainterPath()
+                    clip_path.addRoundedRect(inner, 4, 4)
+                    painter.save()
+                    painter.setClipPath(clip_path)
+                    painter.setOpacity(0.88)
+                    painter.drawPixmap(waveform_target, waveform, source_rect)
+                    painter.restore()
+
                 label = clip.label or (Path(asset.path).name if asset else "Clip")
-                painter.setPen(QColor("#17353b"))
+                painter.setPen(QColor("#ffffff" if not thumbnail.isNull() else "#17353b"))
                 painter.drawText(
                     rectangle.adjusted(8, 0, -5, 0),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
