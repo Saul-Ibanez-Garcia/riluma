@@ -54,6 +54,7 @@ class TimelineEditor:
         outline_color: str | None = None,
         outline_width: float | None = None,
         background_color: str | None = None,
+        alignment: str | None = None,
     ) -> TimelineAsset:
         """Actualiza un título/subtítulo y registra el cambio en undo/redo."""
         current = self._asset(asset_id)
@@ -68,6 +69,7 @@ class TimelineEditor:
                 "outline_color": outline_color,
                 "outline_width": outline_width,
                 "background_color": background_color,
+                "alignment": alignment,
             }.items() if value is not None
         }
         try:
