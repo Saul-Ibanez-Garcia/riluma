@@ -352,11 +352,15 @@ class TransformHandlesOverlay(QWidget):
         *,
         enabled: bool,
     ) -> None:
-        self._clip_id = str(clip_id or "")
+        selected_id = str(clip_id or "")
         self._canvas_width = max(1.0, float(canvas_width))
         self._canvas_height = max(1.0, float(canvas_height))
         self._media_width = max(1.0, float(media_width or canvas_width))
         self._media_height = max(1.0, float(media_height or canvas_height))
+        if self._drag_mode and selected_id == self._clip_id:
+            self.update()
+            return
+        self._clip_id = selected_id
         if transform is not None:
             self._values = {
                 name: float(getattr(transform, name))
