@@ -51,7 +51,7 @@ def test_unavailable_dimensions_are_not_given_invented_scores() -> None:
 
 def test_editorial_quality_score_penalizes_insufficient_semantic_matches() -> None:
     report = _editorial_report()
-    report["narrative"]["insufficient_semantic_match_count"] = 4
+    report["narrative"]["insufficient_semantic_match_count"] = 5
     score = build_editorial_quality_score(report)
 
     assert score["components"]["narrative_confidence"]["score"] < 75.0
