@@ -258,6 +258,15 @@ class TimelineClip:
             return TransformKeyframe(current_time, *base)
         if current_time < self.keyframes[0].time_seconds:
             return TransformKeyframe(current_time, *base)
+        matching = next(
+            (
+                frame for frame in self.keyframes
+                if math.isclose(frame.time_seconds, current_time, abs_tol=1e-9)
+            ),
+            None,
+        )
+        if matching is not None:
+            return matching
 
         properties = (
             "position_x", "position_y", "scale_x",
@@ -282,13 +291,17 @@ class TimelineClip:
                     + (getattr(right, name) - getattr(left, name)) * progress
                     for name in properties
                 )
-                return TransformKeyframe(current_time, *values)
+                return TransformKeyframe(
+                    current_time, *values,
+                    interpolation=left.interpolation,
+                )
 
         last = self.keyframes[-1]
         return TransformKeyframe(
             current_time,
             last.position_x, last.position_y, last.scale_x,
             last.scale_y, last.rotation_degrees, last.opacity,
+            interpolation=last.interpolation,
         )
 
     @classmethod
