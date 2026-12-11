@@ -429,7 +429,7 @@ def test_editor_autosaves_and_restores_unsaved_marker_and_ui_state(
         ]
         assert restored._selected_marker_id == marker.marker_id
         assert restored.zoom_slider.value() == 47
-        assert restored._saved_document_signature == ""
+        assert restored._saved_session_signature == ""
         assert not (recovery_directory / "clean_exit.marker").exists()
     finally:
         restored.close()
