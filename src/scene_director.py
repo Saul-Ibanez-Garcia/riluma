@@ -137,6 +137,10 @@ def _build_scene_entry(segment_index, source_index, segments, items, score_grid,
         "best_available_score": match["best_available_score"],
         "match_sufficient": match["status"] == "matched",
         "review_recommended": review_recommended,
+        "story_role": str(segment.get("story_role", "unknown")),
+        "story_role_confidence": float(segment.get("story_role_confidence", 0.0)),
+        "story_role_evidence": str(segment.get("story_role_evidence", "insufficient_evidence")),
+        "story_position_hint": str(segment.get("story_position_hint", "unknown")),
         "alternatives": _scene_alternatives(items, ranked_sources, source_index, maximum_alternatives),
     }
 
