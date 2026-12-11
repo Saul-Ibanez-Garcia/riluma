@@ -7,16 +7,18 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QPoint, QUrl, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
+    TimelineTrack,
 )
 from riluma_desktop import editor_window, preview_worker
-from riluma_desktop.editor_window import RilumaEditorWindow
+from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
 
 
 @pytest.fixture(scope="module")
@@ -189,3 +191,121 @@ def test_live_monitor_composes_multiple_tracks_and_updates_inspector_edits(
         assert not window._live_compositor._layers["first-clip"].item.isVisible()
     finally:
         window.close()
+
+
+
+def _make_snapping_canvas(qapp, *, playhead: float = 0.0):
+    clip = TimelineClip(
+        "clip-a", "video", "video-1",
+        2.0, 0.0, 2.0,
+    )
+    anchor = TimelineClip(
+        "clip-b", "video", "video-1",
+        5.0, 2.0, 3.0,
+    )
+    asset = TimelineAsset("video", "/tmp/video.mp4", "video", 10.0)
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(clip, anchor),
+    )
+    document = TimelineDocument(
+        "Ajuste magnético",
+        assets=(asset,),
+        tracks=(track,),
+    )
+    canvas = TimelineCanvas()
+    canvas.set_state(
+        document,
+        playhead_seconds=playhead,
+        pixels_per_second=20.0,
+    )
+    canvas.resize(900, 160)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+    return canvas
+
+
+def test_timeline_magnetic_snap_aligns_moving_clip_edge_to_neighbor(qapp):
+    canvas = _make_snapping_canvas(qapp)
+    moves = []
+    canvas.clip_move_requested.connect(
+        lambda clip_id, start, track_id: moves.append((clip_id, start, track_id))
+    )
+
+    try:
+        origin = QPoint(canvas.LABEL_WIDTH + 3 * 20, canvas.RULER_HEIGHT + 28)
+        target = QPoint(origin.x() + 18, origin.y())
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=origin)
+        QTest.mouseMove(canvas, target)
+        qapp.processEvents()
+
+        assert canvas._snap_guide_seconds == pytest.approx(5.0)
+        assert canvas._drag_delta_seconds == pytest.approx(1.0)
+
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=target)
+        assert moves == [("clip-a", 3.0, "video-1")]
+    finally:
+        canvas.close()
+
+
+def test_timeline_magnetic_snap_can_align_to_playhead(qapp):
+    canvas = _make_snapping_canvas(qapp, playhead=5.0)
+    moves = []
+    canvas.clip_move_requested.connect(
+        lambda clip_id, start, track_id: moves.append((clip_id, start, track_id))
+    )
+    try:
+        origin = QPoint(canvas.LABEL_WIDTH + 3 * 20, canvas.RULER_HEIGHT + 28)
+        target = QPoint(origin.x() + 18, origin.y())
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=origin)
+        QTest.mouseMove(canvas, target)
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=target)
+
+        assert moves == [("clip-a", 3.0, "video-1")]
+    finally:
+        canvas.close()
+
+
+def test_timeline_magnetic_snap_is_optional(qapp):
+    canvas = _make_snapping_canvas(qapp)
+    canvas.set_snap_enabled(False)
+    moves = []
+    canvas.clip_move_requested.connect(
+        lambda clip_id, start, track_id: moves.append((clip_id, start, track_id))
+    )
+    try:
+        origin = QPoint(canvas.LABEL_WIDTH + 3 * 20, canvas.RULER_HEIGHT + 28)
+        target = QPoint(origin.x() + 18, origin.y())
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=origin)
+        QTest.mouseMove(canvas, target)
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=target)
+
+        assert moves == [("clip-a", pytest.approx(2.9), "video-1")]
+    finally:
+        canvas.close()
+
+
+def test_timeline_magnetic_snap_applies_to_right_trim(qapp):
+    canvas = _make_snapping_canvas(qapp)
+    trims = []
+    canvas.clip_trim_requested.connect(
+        lambda clip_id, source_start, source_end:
+        trims.append((clip_id, source_start, source_end))
+    )
+    try:
+        right_edge = canvas.LABEL_WIDTH + 4 * 20
+        origin = QPoint(right_edge - 2, canvas.RULER_HEIGHT + 28)
+        target = QPoint(origin.x() + 16, origin.y())
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=origin)
+        QTest.mouseMove(canvas, target)
+        qapp.processEvents()
+
+        assert canvas._drag_mode == "trim_right"
+        assert canvas._snap_guide_seconds == pytest.approx(5.0)
+        assert canvas._drag_delta_seconds == pytest.approx(1.0)
+
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=target)
+        assert trims == [("clip-a", 0.0, 3.0)]
+    finally:
+        canvas.close()
