@@ -169,10 +169,10 @@ def build_timeline_render_command(
             if "audio" in stream_cache[asset.path]:
                 audio_sources.append((input_index, track, clip, asset))
 
+    next_input_index = len(visual_inputs)
     for track, clip, asset in explicit_audio_clips:
-        input_index = len(visual_inputs) + sum(
-            1 for _entry in explicit_audio_clips[:explicit_audio_clips.index((track, clip, asset))]
-        )
+        input_index = next_input_index
+        next_input_index += 1
         input_arguments.extend(_input_arguments(clip, asset, document.frame_rate))
         if asset.media_type == "video":
             if asset.path not in stream_cache:
