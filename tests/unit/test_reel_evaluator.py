@@ -147,6 +147,9 @@ def test_evaluation_without_ffmpeg_is_non_destructive_and_private(tmp_path: Path
             "semantic_scene_count": 3,
             "mean_semantic_match": 0.234,
             "low_confidence_scene_count": 1,
+            "insufficient_semantic_match_count": 1,
+            "semantic_match_threshold": 0.25,
+            "mean_best_available_semantic_match": 0.234,
             "reused_source_count": 1,
             "mean_shot_seconds": 2.7,
         },
@@ -165,6 +168,9 @@ def test_evaluation_without_ffmpeg_is_non_destructive_and_private(tmp_path: Path
     }, 8.0, None)
     assert result["status"] == "incomplete"
     assert result["narrative"]["semantic_scene_count"] == 3
+    assert result["narrative"]["status"] == "warning"
+    assert result["narrative"]["insufficient_semantic_match_count"] == 1
+    assert result["narrative"]["semantic_match_threshold"] == pytest.approx(0.25)
     assert result["action_continuity"]["status"] == "measured"
     assert result["action_continuity"]["direction_change_count"] == 1
     serialized = json.dumps(result, ensure_ascii=False)
