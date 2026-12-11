@@ -364,7 +364,7 @@ def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path)
             ),
         ),
     )
-    animated_track = __import__("dataclasses").replace(
+    animated_track = replace(
         track, clips=(animated, *track.clips[1:]),
     )
     animated_document = __import__("dataclasses").replace(
