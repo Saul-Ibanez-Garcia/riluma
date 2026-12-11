@@ -272,7 +272,7 @@ def test_video_decoders_are_created_only_when_the_playhead_enters_a_clip(
             self._state = 0
 
         def deleteLater(self):
-            pass
+            self.deleted = True
 
     monkeypatch.setattr(live_timeline_monitor, "QMediaPlayer", FakePlayer)
     monkeypatch.setattr(live_timeline_monitor, "QAudioOutput", FakeAudioOutput)
@@ -309,7 +309,8 @@ def test_video_decoders_are_created_only_when_the_playhead_enters_a_clip(
         compositor.seek(4.0)
 
         assert len(FakePlayer.instances) == 2
-        assert compositor._layers["clip-a"].player is FakePlayer.instances[0]
+        assert compositor._layers["clip-a"].player is None
+        assert FakePlayer.instances[0].deleted
         assert compositor._layers["clip-b"].player is FakePlayer.instances[1]
         assert compositor._layers["clip-c"].player is None
         assert compositor._active_layer_ids == {"clip-b"}
