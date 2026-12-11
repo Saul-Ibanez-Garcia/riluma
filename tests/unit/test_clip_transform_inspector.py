@@ -114,3 +114,47 @@ def test_reset_button_restores_default_transform_values(qapp):
         ) == (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
     finally:
         window.close()
+
+
+def test_inspector_creates_interpolated_keyframes_and_removes_them(qapp):
+    window = build_window_with_selected_clip()
+    try:
+        window._add_current_keyframe()
+        assert len(window._selected_clip().keyframes) == 1
+
+        window._playhead_seconds = 4.0
+        window._refresh_transform_inspector()
+        window.position_x_spin.setValue(120.0)
+        window._apply_clip_transform()
+
+        clip = window._selected_clip()
+        assert clip is not None
+        assert len(clip.keyframes) == 2
+        assert clip.transform_at(2.0).position_x == pytest.approx(60.0)
+        assert window.keyframe_count_label.text().startswith("2 fotograma")
+
+        window._remove_current_keyframe()
+        clip = window._selected_clip()
+        assert clip is not None
+        assert len(clip.keyframes) == 1
+        assert clip.keyframes[0].time_seconds == 0.0
+    finally:
+        window.close()
+
+
+def test_reset_transform_removes_animation_too(qapp):
+    window = build_window_with_selected_clip()
+    try:
+        window._add_current_keyframe()
+        window._playhead_seconds = 2.0
+        window._refresh_transform_inspector()
+        window.position_x_spin.setValue(100.0)
+        window._apply_clip_transform()
+
+        window._reset_selected_clip_transform()
+        clip = window._selected_clip()
+        assert clip is not None
+        assert clip.keyframes == ()
+        assert clip.position_x == 0.0
+    finally:
+        window.close()

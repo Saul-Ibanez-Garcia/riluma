@@ -101,7 +101,7 @@ def test_clip_transform_fields_round_trip_and_default_for_legacy_projects():
     legacy_clip = legacy_payload["tracks"][0]["clips"][0]
     for key in (
         "position_x", "position_y", "scale_x", "scale_y",
-        "rotation_degrees", "opacity",
+        "rotation_degrees", "opacity", "keyframes",
     ):
         legacy_clip.pop(key)
 
@@ -141,3 +141,66 @@ def test_clip_transform_rejects_values_outside_supported_ranges():
                 "clip", "asset", "video-1", 0.0, 0.0, 5.0,
                 **values,
             )
+
+def test_transform_keyframes_round_trip_and_interpolate_linearly():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    asset = TimelineAsset("asset", "/media/clip.mp4", "video", 10.0)
+    frames = (
+        TransformKeyframe(
+            0.0, position_x=0, position_y=0,
+            scale_x=1, scale_y=1, rotation_degrees=0, opacity=1,
+        ),
+        TransformKeyframe(
+            4.0, position_x=200, position_y=-80,
+            scale_x=2, scale_y=0.5, rotation_degrees=90, opacity=0.2,
+        ),
+    )
+    clip = TimelineClip(
+        "clip", "asset", "video-1", 1.0, 0.0, 8.0,
+        keyframes=frames,
+    )
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,))
+    document = TimelineDocument("Animado", assets=(asset,), tracks=(track,))
+
+    restored = TimelineDocument.from_payload(document.to_payload())
+    evaluated = restored.tracks[0].clips[0].transform_at(2.0)
+
+    assert restored.tracks[0].clips[0].keyframes == frames
+    assert (
+        evaluated.position_x, evaluated.position_y,
+        evaluated.scale_x, evaluated.scale_y,
+        evaluated.rotation_degrees, evaluated.opacity,
+    ) == (100.0, -40.0, 1.5, 0.75, 45.0, 0.6)
+
+
+def test_transform_keyframes_hold_base_before_first_and_last_after_end():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    clip = TimelineClip(
+        "clip", "asset-1", "video-1", 0.0, 0.0, 8.0,
+        position_x=15,
+        keyframes=(
+            TransformKeyframe(2.0, position_x=100),
+            TransformKeyframe(4.0, position_x=200),
+        ),
+    )
+
+    assert clip.transform_at(1.0).position_x == 15.0
+    assert clip.transform_at(3.0).position_x == 150.0
+    assert clip.transform_at(7.0).position_x == 200.0
+
+
+def test_clip_rejects_duplicate_or_out_of_range_keyframes():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    with pytest.raises(ValueError, match="mismo instante"):
+        TimelineClip(
+            "clip", "asset-1", "video-1", 0.0, 0.0, 4.0,
+            keyframes=(TransformKeyframe(1.0), TransformKeyframe(1.0)),
+        )
+    with pytest.raises(ValueError, match="supera la duración"):
+        TimelineClip(
+            "clip", "asset-1", "video-1", 0.0, 0.0, 4.0,
+            keyframes=(TransformKeyframe(5.0),),
+        )

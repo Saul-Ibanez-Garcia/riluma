@@ -7,8 +7,10 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF,
+)
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
@@ -214,6 +216,18 @@ class TimelineCanvas(QWidget):
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                     label,
                 )
+                if clip.keyframes:
+                    painter.setPen(QPen(QColor("#9a5a00"), 1))
+                    painter.setBrush(QColor("#ffcb58"))
+                    for keyframe in clip.keyframes:
+                        marker_x = left + keyframe.time_seconds * self._pixels_per_second
+                        marker_y = rectangle.top() + 13
+                        painter.drawPolygon(QPolygonF([
+                            QPointF(marker_x, marker_y - 5),
+                            QPointF(marker_x + 5, marker_y),
+                            QPointF(marker_x, marker_y + 5),
+                            QPointF(marker_x - 5, marker_y),
+                        ]))
 
         playhead_x = self.LABEL_WIDTH + self._playhead_seconds * self._pixels_per_second
         painter.setPen(QPen(QColor("#111518"), 2))
@@ -452,6 +466,19 @@ class RilumaEditorWindow(QMainWindow):
         form.addRow("Opacidad", self.opacity_spin)
         layout.addLayout(form)
 
+        keyframe_row = QHBoxLayout()
+        self.keyframe_button = QPushButton("◇ Añadir fotograma")
+        self.keyframe_button.setObjectName("accentButton")
+        self.keyframe_button.clicked.connect(self._add_current_keyframe)
+        keyframe_row.addWidget(self.keyframe_button, 1)
+        self.remove_keyframe_button = QPushButton("Quitar")
+        self.remove_keyframe_button.clicked.connect(self._remove_current_keyframe)
+        keyframe_row.addWidget(self.remove_keyframe_button)
+        layout.addLayout(keyframe_row)
+        self.keyframe_count_label = QLabel("Sin animación")
+        self.keyframe_count_label.setObjectName("muted")
+        layout.addWidget(self.keyframe_count_label)
+
         self.reset_transform_button = QPushButton("Restablecer transformación")
         self.reset_transform_button.clicked.connect(
             self._reset_selected_clip_transform
@@ -478,6 +505,8 @@ class RilumaEditorWindow(QMainWindow):
         for spin in self._transform_spins:
             spin.editingFinished.connect(self._apply_clip_transform)
             spin.setEnabled(False)
+        self.keyframe_button.setEnabled(False)
+        self.remove_keyframe_button.setEnabled(False)
         self.reset_transform_button.setEnabled(False)
         return panel
 
@@ -935,21 +964,90 @@ class RilumaEditorWindow(QMainWindow):
         for spin in self._transform_spins:
             spin.setEnabled(can_transform)
         self.reset_transform_button.setEnabled(can_transform)
+        self.keyframe_button.setEnabled(can_transform)
+        self.remove_keyframe_button.setEnabled(can_transform)
         if not can_transform:
+            self.keyframe_count_label.setText("Sin animación")
             return
 
+        local_time = self._clip_local_time(clip)
+        transform = clip.transform_at(local_time)
         values = (
-            clip.position_x,
-            clip.position_y,
-            clip.scale_x * 100.0,
-            clip.scale_y * 100.0,
-            clip.rotation_degrees,
-            clip.opacity * 100.0,
+            transform.position_x,
+            transform.position_y,
+            transform.scale_x * 100.0,
+            transform.scale_y * 100.0,
+            transform.rotation_degrees,
+            transform.opacity * 100.0,
         )
         for spin, value in zip(self._transform_spins, values):
             spin.blockSignals(True)
             spin.setValue(value)
             spin.blockSignals(False)
+
+        tolerance = 0.5 / self._editor.document.frame_rate
+        keyframe_exists = any(
+            abs(frame.time_seconds - local_time) <= tolerance
+            for frame in clip.keyframes
+        )
+        self.keyframe_button.setText(
+            "◇ Actualizar fotograma" if keyframe_exists else "◇ Añadir fotograma"
+        )
+        self.remove_keyframe_button.setEnabled(keyframe_exists)
+        self.keyframe_count_label.setText(
+            f"{len(clip.keyframes)} fotograma(s) clave · "
+            f"{self._format_time(local_time)}"
+        )
+
+    def _clip_local_time(self, clip: TimelineClip) -> float:
+        elapsed = min(
+            clip.duration,
+            max(0.0, self._playhead_seconds - clip.timeline_start),
+        )
+        frame_rate = self._editor.document.frame_rate
+        return min(clip.duration, round(elapsed * frame_rate) / frame_rate)
+
+    def _add_current_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            updated = self._editor.set_clip_keyframe(
+                clip.clip_id,
+                self._clip_local_time(clip),
+                position_x=self.position_x_spin.value(),
+                position_y=self.position_y_spin.value(),
+                scale_x=self.scale_x_spin.value() / 100.0,
+                scale_y=self.scale_y_spin.value() / 100.0,
+                rotation_degrees=self.rotation_spin.value(),
+                opacity=self.opacity_spin.value() / 100.0,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo añadir el fotograma clave: {exc}", 5000,
+            )
+            return
+        if updated != clip:
+            self._invalidate_timeline_preview()
+            self._refresh_timeline()
+            self.statusBar().showMessage("Fotograma clave añadido o actualizado.", 4000)
+
+    def _remove_current_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            self._editor.remove_clip_keyframe(
+                clip.clip_id,
+                self._clip_local_time(clip),
+                tolerance_seconds=0.5 / self._editor.document.frame_rate,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Fotograma clave eliminado.", 3500)
 
     def _apply_clip_transform(self) -> None:
         clip = self._selected_clip()
@@ -959,15 +1057,22 @@ class RilumaEditorWindow(QMainWindow):
         if track is None or track.kind not in ("video", "overlay"):
             return
         try:
-            updated = self._editor.set_clip_transform(
-                clip.clip_id,
-                position_x=self.position_x_spin.value(),
-                position_y=self.position_y_spin.value(),
-                scale_x=self.scale_x_spin.value() / 100.0,
-                scale_y=self.scale_y_spin.value() / 100.0,
-                rotation_degrees=self.rotation_spin.value(),
-                opacity=self.opacity_spin.value() / 100.0,
-            )
+            values = {
+                "position_x": self.position_x_spin.value(),
+                "position_y": self.position_y_spin.value(),
+                "scale_x": self.scale_x_spin.value() / 100.0,
+                "scale_y": self.scale_y_spin.value() / 100.0,
+                "rotation_degrees": self.rotation_spin.value(),
+                "opacity": self.opacity_spin.value() / 100.0,
+            }
+            if clip.keyframes:
+                updated = self._editor.set_clip_keyframe(
+                    clip.clip_id, self._clip_local_time(clip), **values,
+                )
+            else:
+                updated = self._editor.set_clip_transform(
+                    clip.clip_id, **values,
+                )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(
                 f"No se pudo transformar el clip: {exc}", 5000,
@@ -985,10 +1090,13 @@ class RilumaEditorWindow(QMainWindow):
     def _reset_selected_clip_transform(self) -> None:
         if self._selected_clip() is None:
             return
-        defaults = (0.0, 0.0, 100.0, 100.0, 0.0, 100.0)
-        for spin, value in zip(self._transform_spins, defaults):
-            spin.setValue(value)
-        self._apply_clip_transform()
+        try:
+            self._editor.reset_clip_transform(self._selected_clip_id)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
 
     def _move_clip(self, clip_id: str, timeline_start: float, target_track_id: str) -> None:
         try:
@@ -1205,6 +1313,7 @@ class RilumaEditorWindow(QMainWindow):
                 f"{self._format_time(self._playhead_seconds)}  /  "
                 f"{self._format_time(self._editor.document.duration)}"
             )
+            self._refresh_transform_inspector()
             return
         clip = self._selected_playing_clip()
         if clip is None:
@@ -1225,6 +1334,7 @@ class RilumaEditorWindow(QMainWindow):
             f"{self._format_time(self._playhead_seconds)}  /  "
             f"{self._format_time(self._editor.document.duration)}"
         )
+        self._refresh_transform_inspector()
 
     def _selected_playing_clip(self) -> TimelineClip | None:
         _track, clip = self._find_clip(self._playing_clip_id)
