@@ -190,7 +190,9 @@ def build_timeline_render_command(
     ]
     current_base = "vbase0"
 
-    for layer_index, item in enumerate(visual_inputs, start=1):
+    # La pista con menor orden aparece más arriba en la interfaz y debe
+    # componerse al final para quedar visualmente por encima de las inferiores.
+    for layer_index, item in enumerate(reversed(visual_inputs), start=1):
         clip = item.clip
         layer_label = f"vlayer{layer_index}"
         next_base = f"vbase{layer_index}"
