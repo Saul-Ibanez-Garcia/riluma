@@ -1044,7 +1044,11 @@ def _log_transition_summary(transitions, log):
 def _apply_visual_continuation_guidance(transition, progression, following_role="unknown"):
     """Adapta efectos llamativos a la continuidad de acción medida."""
     status = str(progression.get("status", "not_measurable"))
-    aggressive = {"flash_cut", "glitch", "speed_ramp", "whip_pan"}
+    disruptive_effects = {
+        "action_continues": {"flash_cut", "glitch"},
+        "action_resolves": {"flash_cut", "glitch", "speed_ramp", "whip_pan"},
+        "action_begins": {"flash_cut", "glitch"},
+    }
     effect_type = str(transition.get("type", ""))
     intensity_limits = {
         "action_continues": 0.62,
@@ -1056,7 +1060,7 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
     if status == "action_continues" and following_role in payoff_roles:
         limit = min(limit or 1.0, 0.48)
         progression["visual_continuation"] = "settle_for_story_payoff"
-    if limit is not None and effect_type in aggressive:
+    if limit is not None and effect_type in disruptive_effects.get(status, set()):
         spec = _TRANSITIONS["jump_cut"]
         transition["type"] = "jump_cut"
         transition["ffmpeg_transition"] = spec["filter"]
@@ -1068,7 +1072,7 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
         transition["reason"] = str(transition.get("reason", "")) + (
             "; corte limpio para preservar la progresión de acción"
         )
-    elif status == "direction_reversal" and effect_type in aggressive:
+    elif status == "direction_reversal" and effect_type in {"flash_cut", "glitch", "speed_ramp", "whip_pan"}:
         transition["intensity"] = min(float(transition.get("intensity", 0.56)), 0.56)
         transition["reason"] = str(transition.get("reason", "")) + (
             "; cambio direccional conservado con efecto contenido"
