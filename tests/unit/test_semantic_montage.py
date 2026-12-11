@@ -121,6 +121,67 @@ def test_transcript_segments_rejects_empty_timed_transcript() -> None:
         semantic.transcript_segments([], target_duration=4.0)
 
 
+def test_transcript_segments_clips_words_to_actual_media_duration() -> None:
+    words = [
+        {"word": "fuera_inicio", "start": -2.0, "end": -1.0},
+        {"word": "inicio", "start": -0.5, "end": 1.0},
+        {"word": "final", "start": 3.5, "end": 8.0},
+        {"word": "fuera_final", "start": 5.0, "end": 6.0},
+    ]
+
+    segments = semantic.transcript_segments(words, target_duration=4.0)
+
+    assert len(segments) == 1
+    assert "inicio" in segments[0]["text"]
+    assert "final" in segments[0]["text"]
+    assert "fuera_inicio" not in segments[0]["text"]
+    assert "fuera_final" not in segments[0]["text"]
+
+
+def test_transcript_segments_sorts_words_and_ignores_non_finite_timestamps() -> None:
+    words = [
+        {"word": "mundo", "start": 0.8, "end": 1.0},
+        {"word": "invalida_nan", "start": float("nan"), "end": 1.1},
+        {"word": "invalida_infinito", "start": 0.4, "end": float("inf")},
+        {"word": "Hola", "start": 0.0, "end": 0.2},
+    ]
+
+    segments = semantic.transcript_segments(words, target_duration=2.0)
+
+    assert "Hola mundo" in segments[0]["text"]
+    assert "invalida_nan" not in segments[0]["text"]
+    assert "invalida_infinito" not in segments[0]["text"]
+
+
+def test_transcript_segments_rejects_transcript_outside_media_duration() -> None:
+    words = [
+        {"word": "futura", "start": 8.0, "end": 9.0},
+        {"word": "anterior", "start": -3.0, "end": -1.0},
+    ]
+
+    with pytest.raises(RuntimeError, match="dentro de la duración"):
+        semantic.transcript_segments(words, target_duration=4.0)
+
+
+@pytest.mark.parametrize("duration", [0.0, -1.0, float("nan"), float("inf")])
+def test_transcript_segments_rejects_invalid_media_duration(duration: float) -> None:
+    with pytest.raises(ValueError, match="finito y positivo"):
+        semantic.transcript_segments(
+            [{"word": "hola", "start": 0.0, "end": 0.2}],
+            target_duration=duration,
+        )
+
+
+@pytest.mark.parametrize("segment_seconds", [0.0, -1.0, float("nan"), float("inf")])
+def test_transcript_segments_rejects_invalid_segment_duration(segment_seconds: float) -> None:
+    with pytest.raises(ValueError, match="segmentos"):
+        semantic.transcript_segments(
+            [{"word": "hola", "start": 0.0, "end": 0.2}],
+            target_duration=4.0,
+            segment_seconds=segment_seconds,
+        )
+
+
 def test_maximum_weight_assignment_finds_global_optimum_and_unique_columns() -> None:
     assignment = semantic._maximum_weight_assignment([
         [10.0, 9.0],
