@@ -222,12 +222,13 @@ def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) ->
     matching_statuses = {"matching_direction", "direction_continues"}
     measured_scores: list[float] = []
     progression_scores: list[float] = []
+    measured_boundaries: set[int] = set()
     progression_counts: dict[str, int] = {}
     guidance_counts: dict[str, int] = {}
     matching_count = 0
     direction_change_count = 0
     review_count = 0
-    for item in items:
+    for index, item in enumerate(items):
         status = str(item.get("action_continuity", "not_measurable"))
         score = _finite(item.get("action_continuity_score"), float("nan"))
         if status in matching_statuses:
@@ -236,31 +237,34 @@ def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) ->
             direction_change_count += 1
         if math.isfinite(score):
             measured_scores.append(max(0.0, min(1.0, score)))
+            measured_boundaries.add(index)
         progression = str(item.get("action_progression", "not_measurable"))
         guidance = str(item.get("visual_continuation", "neutral_transition"))
         progression_counts[progression] = progression_counts.get(progression, 0) + 1
-        if progression != "not_measurable" and math.isfinite(
-            _finite(item.get("action_progression_score"), float("nan"))
-        ):
-            progression_scores.append(max(0.0, min(1.0, float(item["action_progression_score"]))))
+        progression_score = _finite(item.get("action_progression_score"), float("nan"))
+        if progression != "not_measurable" and math.isfinite(progression_score):
+            progression_scores.append(max(0.0, min(1.0, progression_score)))
+            measured_boundaries.add(index)
         guidance_counts[guidance] = guidance_counts.get(guidance, 0) + 1
         review_count += int(bool(item.get("action_review_recommended", False)))
 
-    measured_count = len(measured_scores)
+    direction_count = len(measured_scores)
+    measured_count = len(measured_boundaries)
     progression_count = len(progression_scores)
     total_count = len(items)
     not_measurable_count = max(0, total_count - measured_count)
     return {
-        "status": "measured" if measured_count or progression_count else "not_available",
+        "status": "measured" if measured_count else "not_available",
         "transition_count": total_count,
         "measured_boundary_count": measured_count,
         "matching_direction_count": matching_count,
         "direction_change_count": direction_change_count,
         "not_measurable_count": not_measurable_count,
         "measurement_coverage_ratio": round(measured_count / total_count, 3) if total_count else 0.0,
-        "matching_direction_ratio": round(matching_count / measured_count, 3) if measured_count else None,
+        "matching_direction_ratio": round(matching_count / direction_count, 3) if direction_count else None,
         "mean_continuity_score": round(statistics.fmean(measured_scores), 3) if measured_scores else None,
         "action_progression_count": progression_count,
+        "action_progression_coverage_ratio": round(progression_count / total_count, 3) if total_count else 0.0,
         "action_progression_counts": progression_counts,
         "mean_action_progression_score": (
             round(statistics.fmean(progression_scores), 3) if progression_scores else None
