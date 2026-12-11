@@ -543,7 +543,10 @@ def _cinematic_coverage_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     if result["status"] not in {"measured", "not_available"}:
         result["status"] = "not_available"
     safe_proposals = []
-    for proposal in summary.get("proposals", [])[:16]:
+    raw_proposals = summary.get("proposals")
+    if not isinstance(raw_proposals, list):
+        raw_proposals = []
+    for proposal in raw_proposals[:16]:
         if not isinstance(proposal, dict):
             continue
         safe_proposals.append({
