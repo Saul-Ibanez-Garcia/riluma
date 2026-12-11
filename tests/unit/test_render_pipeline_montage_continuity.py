@@ -4,6 +4,7 @@ from pathlib import Path
 
 import render_pipeline_montage
 from render_pipeline_models import ExportProfile, SourceAnalysis
+from render_pipeline_montage import _summarize_editorial_plan
 
 
 def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatch) -> None:
@@ -34,3 +35,27 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
     assert summary["measured_boundary_count"] == 2
     assert summary["direction_change_count"] == 1
     assert "/private/source.mp4" not in str(summary)
+
+
+
+def test_editorial_plan_summary_counts_semantic_matches_below_threshold() -> None:
+    summary = _summarize_editorial_plan([
+        {
+            "path": Path("weak.mp4"), "take": 2.0,
+            "semantic_match_score": 0.18, "semantic_match_margin": 0.0,
+            "semantic_match_sufficient": False,
+            "semantic_match_threshold": 0.25,
+            "semantic_best_available_score": 0.18,
+        },
+        {
+            "path": Path("strong.mp4"), "take": 2.0,
+            "semantic_match_score": 0.42, "semantic_match_margin": 0.2,
+            "semantic_match_sufficient": True,
+            "semantic_match_threshold": 0.25,
+            "semantic_best_available_score": 0.42,
+        },
+    ])
+
+    assert summary["insufficient_semantic_match_count"] == 1
+    assert summary["semantic_match_threshold"] == 0.25
+    assert summary["mean_best_available_semantic_match"] == 0.30
