@@ -346,6 +346,8 @@ def analyze_action_story_sequence(
                     match_status = "ambiguous"
                 elif best_similarity < 0.58:
                     match_status = "new_subject"
+                else:
+                    match_status = "ambiguous"
 
         if eligible and matched_entity is None and match_status == "new_subject":
             matched_entity = {
