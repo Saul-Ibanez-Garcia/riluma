@@ -45,7 +45,7 @@ def _keyframe_expression(
     *,
     time_variable: str = "t",
 ) -> str:
-    """Construye una expresión FFmpeg lineal en el tiempo local del clip."""
+    """Construye una expresión FFmpeg con la curva definida por cada keyframe."""
     if not clip.keyframes:
         return _number(getattr(clip, property_name))
 
@@ -55,10 +55,22 @@ def _keyframe_expression(
         start_value = getattr(left, property_name)
         end_value = getattr(right, property_name)
         span = right.time_seconds - left.time_seconds
+        progress = (
+            f"(({local_time}-{_number(left.time_seconds)})/{_number(span)})"
+        )
+        if left.interpolation == "ease_in":
+            progress = f"({progress})*({progress})"
+        elif left.interpolation == "ease_out":
+            progress = f"(1-(1-({progress}))*(1-({progress})))"
+        elif left.interpolation == "ease_in_out":
+            progress = (
+                f"if(lt(({progress}),0.5),"
+                f"2*({progress})*({progress}),"
+                f"1-2*(1-({progress}))*(1-({progress})))"
+            )
         interpolated = (
             f"({_number(start_value)}+"
-            f"({_number(end_value - start_value)})*"
-            f"(({local_time}-{_number(left.time_seconds)})/{_number(span)}))"
+            f"({_number(end_value - start_value)})*({progress}))"
         )
         expression = (
             f"if(lt({local_time},{_number(right.time_seconds)}),"
