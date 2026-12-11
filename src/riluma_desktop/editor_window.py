@@ -606,6 +606,12 @@ class TransformHandlesOverlay(QWidget):
                 10.0, max(0.01, abs(local_y) / (content.height() / 2.0)),
             )
         self.update()
+        self.transform_preview_changed.emit(
+            self._clip_id,
+            self._values["position_x"], self._values["position_y"],
+            self._values["scale_x"], self._values["scale_y"],
+            self._values["rotation_degrees"],
+        )
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
