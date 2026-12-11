@@ -11,7 +11,7 @@ from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 try:
@@ -29,6 +29,7 @@ from riluma_backend.application.timeline_editor import TimelineEditError, Timeli
 from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
 )
+from .render_worker import TimelineRenderWorker
 
 
 EDITOR_STYLESHEET = """
@@ -305,6 +306,9 @@ class RilumaEditorWindow(QMainWindow):
         self._playhead_seconds = 0.0
         self._active_filter = "all"
         self._generator_window = None
+        self._render_worker: TimelineRenderWorker | None = None
+        self._export_progress: QProgressDialog | None = None
+        self._closing_after_render = False
         self._image_playback_timer = QTimer(self)
         self._image_playback_timer.setInterval(33)
         self._image_playback_timer.timeout.connect(self._advance_image_frame)
@@ -1116,15 +1120,109 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.activateWindow()
 
     def _export_timeline(self) -> None:
-        QMessageBox.information(
+        if self._render_worker is not None and self._render_worker.isRunning():
+            self.statusBar().showMessage("Ya hay una exportación en curso.", 4000)
+            return
+        if self._editor.document.duration <= 0:
+            QMessageBox.information(
+                self, "Línea de tiempo vacía",
+                "Añade al menos un clip de vídeo o imagen antes de exportar.",
+            )
+            return
+
+        default_path = Path.home() / "Riluma" / f"{self._editor.document.name}.mp4"
+        selected_path, _filter = QFileDialog.getSaveFileName(
             self,
-            "Exportación de la línea de tiempo",
-            "La interfaz y las operaciones de edición ya utilizan el nuevo documento multipista. "
-            "El render por composición de esas pistas se conectará en la siguiente etapa. "
-            "Por ahora, usa «Generador IA» para conservar el flujo de exportación actual.",
+            "Exportar vídeo",
+            str(default_path),
+            "Vídeo MP4 (*.mp4)",
         )
+        if not selected_path:
+            return
+        output_path = Path(selected_path).expanduser()
+        if output_path.suffix.lower() != ".mp4":
+            output_path = output_path.with_suffix(".mp4")
+
+        self._export_progress = QProgressDialog(
+            "Preparando composición multipista…", "Cancelar", 0, 100, self,
+        )
+        self._export_progress.setWindowTitle("Exportando vídeo")
+        self._export_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._export_progress.setMinimumDuration(0)
+        self._export_progress.setAutoClose(False)
+        self._export_progress.setAutoReset(False)
+        self._export_progress.canceled.connect(self._cancel_timeline_export)
+
+        worker = TimelineRenderWorker(self._editor.document, output_path, self)
+        worker.progress.connect(self._update_export_progress)
+        worker.completed.connect(self._timeline_export_completed)
+        worker.failed.connect(self._timeline_export_failed)
+        worker.cancelled.connect(self._timeline_export_cancelled)
+        worker.finished.connect(self._timeline_render_worker_finished)
+        self._render_worker = worker
+        self.export_button.setEnabled(False)
+        self._export_progress.show()
+        worker.start()
+
+    def _cancel_timeline_export(self) -> None:
+        if self._render_worker is not None and self._render_worker.isRunning():
+            self._render_worker.cancel()
+            self.statusBar().showMessage("Cancelando exportación…", 4000)
+
+    def _update_export_progress(self, value: int, message: str) -> None:
+        if self._export_progress is None:
+            return
+        self._export_progress.setLabelText(str(message))
+        if value >= 0:
+            self._export_progress.setValue(max(0, min(100, int(value))))
+
+    def _close_export_progress(self) -> None:
+        if self._export_progress is not None:
+            self._export_progress.close()
+            self._export_progress.deleteLater()
+            self._export_progress = None
+        self.export_button.setEnabled(True)
+
+    def _timeline_export_completed(self, output_path: str) -> None:
+        self._close_export_progress()
+        self.statusBar().showMessage(f"Vídeo exportado: {Path(output_path).name}", 8000)
+        if not self._closing_after_render:
+            QMessageBox.information(
+                self, "Exportación terminada",
+                f"El vídeo se exportó correctamente:\\n{output_path}",
+            )
+
+    def _timeline_export_failed(self, error: str) -> None:
+        self._close_export_progress()
+        self.statusBar().showMessage("La exportación no se pudo completar.", 6000)
+        if not self._closing_after_render:
+            QMessageBox.critical(
+                self, "Error al exportar",
+                f"No se pudo generar el vídeo.\\n\\n{error}",
+            )
+
+    def _timeline_export_cancelled(self) -> None:
+        self._close_export_progress()
+        self.statusBar().showMessage("Exportación cancelada. No se publicó un archivo parcial.", 6000)
+
+    def _timeline_render_worker_finished(self) -> None:
+        worker = self._render_worker
+        self._render_worker = None
+        if worker is not None:
+            worker.deleteLater()
+        if self._closing_after_render:
+            self._closing_after_render = False
+            self.close()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._render_worker is not None and self._render_worker.isRunning():
+            event.ignore()
+            self._closing_after_render = True
+            if self._export_progress is not None:
+                self._export_progress.cancel()
+            self._cancel_timeline_export()
+            self.statusBar().showMessage("Cerrando después de cancelar la exportación…")
+            return
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
