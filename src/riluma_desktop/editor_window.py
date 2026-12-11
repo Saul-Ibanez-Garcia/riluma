@@ -434,7 +434,7 @@ class RilumaEditorWindow(QMainWindow):
         self.insert_button.setEnabled(False)
         self.insert_button.clicked.connect(self._insert_selected_asset)
         layout.addWidget(self.insert_button)
-        helper = QLabel("Doble clic en un medio para insertarlo en el cursor.")
+        helper = QLabel("Doble clic para añadir el medio al final de su pista.")
         helper.setObjectName("muted")
         helper.setWordWrap(True)
         layout.addWidget(helper)
@@ -708,7 +708,11 @@ class RilumaEditorWindow(QMainWindow):
             track = self._add_track(kind)
         else:
             track = tracks[0]
-        start = max(0.0, self._playhead_seconds)
+        track_end = max(
+            (item.timeline_end for item in track.clips if item.enabled),
+            default=0.0,
+        )
+        start = max(0.0, self._playhead_seconds, track_end)
         try:
             clip = self._editor.insert_clip(
                 track.track_id, asset.asset_id, start, 0.0,
@@ -966,6 +970,10 @@ class RilumaEditorWindow(QMainWindow):
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo abrir el proyecto", str(exc))
             return
+        if self.player is not None:
+            self.player.stop()
+        self._playing_clip_id = ""
+        self._active_media_path = ""
         self._editor = TimelineEditor(document)
         self._project_path = Path(path).expanduser().resolve(strict=False)
         self._selected_clip_id = ""
