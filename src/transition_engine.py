@@ -1236,20 +1236,17 @@ def plan_automatic_transitions(
         cumulative_raw += float(montage_plan[index + 1]["take"])
 
     subject_tracks = [None] * len(montage_plan)
+    track_montage_subjects = subject_tracker_fn
     if subject_tracking:
-        if subject_tracker_fn is None:
+        if track_montage_subjects is None:
             try:
                 from subject_tracking import track_montage_subjects
             except ImportError:
                 track_montage_subjects = None
-        else:
-            track_montage_subjects = subject_tracker_fn
         if track_montage_subjects is not None:
             tracking_plan = []
             for item, descriptor in zip(montage_plan, descriptors):
                 enriched = dict(item)
-                # Motion Director adapta la densidad del seguimiento al
-                # movimiento detectado en el análisis de fotogramas.
                 for key in ("motion_strength", "motion_energy", "start_motion_strength", "end_motion_strength"):
                     try:
                         enriched[key] = max(
@@ -1263,12 +1260,50 @@ def plan_automatic_transitions(
             )
     from action_story_director import analyze_action_story_sequence
     action_sequence = analyze_action_story_sequence(subject_tracks, montage_plan)
+    from cinematic_coverage_director import (
+        analyze_cinematic_coverage,
+        attach_coverage_proposals,
+        build_coverage_candidate_plan,
+        select_coverage_candidate_scenes,
+    )
+    coverage_scene_indices = select_coverage_candidate_scenes(
+        montage_plan, subject_tracks, action_sequence,
+    )
+    coverage_candidates = build_coverage_candidate_plan(
+        montage_plan, coverage_scene_indices,
+    )
+    alternative_records = []
+    if coverage_candidates and track_montage_subjects is not None:
+        alternative_tracks = track_montage_subjects(
+            coverage_candidates, log, cancel_event,
+            model_dir=subject_model_path, ffmpeg=ffmpeg,
+        )
+        for candidate_entry, candidate_track in zip(coverage_candidates, alternative_tracks):
+            alternative_records.append({
+                "scene_index": int(candidate_entry["_coverage_scene_index"]),
+                "entry": candidate_entry,
+                "track": candidate_track,
+            })
+    cinematic_coverage = analyze_cinematic_coverage(
+        montage_plan, subject_tracks, action_sequence, alternative_records,
+    )
     _annotate_action_continuity(
         transitions, subject_tracks, log, montage_plan, action_sequence,
     )
     clips = _build_clip_effects(
         montage_plan, descriptors, transitions, subject_tracks, action_sequence,
     )
+    attach_coverage_proposals(clips, cinematic_coverage)
+    if cinematic_coverage["coverage_proposal_count"]:
+        log(
+            f"Cinematic Coverage Director: {cinematic_coverage['coverage_proposal_count']} "
+            "alternativa(s) de cobertura preparadas para revisión; no se sustituyeron planos."
+        )
+    elif cinematic_coverage["narrative_coverage_gap_count"]:
+        log(
+            f"Cinematic Coverage Director: {cinematic_coverage['narrative_coverage_gap_count']} "
+            "oportunidad(es) de cobertura detectadas; no hay una alternativa medida y fiable."
+        )
     counts = _log_transition_summary(transitions, log)
     composed = sum(1 for clip in clips if clip.get("composition", {}).get("shot_scale"))
     action_measured = sum(1 for clip in clips if clip.get("action_story", {}).get("action") not in (None, "unclassified"))
@@ -1294,6 +1329,7 @@ def plan_automatic_transitions(
         "counts": counts,
         "subject_tracks": subject_tracks,
         "action_sequence": action_sequence,
+        "cinematic_coverage": cinematic_coverage,
     }
 
 def _transition_reason(effect_type: str, speech: dict[str, Any], beat: dict[str, Any], similarity: float, motion: float) -> str:

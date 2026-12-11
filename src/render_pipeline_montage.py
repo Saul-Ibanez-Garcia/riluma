@@ -185,6 +185,13 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
             "status": "not_available", "scene_count": len(montage_plan),
         }
     )
+    coverage_summary = automatic_plan.get("cinematic_coverage")
+    settings["_riluma_cinematic_coverage"] = (
+        dict(coverage_summary) if isinstance(coverage_summary, dict) else {
+            "status": "not_available", "scene_count": len(montage_plan),
+            "proposals": [], "scene_gaps": [],
+        }
+    )
     if isinstance(automatic_plan.get("music_rhythm"), dict):
         rhythm = automatic_plan["music_rhythm"]
         settings["_riluma_music_rhythm"] = {

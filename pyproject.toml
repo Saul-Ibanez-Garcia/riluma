@@ -55,7 +55,7 @@ riluma-semantic-calibrate = "semantic_calibration:main"
 package-dir = { "" = "src" }
 py-modules = [
   "audio_direction", "audio_visual_analysis", "auto_director", "autodirector_engine", "editorial_quality_engine", "batch_generation_service",
-  "batch_queue_service", "clip_analysis", "cinematic_director", "delivery_pack", "diagnostics_service",
+  "batch_queue_service", "clip_analysis", "cinematic_coverage_director", "cinematic_director", "delivery_pack", "diagnostics_service",
   "environment_check", "editorial_autorepair", "editorial_improvement_loop", "editorial_scene_repair", "generation_service", "logging_setup",
   "media_metadata_service", "media_relinking", "media_runtime", "montage_planner",
   "preferences_service", "production_queue", "project_recovery", "quality_director", "reel_evaluator",
