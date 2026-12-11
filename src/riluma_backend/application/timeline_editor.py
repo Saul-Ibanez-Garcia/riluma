@@ -263,7 +263,7 @@ class TimelineEditor:
                     if rotation_degrees is None else rotation_degrees
                 ),
                 opacity=current.opacity if opacity is None else opacity,
-                interpolation=existing.interpolation if existing else "linear",
+                interpolation=existing.interpolation if existing else current.interpolation,
             )
             if frame.time_seconds > clip.duration + 1e-6:
                 raise ValueError("El fotograma clave supera la duración del clip.")
