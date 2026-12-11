@@ -344,7 +344,16 @@ class TimelineCanvas(QWidget):
     ) -> None:
         self._document = document
         self._selected_clip_id = str(selected_clip_id or "")
-        next_assets = {asset.asset_id: asset for asset in document.assets}
+        referenced_asset_ids = {
+            clip.asset_id
+            for track in document.tracks
+            for clip in track.clips
+        }
+        next_assets = {
+            asset.asset_id: asset
+            for asset in document.assets
+            if asset.asset_id in referenced_asset_ids
+        }
         for removed_id in set(self._assets_by_id) - set(next_assets):
             self._asset_preview_fingerprints.pop(removed_id, None)
             self._asset_preview_pixmaps.pop(removed_id, None)
