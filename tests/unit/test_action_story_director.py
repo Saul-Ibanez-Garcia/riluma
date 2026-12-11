@@ -382,7 +382,7 @@ def test_sequence_analysis_keeps_medium_similarity_as_unmeasurable() -> None:
     result = analyze_action_story_sequence(
         [
             _sequence_track(_sequence_signature((1.0, 0.0))),
-            _sequence_track(_sequence_signature((0.5, 0.5))),
+            _sequence_track(_sequence_signature((0.7, 0.3))),
         ],
         [{}, {}],
     )
