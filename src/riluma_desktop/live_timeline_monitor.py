@@ -34,8 +34,8 @@ class LiveLayerSpec:
 class _LiveLayer:
     spec: LiveLayerSpec
     item: QGraphicsVideoItem | QGraphicsPixmapItem | None
-    player: QMediaPlayer
-    audio_output: QAudioOutput
+    player: QMediaPlayer | None
+    audio_output: QAudioOutput | None
     width: float
     height: float
     active: bool = False
@@ -170,19 +170,21 @@ class LiveTimelineCompositor(QObject):
                 item.setVisible(False)
                 self._scene.addItem(item)
 
-            player = QMediaPlayer(self)
-            audio_output = QAudioOutput(self)
-            audio_output.setVolume(0.0 if track.muted else 1.0)
-            player.setAudioOutput(audio_output)
-            if isinstance(item, QGraphicsVideoItem):
-                player.setVideoOutput(item)
+            player = None
+            audio_output = None
             if asset.media_type != "image":
+                player = QMediaPlayer(self)
+                audio_output = QAudioOutput(self)
+                audio_output.setVolume(0.0 if track.muted else 1.0)
+                player.setAudioOutput(audio_output)
+                if isinstance(item, QGraphicsVideoItem):
+                    player.setVideoOutput(item)
                 player.setSource(QUrl.fromLocalFile(asset.path))
                 player.setPlaybackRate(clip.playback_rate)
-            player.errorOccurred.connect(
-                lambda _error, _message, name=Path(asset.path).name:
-                self.media_error.emit(f"No se pudo reproducir '{name}'.")
-            )
+                player.errorOccurred.connect(
+                    lambda _error, _message, name=Path(asset.path).name:
+                    self.media_error.emit(f"No se pudo reproducir '{name}'.")
+                )
             self._layers[clip.clip_id] = _LiveLayer(
                 spec, item, player, audio_output, width, height,
             )
@@ -258,7 +260,7 @@ class LiveTimelineCompositor(QObject):
             if layer.item is not None:
                 layer.item.setVisible(active)
             if not active:
-                if layer.active:
+                if layer.active and layer.player is not None:
                     layer.player.pause()
                 layer.active = False
                 continue
@@ -268,19 +270,23 @@ class LiveTimelineCompositor(QObject):
             if layer.spec.asset.media_type == "image":
                 layer.active = True
                 continue
+            player = layer.player
+            if player is None:
+                layer.active = False
+                continue
             source_time = self._clip_source_time(clip, position)
             expected_ms = max(0, round(source_time * 1000))
-            actual_seconds = layer.player.position() / 1000.0
+            actual_seconds = player.position() / 1000.0
             drift = abs(actual_seconds - source_time)
             if force_seek or not layer.active or drift > self.RESYNC_THRESHOLD_SECONDS:
-                layer.player.setPlaybackRate(clip.playback_rate)
-                layer.player.setPosition(expected_ms)
+                player.setPlaybackRate(clip.playback_rate)
+                player.setPosition(expected_ms)
             if self._playing:
-                if layer.player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
-                    layer.player.play()
+                if player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
+                    player.play()
             else:
-                if layer.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-                    layer.player.pause()
+                if player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                    player.pause()
             layer.active = True
 
     def seek(self, seconds: float, *, keep_playing: bool | None = None) -> None:
@@ -324,7 +330,7 @@ class LiveTimelineCompositor(QObject):
         self._playing = False
         self._timer.stop()
         for layer in self._layers.values():
-            if layer.active:
+            if layer.active and layer.player is not None:
                 layer.player.pause()
         self.position_changed.emit(self._position)
 
@@ -339,7 +345,8 @@ class LiveTimelineCompositor(QObject):
             self._playing = False
             self._timer.stop()
             for layer in self._layers.values():
-                layer.player.pause()
+                if layer.player is not None:
+                    layer.player.pause()
                 layer.active = False
                 if layer.item is not None:
                     layer.item.setVisible(False)
@@ -382,14 +389,21 @@ class LiveTimelineCompositor(QObject):
         self._timer.stop()
         self._playing = False
         for layer in self._layers.values():
-            layer.player.stop()
-            layer.player.setSource(QUrl())
+            if layer.player is not None:
+                layer.player.stop()
+                layer.player.setSource(QUrl())
+                try:
+                    layer.player.setVideoOutput(None)
+                    layer.player.setAudioOutput(None)
+                except (RuntimeError, TypeError):
+                    pass
+                layer.player.deleteLater()
+            if layer.audio_output is not None:
+                layer.audio_output.deleteLater()
             if layer.item is not None:
                 self._scene.removeItem(layer.item)
                 if isinstance(layer.item, QGraphicsVideoItem):
                     layer.item.deleteLater()
-            layer.player.deleteLater()
-            layer.audio_output.deleteLater()
         self._layers.clear()
         self._preview_transforms.clear()
         self._document = TimelineDocument.empty("Monitor en vivo")
