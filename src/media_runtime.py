@@ -85,15 +85,17 @@ def find_ffmpeg():
 
 def find_ffprobe():
     bundled = _find_bundled_media_tool("ffprobe")
-    found = bundled or (None if _bundled_media_required() else _find_system_media_tool("ffprobe"))
-    if found:
-        return found
+    if bundled:
+        return bundled
+    if _bundled_media_required():
+        return None
     ffmpeg = find_ffmpeg()
-    if ffmpeg:
-        companion = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
-        if companion.is_file():
-            return str(companion)
-    return None
+    if not ffmpeg:
+        return None
+    companion = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    if companion.is_file():
+        return str(companion)
+    return _find_system_media_tool("ffprobe")
 
 def _build_progress_command(command, progress_callback):
     if progress_callback is None or "-progress" in command:

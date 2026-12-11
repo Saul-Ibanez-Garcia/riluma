@@ -4,6 +4,7 @@ import build
 
 
 def test_ai_dependencies_install_torch_from_cpu_index_separately(tmp_path, monkeypatch):
+    monkeypatch.setattr(build.sys, "platform", "linux")
     requirements = tmp_path / "requirements-ai.txt"
     requirements.write_text("transformers==4.57.6\nsafetensors>=0.5.3\n", encoding="utf-8")
     monkeypatch.setattr(build, "AI_REQUIREMENTS", requirements)
@@ -26,6 +27,24 @@ def test_ai_dependencies_install_torch_from_cpu_index_separately(tmp_path, monke
     assert "-r" in requirements_install
     assert str(requirements) in requirements_install
     assert "torch" not in requirements.read_text(encoding="utf-8").lower()
+
+
+def test_macos_installs_torch_from_pypi_without_cpu_index(tmp_path, monkeypatch):
+    monkeypatch.setattr(build.sys, "platform", "darwin")
+    requirements = tmp_path / "requirements-ai.txt"
+    requirements.write_text("transformers==4.57.6\nsafetensors>=0.5.3\n", encoding="utf-8")
+    monkeypatch.setattr(build, "AI_REQUIREMENTS", requirements)
+
+    calls = []
+    monkeypatch.setattr(build, "run", lambda command, **kwargs: calls.append(command))
+    build._install_ai_dependencies(Path("/fake/python"))
+
+    assert len(calls) == 4
+    torch_install = calls[0]
+    assert "--index-url" in torch_install
+    assert build.PYPI_INDEX in torch_install
+    assert build.PYTORCH_CPU_INDEX not in torch_install
+    assert "torch>=2.9,<3" in torch_install
 
 
 def test_cpu_torch_verification_rejects_non_cpu_runtime(monkeypatch):

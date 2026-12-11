@@ -1,5 +1,12 @@
 # Historial de cambios
 
+## Sin publicar
+
+- Priorizar FFprobe junto al FFmpeg seleccionado y evitar falsos positivos cuando FFmpeg no está disponible.
+- Aislar las pruebas de render con subtítulos de entornos FFmpeg sin el filtro `subtitles` (libass).
+- Corregir y cubrir la instalación de PyTorch en macOS frente a la instalación CPU en Linux.
+- Corregir la expansión de variables en la receta de empaquetado macOS.
+
 ## 0.1.0 — Primera versión pública
 
 - Primera publicación de Riluma como proyecto de código abierto.
