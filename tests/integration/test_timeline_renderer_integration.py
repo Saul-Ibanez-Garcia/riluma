@@ -8,7 +8,10 @@ from PIL import Image, ImageDraw
 
 from media_runtime import find_ffmpeg, probe_media
 from riluma_backend.application.timeline_renderer import render_timeline_document
-from riluma_backend.application.timeline_preview import render_timeline_preview
+from riluma_backend.application.timeline_preview import (
+    render_timeline_preview,
+    render_timeline_preview_incremental,
+)
 from riluma_backend.infrastructure.ffmpeg_timeline_runtime import FfmpegTimelineRenderRuntime
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
@@ -103,3 +106,20 @@ def test_ffmpeg_renders_a_real_multipista_project_with_audio_and_alpha_overlay(t
     assert {"video", "audio"} <= preview_streams
     assert 0.8 <= preview_duration <= 1.3
     assert preview_progress and preview_progress[-1][0] == 100
+
+    incremental_output = tmp_path / "monitor-incremental.mp4"
+    incremental_progress: list[tuple[int, str]] = []
+    incremental_preview = render_timeline_preview_incremental(
+        document,
+        incremental_output,
+        runtime=FfmpegTimelineRenderRuntime(),
+        cache_directory=tmp_path / "preview-cache",
+        segment_seconds=0.5,
+        progress_callback=lambda value, message: incremental_progress.append((value, message)),
+    )
+    incremental_duration, incremental_streams = probe_media(incremental_preview)
+    assert incremental_preview == incremental_output.resolve()
+    assert incremental_preview.is_file() and incremental_preview.stat().st_size > 0
+    assert {"video", "audio"} <= incremental_streams
+    assert 0.8 <= incremental_duration <= 1.3
+    assert incremental_progress and incremental_progress[-1][0] == 100
