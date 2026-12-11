@@ -347,12 +347,16 @@ class TransformHandlesOverlay(QWidget):
         transform,
         canvas_width: float,
         canvas_height: float,
+        media_width: float | None = None,
+        media_height: float | None = None,
         *,
         enabled: bool,
     ) -> None:
         self._clip_id = str(clip_id or "")
         self._canvas_width = max(1.0, float(canvas_width))
         self._canvas_height = max(1.0, float(canvas_height))
+        self._media_width = max(1.0, float(media_width or canvas_width))
+        self._media_height = max(1.0, float(media_height or canvas_height))
         if transform is not None:
             self._values = {
                 name: float(getattr(transform, name))
@@ -367,7 +371,7 @@ class TransformHandlesOverlay(QWidget):
         self.setVisible(active)
         self.update()
 
-    def _content_rect(self) -> QRectF:
+    def _canvas_rect(self) -> QRectF:
         available = self.rect().adjusted(
             self.CANVAS_MARGIN, self.CANVAS_MARGIN,
             -self.CANVAS_MARGIN, -self.CANVAS_MARGIN,
@@ -389,13 +393,32 @@ class TransformHandlesOverlay(QWidget):
             available.width(), height,
         )
 
+    def _content_rect(self) -> QRectF:
+        canvas = self._canvas_rect()
+        if canvas.width() <= 1 or canvas.height() <= 1:
+            return QRectF()
+        media_ratio = self._media_width / self._media_height
+        canvas_ratio = canvas.width() / canvas.height()
+        if canvas_ratio > media_ratio:
+            width = canvas.height() * media_ratio
+            return QRectF(
+                canvas.center().x() - width / 2.0,
+                canvas.top(), width, canvas.height(),
+            )
+        height = canvas.width() / media_ratio
+        return QRectF(
+            canvas.left(),
+            canvas.center().y() - height / 2.0,
+            canvas.width(), height,
+        )
+
     def _center_point(self) -> QPointF:
-        content = self._content_rect()
+        canvas = self._canvas_rect()
         return QPointF(
-            content.center().x()
-            + self._values["position_x"] * content.width() / self._canvas_width,
-            content.center().y()
-            + self._values["position_y"] * content.height() / self._canvas_height,
+            canvas.center().x()
+            + self._values["position_x"] * canvas.width() / self._canvas_width,
+            canvas.center().y()
+            + self._values["position_y"] * canvas.height() / self._canvas_height,
         )
 
     def _corners(self) -> list[QPointF]:
@@ -497,17 +520,18 @@ class TransformHandlesOverlay(QWidget):
 
         delta_x = point.x() - self._drag_origin.x()
         delta_y = point.y() - self._drag_origin.y()
+        canvas = self._canvas_rect()
         content = self._content_rect()
-        if not content.width() or not content.height():
+        if not canvas.width() or not canvas.height() or not content.width() or not content.height():
             return
         if self._drag_mode == "move":
             self._values["position_x"] = (
                 self._drag_start["position_x"]
-                + delta_x * self._canvas_width / content.width()
+                + delta_x * self._canvas_width / canvas.width()
             )
             self._values["position_y"] = (
                 self._drag_start["position_y"]
-                + delta_y * self._canvas_height / content.height()
+                + delta_y * self._canvas_height / canvas.height()
             )
         elif self._drag_mode == "rotate":
             center = self._center_point()
@@ -1298,6 +1322,8 @@ class RilumaEditorWindow(QMainWindow):
             transform,
             self._editor.document.width,
             self._editor.document.height,
+            asset.width,
+            asset.height,
             enabled=can_transform,
         )
         values = (
