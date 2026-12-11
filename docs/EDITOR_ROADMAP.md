@@ -34,9 +34,10 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Búsqueda desde la línea de tiempo durante la reproducción del montaje compuesto.
 - [x] Invalidación del proxy al mover, recortar, dividir, borrar o deshacer cambios.
 - [x] Caché incremental por bloques: una edición solo recompone los segmentos afectados y concatena los bloques sin volver a codificarlos.
-- [ ] Composición live por fotograma durante la reproducción y actualización automática mientras se edita.
+- [x] Previsualización en vivo del clip fuente mediante elementos gráficos Qt: posición, escala, rotación y opacidad se aplican en memoria durante el arrastre y la reproducción de keyframes.
+- [ ] Composición live multipista por fotograma durante la reproducción y actualización automática de todas las capas mientras se edita.
 - [x] Inspector lateral de propiedades para clips visuales y restablecimiento de transformaciones.
-- [x] Manipuladores sobre el monitor para arrastrar, escalar desde las esquinas y rotar clips; los cambios se registran en el historial y actualizan el proxy compuesto.
+- [x] Manipuladores sobre el monitor para arrastrar, escalar desde las esquinas y rotar clips; la vista del clip fuente responde en vivo y cada gesto se registra como una operación única en el historial.
 - [ ] Snapping, marcadores, autosave y restauración de sesión.
 
 ### Etapa 3 — Render del editor
