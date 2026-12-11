@@ -155,10 +155,10 @@ class TimelineEditor:
         new_duration = (new_end - new_start) / clip.playback_rate
         new_timeline_start = clip.timeline_start + trim_offset
         keyframes = clip.keyframes
-        transform = clip.transform_at(trim_offset)
         if keyframes:
+            start_transform = clip.transform_at(max(0.0, trim_offset))
             keyframes = (
-                replace(transform, time_seconds=0.0),
+                replace(start_transform, time_seconds=0.0),
                 *(
                     replace(frame, time_seconds=frame.time_seconds - trim_offset)
                     for frame in clip.keyframes
