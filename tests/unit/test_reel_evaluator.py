@@ -317,3 +317,47 @@ def test_action_sequence_report_keeps_only_aggregate_subject_and_perspective_met
     assert "appearance_signature" not in report
 
 
+
+
+def test_cinematic_coverage_report_excludes_candidate_paths_and_keeps_review_metrics() -> None:
+    report = reel_evaluator._cinematic_coverage_assessment({
+        "_riluma_cinematic_coverage": {
+            "status": "measured",
+            "scene_count": 5,
+            "measured_scene_count": 5,
+            "unmeasured_scene_count": 0,
+            "distinct_scale_count": 3,
+            "scale_diversity_ratio": 0.75,
+            "shot_scale_distribution": {"wide": 1, "medium": 2, "close": 2},
+            "scale_transition_counts": {"same_scale": 1, "tighter": 2, "wider": 1},
+            "narrative_coverage_gap_count": 1,
+            "coverage_candidate_count": 2,
+            "coverage_proposal_count": 1,
+            "proposals": [{
+                "scene_index": 3,
+                "story_role": "payoff",
+                "current_scale": "medium",
+                "proposed_scale": "close",
+                "rank_score": 0.82,
+                "review_required": True,
+                "automatic_replacement": False,
+                "explanation": "La alternativa aporta close frente al plano medium.",
+                "candidate_path": "/private/source/alternate.mp4",
+                "candidate_start": 2.4,
+            }],
+            "scene_gaps": [{
+                "scene_index": 3,
+                "private_path": "/private/source/selected.mp4",
+            }],
+            "private_path": "/private/source/selected.mp4",
+        },
+    })
+
+    assert report["status"] == "measured"
+    assert report["scale_diversity_ratio"] == pytest.approx(0.75)
+    assert report["coverage_proposal_count"] == 1
+    assert report["reviewable_proposals"][0]["proposed_scale"] == "close"
+    assert report["reviewable_proposals"][0]["automatic_replacement"] is False
+    serialized = json.dumps(report, ensure_ascii=False)
+    assert "/private" not in serialized
+    assert "candidate_path" not in serialized
