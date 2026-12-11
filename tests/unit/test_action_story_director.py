@@ -300,15 +300,15 @@ def test_sequence_analysis_links_returning_subject_across_intercut_scenes() -> N
 def test_sequence_analysis_does_not_force_ambiguous_appearance_matches() -> None:
     from action_story_director import analyze_action_story_sequence
 
-    first = _sequence_track(_sequence_signature((0.95, 0.05)))
-    second = _sequence_track(_sequence_signature((0.80, 0.20)))
-    ambiguous = _sequence_track(_sequence_signature((0.875, 0.125)))
+    first = _sequence_track(_sequence_signature((1.0, 0.0)))
+    second = _sequence_track(_sequence_signature((0.0, 1.0)))
+    ambiguous = _sequence_track(_sequence_signature((0.4, 0.6)))
 
     result = analyze_action_story_sequence(
         [first, second, ambiguous],
         [{}, {}, {}],
-        appearance_threshold=0.90,
-        ambiguity_margin=0.20,
+        appearance_threshold=0.84,
+        ambiguity_margin=0.07,
     )
 
     assert result["scene_annotations"][2]["subject_match_status"] == "ambiguous"
