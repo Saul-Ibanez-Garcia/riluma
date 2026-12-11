@@ -54,11 +54,11 @@ def test_ffmpeg_renders_a_real_multipista_project_with_audio_and_alpha_overlay(t
     audio_asset = TimelineAsset("audio", str(audio_source), "audio", 1.0)
 
     video_track = TimelineTrack(
-        "video-1", "Vídeo 1", "video", 0,
+        "video-1", "Vídeo 1", "video", 1,
         clips=(TimelineClip("video-clip", "video", "video-1", 0.0, 0.0, 1.0),),
     )
     overlay_track = TimelineTrack(
-        "overlay-1", "Superposición 1", "overlay", 1,
+        "overlay-1", "Superposición 1", "overlay", 0,
         clips=(TimelineClip("overlay-clip", "overlay", "overlay-1", 0.25, 0.0, 0.5),),
     )
     audio_track = TimelineTrack(
