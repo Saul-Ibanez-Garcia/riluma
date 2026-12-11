@@ -33,9 +33,10 @@ def _finite(value: Any) -> float | None:
 def _normalize_manifest_sample(raw: Any, root: Path, index: int) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"La muestra {index} debe ser un objeto JSON.")
-    video = Path(str(raw.get("video_path", "")).strip()).expanduser()
-    if not str(video):
+    raw_video_path = str(raw.get("video_path", "")).strip()
+    if not raw_video_path:
         raise ValueError(f"La muestra {index} no contiene video_path.")
+    video = Path(raw_video_path).expanduser()
     if not video.is_absolute():
         video = root / video
     video = video.resolve(strict=False)
@@ -53,6 +54,7 @@ def _normalize_manifest_sample(raw: Any, root: Path, index: int) -> dict[str, An
     return {
         "sample_id": str(raw.get("id", f"sample-{index:04d}"))[:80],
         "video_path": video,
+        "group_id": hashlib.sha256(str(video).encode("utf-8")).hexdigest()[:24],
         "timestamp": timestamp,
         "narration": narration,
         "relevant": relevant,
@@ -154,6 +156,7 @@ def score_labeled_samples(
             for sample, score in zip(batch, values):
                 scored.append({
                     "sample_id": sample["sample_id"],
+                    "group_id": sample["group_id"],
                     "score": score,
                     "relevant": sample["relevant"],
                 })
@@ -205,39 +208,107 @@ def _classification_metrics(
 
 def _dataset_fingerprint(samples: Sequence[dict[str, Any]]) -> str:
     fingerprint_data = [
-        [round(float(item["score"]), 8), bool(item["relevant"])]
+        [
+            round(float(item["score"]), 8),
+            bool(item["relevant"]),
+            str(item.get("group_id", "")),
+        ]
         for item in samples
     ]
     serialized = json.dumps(fingerprint_data, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def calibrate_semantic_threshold(
-    labeled_scores: Sequence[dict[str, Any]],
-    minimum_per_class: int = DEFAULT_MINIMUM_PER_CLASS,
-) -> dict[str, Any]:
-    """Elige el corte que maximiza balanced accuracy en ejemplos etiquetados."""
-    if minimum_per_class < 2:
-        raise ValueError("Se requieren al menos dos muestras por clase.")
-    normalized = []
-    for index, item in enumerate(labeled_scores):
-        if not isinstance(item, dict) or not isinstance(item.get("relevant"), bool):
-            raise ValueError(f"Etiqueta inválida en la muestra {index + 1}.")
-        score = _finite(item.get("score"))
-        if score is None or not -1.0 <= score <= 1.0:
-            raise ValueError(f"Similitud CLIP inválida en la muestra {index + 1}.")
-        normalized.append({"score": score, "relevant": item["relevant"]})
-    positives = sum(bool(item["relevant"]) for item in normalized)
-    negatives = len(normalized) - positives
-    if positives < minimum_per_class or negatives < minimum_per_class:
+def _split_by_source_group(
+    samples: Sequence[dict[str, Any]],
+    minimum_per_class: int,
+    validation_fraction: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separa videos completos; fotogramas del mismo origen nunca cruzan el corte."""
+    if not 0.10 <= validation_fraction <= 0.40:
+        raise ValueError("validation_fraction debe estar entre 0.10 y 0.40.")
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for index, item in enumerate(samples):
+        group_id = str(item.get("group_id") or item.get("sample_id") or f"sample-{index}")
+        groups.setdefault(group_id, []).append(item)
+
+    total_counts = {
+        label: sum(bool(item["relevant"]) == label for item in samples)
+        for label in (True, False)
+    }
+    validation_targets = {
+        label: max(2, int(math.ceil(total_counts[label] * validation_fraction)))
+        for label in (True, False)
+    }
+    if any(total_counts[label] < minimum_per_class + 2 for label in (True, False)):
         raise ValueError(
-            f"Calibración insuficiente: se necesitan al menos {minimum_per_class} "
-            f"ejemplos relevantes y {minimum_per_class} no relevantes; "
-            f"hay {positives} y {negatives}."
+            "Calibración insuficiente para separar por video: se necesitan al menos "
+            f"{minimum_per_class + 2} muestras de cada clase."
         )
-    candidates = _threshold_candidates([item["score"] for item in normalized])
+
+    validation_groups: set[str] = set()
+    validation_counts = {True: 0, False: 0}
+    stable_groups = sorted(
+        groups,
+        key=lambda group_id: hashlib.sha256(group_id.encode("utf-8")).hexdigest(),
+    )
+    for group_id in stable_groups:
+        if all(validation_counts[label] >= validation_targets[label] for label in (True, False)):
+            break
+        group_counts = {
+            label: sum(bool(item["relevant"]) == label for item in groups[group_id])
+            for label in (True, False)
+        }
+        would_leave_enough_training = all(
+            total_counts[label] - validation_counts[label] - group_counts[label]
+            >= minimum_per_class
+            for label in (True, False)
+        )
+        improves_validation = any(
+            validation_counts[label] < validation_targets[label] and group_counts[label] > 0
+            for label in (True, False)
+        )
+        if would_leave_enough_training and improves_validation:
+            validation_groups.add(group_id)
+            for label in (True, False):
+                validation_counts[label] += group_counts[label]
+
+    training = [
+        item for group_id, entries in groups.items()
+        if group_id not in validation_groups
+        for item in entries
+    ]
+    validation = [
+        item for group_id, entries in groups.items()
+        if group_id in validation_groups
+        for item in entries
+    ]
+    training_counts = {
+        label: sum(bool(item["relevant"]) == label for item in training)
+        for label in (True, False)
+    }
+    validation_counts = {
+        label: sum(bool(item["relevant"]) == label for item in validation)
+        for label in (True, False)
+    }
+    if any(training_counts[label] < minimum_per_class for label in (True, False)):
+        raise ValueError(
+            "No se pudo formar un grupo de entrenamiento suficiente sin dividir "
+            "fotogramas del mismo video. Añade más videos etiquetados."
+        )
+    if any(validation_counts[label] < 2 for label in (True, False)):
+        raise ValueError(
+            "No se pudo formar una validación independiente por video con ambas clases. "
+            "Añade más videos etiquetados."
+        )
+    return training, validation
+
+
+def _choose_best_threshold(samples: Sequence[dict[str, Any]]) -> tuple[float, dict[str, Any]]:
+    candidates = _threshold_candidates([item["score"] for item in samples])
     ranked = [
-        ( _classification_metrics(normalized, threshold), threshold)
+        (_classification_metrics(samples, threshold), threshold)
         for threshold in candidates
     ]
     best_metrics, best_threshold = max(
@@ -248,17 +319,57 @@ def calibrate_semantic_threshold(
             item[1],
         ),
     )
+    return best_threshold, best_metrics
+
+
+def calibrate_semantic_threshold(
+    labeled_scores: Sequence[dict[str, Any]],
+    minimum_per_class: int = DEFAULT_MINIMUM_PER_CLASS,
+    validation_fraction: float = 0.20,
+) -> dict[str, Any]:
+    """Ajusta en videos de entrenamiento y evalúa en videos reservados."""
+    if minimum_per_class < 2:
+        raise ValueError("Se requieren al menos dos muestras por clase para entrenar.")
+    normalized = []
+    for index, item in enumerate(labeled_scores):
+        if not isinstance(item, dict) or not isinstance(item.get("relevant"), bool):
+            raise ValueError(f"Etiqueta inválida en la muestra {index + 1}.")
+        score = _finite(item.get("score"))
+        if score is None or not -1.0 <= score <= 1.0:
+            raise ValueError(f"Similitud CLIP inválida en la muestra {index + 1}.")
+        normalized.append({
+            "sample_id": str(item.get("sample_id", f"sample-{index + 1}")),
+            "group_id": str(item.get("group_id") or item.get("sample_id") or f"sample-{index + 1}"),
+            "score": score,
+            "relevant": item["relevant"],
+        })
+
+    positives = sum(bool(item["relevant"]) for item in normalized)
+    negatives = len(normalized) - positives
+    training, validation = _split_by_source_group(
+        normalized, minimum_per_class, validation_fraction,
+    )
+    best_threshold, training_metrics = _choose_best_threshold(training)
+    validation_metrics = _classification_metrics(validation, best_threshold)
     return {
         "threshold": round(best_threshold, 5),
         "optimization_metric": "balanced_accuracy",
+        "split_strategy": "deterministic_group_holdout_by_source_video",
         "sample_count": len(normalized),
+        "training_sample_count": len(training),
+        "validation_sample_count": len(validation),
         "relevant_count": positives,
         "not_relevant_count": negatives,
+        "training_metrics": training_metrics,
+        "validation_metrics": validation_metrics,
         "dataset_fingerprint_sha256": _dataset_fingerprint(normalized),
-        "metrics_on_calibration_set": best_metrics,
+        "validation_source_group_count": len({
+            item["group_id"] for item in validation
+        }),
         "generalization_note": (
-            "Métricas calculadas sobre el mismo conjunto usado para elegir el umbral. "
-            "Valida el umbral con un conjunto independiente antes de convertirlo en valor predeterminado."
+            "El umbral se optimiza con videos de entrenamiento y se informa por separado "
+            "sobre videos reservados completos. Mantén una colección de prueba externa "
+            "para validar otros dominios, cámaras, idiomas y tipos de contenido."
         ),
         "environment_assignment": f"{MINIMUM_SIMILARITY_ENV}={best_threshold:.5f}",
     }
@@ -281,7 +392,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("manifest", help="Manifiesto JSON local de pares fotograma/narración.")
     parser.add_argument("--model-path", required=True, help="Directorio local del modelo CLIP.")
     parser.add_argument("--output", default="semantic-calibration-report.json")
-    parser.add_argument("--minimum-per-class", type=int, default=DEFAULT_MINIMUM_PER_CLASS)
+    parser.add_argument("--minimum-per-class", type=int, default=DEFAULT_MINIMUM_PER_CLASS,
+                        help="Muestras mínimas por clase en entrenamiento, después de reservar videos.")
+    parser.add_argument("--validation-fraction", type=float, default=0.20,
+                        help="Fracción aproximada de videos completos reservada para validación.")
     parser.add_argument("--batch-size", type=int, default=6)
     args = parser.parse_args(argv)
     try:
@@ -289,13 +403,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         scores = score_labeled_samples(
             samples, args.model_path, batch_size=args.batch_size,
         )
-        report = calibrate_semantic_threshold(scores, args.minimum_per_class)
+        report = calibrate_semantic_threshold(
+            scores, args.minimum_per_class, args.validation_fraction,
+        )
         output = _write_report(report, args.output)
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"Error de calibración semántica: {exc}", file=sys.stderr)
         return 2
     print(f"Umbral recomendado: {report['threshold']:.5f}")
-    print(f"Balanced accuracy: {report['metrics_on_calibration_set']['balanced_accuracy']:.3f}")
+    print(f"Balanced accuracy de entrenamiento: {report['training_metrics']['balanced_accuracy']:.3f}")
+    print(f"Balanced accuracy de validación: {report['validation_metrics']['balanced_accuracy']:.3f}")
     print(f"Muestras: {report['sample_count']} ({report['relevant_count']} relevantes, {report['not_relevant_count']} no relevantes)")
     print(f"Configuración: {report['environment_assignment']}")
     print(f"Informe agregado: {output}")
