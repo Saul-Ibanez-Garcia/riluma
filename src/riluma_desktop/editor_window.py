@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import (
     QEvent, QPoint, QPointF, QRectF, QSizeF, QStandardPaths,
-    Qt, QTimer, QUrl, Signal,
+    QThreadPool, Qt, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
     QAction, QBrush, QColor, QKeySequence, QPainter, QPainterPath, QPen,
@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QThreadPool,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPushButton, QScrollArea, QDoubleSpinBox, QFormLayout,
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget, QComboBox,
