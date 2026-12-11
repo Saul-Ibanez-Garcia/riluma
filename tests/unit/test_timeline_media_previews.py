@@ -184,3 +184,24 @@ def test_missing_asset_fails_without_creating_partial_cache(tmp_path: Path):
     cache_directory = tmp_path / "cache"
     if cache_directory.exists():
         assert not list(cache_directory.rglob("*.tmp.png"))
+
+
+
+def test_waveform_failure_is_non_fatal_and_returns_partial_preview(
+    monkeypatch, tmp_path: Path,
+):
+    source = tmp_path / "audio.wav"
+    source.write_bytes(b"fake audio")
+
+    def fail_waveform(*_args, **_kwargs):
+        raise RuntimeError("ffmpeg unavailable")
+
+    monkeypatch.setattr(previews, "render_audio_waveform", fail_waveform)
+    asset = TimelineAsset("audio", str(source), "audio", 8.0)
+
+    result = previews.prepare_asset_preview(asset, tmp_path / "cache")
+
+    assert result.thumbnail_path == ""
+    assert result.waveform_path == ""
+    assert "Forma de onda" in result.error
+    assert "ffmpeg unavailable" in result.error
