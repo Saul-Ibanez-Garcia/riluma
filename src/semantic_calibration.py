@@ -319,7 +319,7 @@ def _choose_best_threshold(samples: Sequence[dict[str, Any]]) -> tuple[float, di
         key=lambda item: (
             item[0]["balanced_accuracy"],
             item[0]["precision"],
-            item[1],
+            -abs(item[1] - 0.25),
         ),
     )
     return best_threshold, best_metrics
