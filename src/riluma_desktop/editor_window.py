@@ -37,6 +37,11 @@ from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
 )
 from .preview_worker import TimelinePreviewWorker
+
+try:
+    from .live_timeline_monitor import LiveTimelineCompositor
+except ImportError:  # Qt Multimedia puede no estar disponible en instalaciones mínimas.
+    LiveTimelineCompositor = None
 from .render_worker import TimelineRenderWorker
 
 
@@ -704,6 +709,8 @@ class RilumaEditorWindow(QMainWindow):
         self._preview_path = ""
         self._preview_document: TimelineDocument | None = None
         self._preview_mode = False
+        self._live_compositor_mode = False
+        self._live_compositor = None
         self._closing_after_render = False
         self._closing_after_preview = False
         self._image_playback_timer = QTimer(self)
@@ -1050,6 +1057,24 @@ class RilumaEditorWindow(QMainWindow):
             )
         viewer_layout.addWidget(self.preview_stack, 1)
         viewer_layout.addWidget(self.preview_stack, 1)
+        self._live_compositor = None
+        if LiveTimelineCompositor is not None and self.video_item is not None:
+            try:
+                self._live_compositor = LiveTimelineCompositor(self.monitor_scene, self)
+                self._live_compositor.position_changed.connect(
+                    self._on_live_monitor_position
+                )
+                self._live_compositor.playback_finished.connect(
+                    self._on_live_monitor_finished
+                )
+                self._live_compositor.media_error.connect(
+                    lambda message: self.statusBar().showMessage(message, 6000)
+                )
+            except Exception as exc:
+                self._live_compositor = None
+                self.preview_placeholder.setText(
+                    f"No se pudo inicializar el monitor multipista: {exc}"
+                )
         self.transform_overlay = TransformHandlesOverlay(self.preview_stack)
         self.transform_overlay.setGeometry(self.preview_stack.rect())
         self.transform_overlay.transform_preview_changed.connect(
@@ -1066,9 +1091,9 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(viewer_host, 1)
 
         controls = QHBoxLayout()
-        self.preview_button = QPushButton("Previsualizar montaje")
+        self.preview_button = QPushButton("Monitor multipista en vivo")
         self.preview_button.setObjectName("accentButton")
-        self.preview_button.clicked.connect(self._prepare_timeline_preview)
+        self.preview_button.clicked.connect(self._start_live_timeline_monitor)
         controls.addWidget(self.preview_button)
         self.play_button = QPushButton("▶")
         self.play_button.setFixedWidth(48)
@@ -1381,13 +1406,21 @@ class RilumaEditorWindow(QMainWindow):
             self._preview_mode
             or not isinstance(self.video_widget, FittedGraphicsView)
             or self.preview_stack.currentWidget() is not self.video_widget
-            or clip_id != self._monitor_asset_clip_id()
         ):
             return
         clip = self._find_clip(clip_id)[1]
         if clip is None:
             return
         current = clip.transform_at(self._clip_local_time(clip))
+        if self._live_compositor_mode and self._live_compositor is not None:
+            self._live_compositor.preview_transform(
+                clip_id,
+                position_x, position_y, scale_x, scale_y,
+                rotation_degrees, current.opacity,
+            )
+            return
+        if clip_id != self._monitor_asset_clip_id():
+            return
         self._apply_monitor_visual_values(
             position_x=position_x,
             position_y=position_y,
@@ -1403,9 +1436,11 @@ class RilumaEditorWindow(QMainWindow):
         return self._selected_clip_id
 
     def _show_asset_preview(self, asset: TimelineAsset) -> None:
+        if self._live_compositor_mode:
+            self._stop_live_timeline_monitor()
         self._preview_mode = False
         if hasattr(self, "preview_button"):
-            self.preview_button.setText("Previsualizar montaje")
+            self.preview_button.setText("Monitor multipista en vivo")
         if asset.media_type == "image":
             if self.player is not None:
                 self.player.stop()
@@ -1539,7 +1574,14 @@ class RilumaEditorWindow(QMainWindow):
         source_is_visible = (
             has_visual_clip
             and not self._preview_mode
-            and self._monitor_asset_id == asset.asset_id
+            and (
+                (
+                    self._live_compositor_mode
+                    and self._live_compositor is not None
+                    and self._live_compositor.is_clip_active(clip.clip_id)
+                )
+                or self._monitor_asset_id == asset.asset_id
+            )
         )
         graphics_monitor_visible = (
             isinstance(self.video_widget, FittedGraphicsView)
@@ -1581,21 +1623,38 @@ class RilumaEditorWindow(QMainWindow):
         local_time = self._clip_local_time(clip)
         transform = clip.transform_at(local_time)
         if source_is_visible and not self.transform_overlay.is_dragging:
-            self._apply_monitor_visual_values(
-                position_x=transform.position_x,
-                position_y=transform.position_y,
-                scale_x=transform.scale_x,
-                scale_y=transform.scale_y,
-                rotation_degrees=transform.rotation_degrees,
-                opacity=transform.opacity,
-            )
+            if self._live_compositor_mode and self._live_compositor is not None:
+                self._live_compositor.preview_transform(
+                    clip.clip_id,
+                    transform.position_x,
+                    transform.position_y,
+                    transform.scale_x,
+                    transform.scale_y,
+                    transform.rotation_degrees,
+                    transform.opacity,
+                )
+            else:
+                self._apply_monitor_visual_values(
+                    position_x=transform.position_x,
+                    position_y=transform.position_y,
+                    scale_x=transform.scale_x,
+                    scale_y=transform.scale_y,
+                    rotation_degrees=transform.rotation_degrees,
+                    opacity=transform.opacity,
+                )
+        monitor_width = asset.width or self._monitor_source_width
+        monitor_height = asset.height or self._monitor_source_height
+        if self._live_compositor_mode and self._live_compositor is not None:
+            layer_size = self._live_compositor.clip_size(clip.clip_id)
+            if layer_size is not None:
+                monitor_width, monitor_height = layer_size
         self.transform_overlay.set_state(
             clip.clip_id,
             transform,
             self._editor.document.width,
             self._editor.document.height,
-            asset.width or self._monitor_source_width,
-            asset.height or self._monitor_source_height,
+            monitor_width,
+            monitor_height,
             enabled=bool(
                 can_transform and source_is_visible and graphics_monitor_visible
             ),
@@ -1845,6 +1904,10 @@ class RilumaEditorWindow(QMainWindow):
 
     def _seek_timeline(self, seconds: float) -> None:
         self._playhead_seconds = max(0.0, float(seconds))
+        if self._live_compositor_mode and self._live_compositor is not None:
+            self._live_compositor.seek(self._playhead_seconds)
+            self._refresh_timeline()
+            return
         if self._preview_mode and self.player is not None:
             self.player.setPosition(int(self._playhead_seconds * 1000))
             self._refresh_timeline()
@@ -1936,6 +1999,15 @@ class RilumaEditorWindow(QMainWindow):
 
     def _refresh_timeline(self) -> None:
         self._update_monitor_scene_rect()
+        if (
+            self._live_compositor_mode
+            and self._live_compositor is not None
+            and self._live_compositor.document != self._editor.document
+        ):
+            self._live_compositor.set_document(
+                self._editor.document,
+                position_seconds=self._playhead_seconds,
+            )
         self.timeline.set_state(
             self._editor.document, self._selected_clip_id,
             self._playhead_seconds, float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
@@ -1962,6 +2034,14 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
 
     def _toggle_playback(self) -> None:
+        if self._live_compositor_mode and self._live_compositor is not None:
+            if self._live_compositor.is_playing:
+                self._live_compositor.pause()
+                self.play_button.setText("▶")
+            else:
+                self._live_compositor.play()
+                self.play_button.setText("Ⅱ")
+            return
         if self._preview_mode and self.player is not None:
             if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
                 self.player.pause()
@@ -2141,6 +2221,8 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("▶")
 
     def _new_project(self) -> None:
+        if self._live_compositor_mode:
+            self._stop_live_timeline_monitor()
         self._invalidate_timeline_preview()
         self._image_playback_timer.stop()
         if self.player is not None:
@@ -2167,6 +2249,8 @@ class RilumaEditorWindow(QMainWindow):
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo abrir el proyecto", str(exc))
             return
+        if self._live_compositor_mode:
+            self._stop_live_timeline_monitor()
         self._invalidate_timeline_preview()
         self._image_playback_timer.stop()
         if self.player is not None:
@@ -2221,6 +2305,98 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.raise_()
         self._generator_window.activateWindow()
 
+    def _start_live_timeline_monitor(self) -> None:
+        if self._live_compositor is None or self.video_widget is None:
+            self.statusBar().showMessage(
+                "El monitor multipista requiere Qt Multimedia (PySide6-Addons).",
+                6000,
+            )
+            return
+        if self._render_worker is not None and self._render_worker.isRunning():
+            self.statusBar().showMessage("Espera a que termine la exportación.", 4000)
+            return
+        document = self._editor.document
+        if document.duration <= 0:
+            self.statusBar().showMessage("La línea de tiempo está vacía.", 3500)
+            return
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._cancel_timeline_preview()
+            self.statusBar().showMessage(
+                "Se está cancelando la previsualización anterior. Vuelve a activar el monitor cuando termine.",
+                5000,
+            )
+            return
+        if self.player is not None:
+            self.player.pause()
+            self.player.setSource(QUrl())
+        self._active_media_path = ""
+        self._image_playback_timer.stop()
+        self._playing_clip_id = ""
+        if self._preview_mode:
+            self._clear_preview_cache()
+        self._preview_mode = False
+        self._live_compositor_mode = True
+        if self.image_item is not None:
+            self.image_item.setVisible(False)
+        if self.video_item is not None:
+            self.video_item.setVisible(False)
+        self._monitor_source_type = "composite"
+        self._monitor_asset_id = ""
+        self._live_compositor.set_document(
+            document,
+            position_seconds=self._playhead_seconds,
+        )
+        self._live_compositor.pause()
+        self.preview_stack.setCurrentWidget(self.video_widget)
+        self.preview_button.setText("Monitor multipista en vivo")
+        self.preview_note.setText("Composición de vídeo y audio · capas sincronizadas")
+        self.play_button.setText("▶")
+        self.transform_overlay.set_state(
+            "", None, document.width, document.height, enabled=False,
+        )
+        self._refresh_transform_inspector()
+        self.statusBar().showMessage(
+            "Monitor multipista en vivo listo. Reproduce para ver todas las pistas sincronizadas.",
+            5000,
+        )
+
+    def _stop_live_timeline_monitor(self) -> None:
+        if self._live_compositor is not None:
+            self._live_compositor.stop()
+        self._live_compositor_mode = False
+        if hasattr(self, "transform_overlay"):
+            self.transform_overlay.set_state(
+                "", None,
+                self._editor.document.width,
+                self._editor.document.height,
+                enabled=False,
+            )
+
+    def _on_live_monitor_position(self, seconds: float) -> None:
+        if not self._live_compositor_mode:
+            return
+        self._playhead_seconds = min(
+            self._editor.document.duration, max(0.0, float(seconds)),
+        )
+        self.timeline.set_state(
+            self._editor.document,
+            self._selected_clip_id,
+            self._playhead_seconds,
+            float(self.zoom_slider.value()),
+        )
+        self.time_label.setText(
+            f"{self._format_time(self._playhead_seconds)}  /  "
+            f"{self._format_time(self._editor.document.duration)}"
+        )
+        self._refresh_transform_inspector()
+
+    def _on_live_monitor_finished(self) -> None:
+        if not self._live_compositor_mode:
+            return
+        self._playhead_seconds = self._editor.document.duration
+        self.play_button.setText("▶")
+        self._refresh_timeline()
+
     def _prepare_timeline_preview(self) -> None:
         if self.player is None or self.video_item is None:
             self.statusBar().showMessage(
@@ -2272,6 +2448,8 @@ class RilumaEditorWindow(QMainWindow):
         worker.start()
 
     def _activate_timeline_preview(self, preview_path: str) -> None:
+        if self._live_compositor_mode:
+            self._stop_live_timeline_monitor()
         if self.player is None or self.video_item is None:
             return
         self._image_playback_timer.stop()
@@ -2373,6 +2551,15 @@ class RilumaEditorWindow(QMainWindow):
             self.preview_button.setText("Previsualizar montaje")
 
     def _invalidate_timeline_preview(self) -> None:
+        if self._live_compositor_mode and self._live_compositor is not None:
+            self._live_compositor.set_document(
+                self._editor.document,
+                position_seconds=self._playhead_seconds,
+            )
+            self.statusBar().showMessage(
+                "Composición multipista actualizada en vivo.", 3000,
+            )
+            return
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self._preview_worker.cancel()
             self.statusBar().showMessage(
@@ -2511,6 +2698,8 @@ class RilumaEditorWindow(QMainWindow):
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
+        if self._live_compositor is not None:
+            self._live_compositor.close()
         self._clear_preview_cache()
         event.accept()
 

@@ -124,3 +124,68 @@ def test_editing_invalidates_cached_composite_preview(qapp, tmp_path: Path):
     assert not cache_path.exists()
 
     window.close()
+
+
+def test_live_monitor_composes_multiple_tracks_and_updates_inspector_edits(
+    qapp, tmp_path: Path,
+):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QGraphicsPixmapItem
+
+    window = RilumaEditorWindow()
+    first_path = tmp_path / "first-layer.png"
+    second_path = tmp_path / "second-layer.png"
+    first_image = QImage(120, 60, QImage.Format.Format_ARGB32)
+    second_image = QImage(80, 80, QImage.Format.Format_ARGB32)
+    first_image.fill(0xFFFF0000)
+    second_image.fill(0xFF00FF00)
+    assert first_image.save(str(first_path))
+    assert second_image.save(str(second_path))
+
+    try:
+        assert window._live_compositor is not None
+        window._editor.add_asset(
+            TimelineAsset("first", str(first_path), "image", 5.0, 120, 60)
+        )
+        window._editor.add_asset(
+            TimelineAsset("second", str(second_path), "image", 5.0, 80, 80)
+        )
+        first_clip = window._editor.insert_clip(
+            "video-1", "first", 0.0, 0.0, 4.0, clip_id="first-clip",
+        )
+        overlay_track = window._editor.add_track("Superposición 1", "overlay")
+        window._editor.insert_clip(
+            overlay_track.track_id, "second", 0.0, 0.0, 4.0,
+            clip_id="second-clip",
+        )
+        window._selected_clip_id = first_clip.clip_id
+        window._playhead_seconds = 1.0
+        window._refresh_timeline()
+
+        window.preview_button.click()
+
+        assert window._live_compositor_mode is True
+        assert window.preview_stack.currentWidget() is window.video_widget
+        visible_layers = [
+            item for item in window.monitor_scene.items()
+            if isinstance(item, QGraphicsPixmapItem) and item.isVisible()
+        ]
+        assert len(visible_layers) == 2
+        assert window._live_compositor.is_clip_active("first-clip")
+
+        window.position_x_spin.setValue(95.0)
+        window.opacity_spin.setValue(55.0)
+        window._apply_clip_transform()
+
+        updated = window._live_compositor._layers["first-clip"].item
+        assert updated is not None
+        assert updated.pos().x() == pytest.approx(
+            window.timeline_document.width / 2.0 + 95.0,
+        )
+        assert updated.opacity() == pytest.approx(0.55)
+
+        window._seek_timeline(4.5)
+        assert not window._live_compositor.is_clip_active("first-clip")
+        assert not window._live_compositor._layers["first-clip"].item.isVisible()
+    finally:
+        window.close()

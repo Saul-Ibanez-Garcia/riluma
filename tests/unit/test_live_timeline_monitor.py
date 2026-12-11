@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication, QGraphicsPixmapItem, QGraphicsScene
+
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset,
+    TimelineClip,
+    TimelineDocument,
+    TimelineTrack,
+)
+from riluma_desktop.live_timeline_monitor import (
+    LiveTimelineCompositor,
+    build_live_layer_specs,
+)
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    application = QApplication.instance() or QApplication([])
+    yield application
+
+
+def image_asset(asset_id: str, path: Path) -> TimelineAsset:
+    image = QImage(100, 50, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.white)
+    assert image.save(str(path))
+    return TimelineAsset(asset_id, str(path), "image", 10.0, width=100, height=50)
+
+
+def make_clip(
+    clip_id: str,
+    asset_id: str,
+    track_id: str,
+    *,
+    start: float = 0.0,
+    end: float = 5.0,
+    enabled: bool = True,
+    position_x: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
+    opacity: float = 1.0,
+) -> TimelineClip:
+    return TimelineClip(
+        clip_id, asset_id, track_id, start, 0.0, end,
+        enabled=enabled,
+        position_x=position_x,
+        scale_x=scale_x,
+        scale_y=scale_y,
+        opacity=opacity,
+    )
+
+
+def test_live_layer_plan_respects_track_visibility_and_enabled_clips(tmp_path: Path):
+    assets = (
+        image_asset("image-a", tmp_path / "a.png"),
+        image_asset("image-b", tmp_path / "b.png"),
+        TimelineAsset("audio", str(tmp_path / "audio.wav"), "audio", 5.0),
+    )
+    video = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(
+            make_clip("clip-a", "image-a", "video-1"),
+            make_clip("disabled", "image-a", "video-1", enabled=False),
+        ),
+    )
+    overlay = TimelineTrack(
+        "overlay-1", "Superposición", "overlay", 1,
+        clips=(make_clip("clip-b", "image-b", "overlay-1"),),
+    )
+    audio = TimelineTrack(
+        "audio-1", "Audio 1", "audio", 2,
+        clips=(
+            TimelineClip("audio-clip", "audio", "audio-1", 0.0, 0.0, 5.0),
+        ),
+    )
+    hidden = TimelineTrack(
+        "hidden", "Oculta", "video", 3, hidden=True,
+        clips=(make_clip("hidden-clip", "image-b", "hidden"),),
+    )
+    document = TimelineDocument(
+        "Composición", assets=assets,
+        tracks=(video, overlay, audio, hidden),
+    )
+
+    specs = build_live_layer_specs(document)
+
+    assert [spec.clip.clip_id for spec in specs] == [
+        "clip-a", "clip-b", "audio-clip",
+    ]
+    assert [spec.visual for spec in specs] == [True, True, False]
+    assert [spec.track.order for spec in specs] == [0, 1, 2]
+
+
+def test_live_compositor_displays_simultaneous_image_layers_and_transforms(
+    qapp, tmp_path: Path,
+):
+    asset_a = image_asset("image-a", tmp_path / "a.png")
+    asset_b = image_asset("image-b", tmp_path / "b.png")
+    clip_a = make_clip(
+        "clip-a", "image-a", "video-1",
+        position_x=120.0, scale_x=1.5, scale_y=0.75, opacity=0.4,
+    )
+    clip_b = make_clip("clip-b", "image-b", "overlay-1")
+    document = TimelineDocument(
+        "Capas", width=1920, height=1080,
+        assets=(asset_a, asset_b),
+        tracks=(
+            TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip_a,)),
+            TimelineTrack("overlay-1", "Overlay", "overlay", 1, (clip_b,)),
+        ),
+    )
+    scene = QGraphicsScene()
+    compositor = LiveTimelineCompositor(scene)
+
+    try:
+        compositor.set_document(document, position_seconds=1.0)
+
+        layers = [
+            item for item in scene.items()
+            if isinstance(item, QGraphicsPixmapItem)
+        ]
+        assert len(layers) == 2
+        assert all(item.isVisible() for item in layers)
+        assert layers[0].zValue() > layers[1].zValue()
+
+        layer_a = compositor._layers["clip-a"].item
+        assert layer_a is not None
+        assert layer_a.pos().x() == pytest.approx(1080.0)
+        assert layer_a.pos().y() == pytest.approx(540.0)
+        assert layer_a.transform().m11() == pytest.approx(28.8)
+        assert layer_a.transform().m22() == pytest.approx(14.4)
+        assert layer_a.opacity() == pytest.approx(0.4)
+
+        compositor.preview_transform(
+            "clip-a", 40.0, -20.0, 2.0, 2.0, 15.0, 0.8,
+        )
+        assert layer_a.pos().x() == pytest.approx(1000.0)
+        assert layer_a.pos().y() == pytest.approx(520.0)
+        assert layer_a.opacity() == pytest.approx(0.8)
+    finally:
+        compositor.close()
+
+
+def test_live_compositor_updates_active_layers_after_seek(qapp, tmp_path: Path):
+    first = image_asset("first", tmp_path / "first.png")
+    second = image_asset("second", tmp_path / "second.png")
+    first_clip = make_clip("first-clip", "first", "video-1", start=0.0, end=2.0)
+    second_clip = make_clip("second-clip", "second", "video-1", start=2.0, end=5.0)
+    document = TimelineDocument(
+        "Secuencia", assets=(first, second),
+        tracks=(
+            TimelineTrack(
+                "video-1", "Vídeo 1", "video", 0,
+                (first_clip, second_clip),
+            ),
+        ),
+    )
+    compositor = LiveTimelineCompositor(QGraphicsScene())
+
+    try:
+        compositor.set_document(document, position_seconds=1.0)
+        assert compositor.is_clip_active("first-clip")
+        assert not compositor.is_clip_active("second-clip")
+        assert compositor._layers["first-clip"].item.isVisible()
+        assert not compositor._layers["second-clip"].item.isVisible()
+
+        compositor.seek(3.0)
+        assert not compositor.is_clip_active("first-clip")
+        assert compositor.is_clip_active("second-clip")
+        assert not compositor._layers["first-clip"].item.isVisible()
+        assert compositor._layers["second-clip"].item.isVisible()
+    finally:
+        compositor.close()
+
+
+def test_live_compositor_clock_advances_and_pauses_without_rendering(
+    qapp, tmp_path: Path,
+):
+    asset = image_asset("image", tmp_path / "still.png")
+    clip = make_clip("still-clip", "image", "video-1", end=4.0)
+    document = TimelineDocument(
+        "Reloj", assets=(asset,),
+        tracks=(TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,)),),
+    )
+    scene = QGraphicsScene()
+    compositor = LiveTimelineCompositor(scene)
+    positions: list[float] = []
+    compositor.position_changed.connect(positions.append)
+
+    try:
+        compositor.set_document(document)
+        compositor.play()
+        qapp.processEvents()
+        from PySide6.QtTest import QTest
+        QTest.qWait(100)
+        compositor.pause()
+
+        assert 0.0 < compositor.position < 1.0
+        assert not compositor.is_playing
+        assert positions
+    finally:
+        compositor.close()
