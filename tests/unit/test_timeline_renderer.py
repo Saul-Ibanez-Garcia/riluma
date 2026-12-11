@@ -344,3 +344,41 @@ def test_clip_transform_is_applied_to_the_visual_render_graph(tmp_path: Path):
     assert "rotate=0.523598776" in graph
     assert "colorchannelmixer=aa=0.6" in graph
     assert "overlay=x=(W-w)/2+125:y=(H-h)/2-40" in graph
+
+def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path):
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    document = make_document(tmp_path)
+    track = document.tracks[0]
+    animated = __import__("dataclasses").replace(
+        track.clips[0],
+        keyframes=(
+            TransformKeyframe(
+                0.0, position_x=0, position_y=0, scale_x=1,
+                scale_y=1, rotation_degrees=0, opacity=1,
+            ),
+            TransformKeyframe(
+                3.0, position_x=120, position_y=-60, scale_x=1.5,
+                scale_y=0.75, rotation_degrees=45, opacity=0.4,
+            ),
+        ),
+    )
+    animated_track = __import__("dataclasses").replace(
+        track, clips=(animated, *track.clips[1:]),
+    )
+    animated_document = __import__("dataclasses").replace(
+        document, tracks=(animated_track, *document.tracks[1:]),
+    )
+
+    command = build_timeline_render_command(
+        animated_document, tmp_path / "animated.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "eval=frame" in graph
+    assert "rotate=a=" in graph
+    assert "geq=alpha=" in graph
+    assert "overlay=x='" in graph
+    assert "if(lt((t-" in graph
+    assert "if(lt((T-" in graph
