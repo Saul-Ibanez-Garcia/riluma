@@ -32,7 +32,7 @@ def test_ai_dependencies_install_torch_from_cpu_index_separately(tmp_path, monke
 def test_macos_installs_torch_from_pypi_without_cpu_index(tmp_path, monkeypatch):
     monkeypatch.setattr(build.sys, "platform", "darwin")
     requirements = tmp_path / "requirements-ai.txt"
-    requirements.write_text("transformers==4.57.6\\nsafetensors>=0.5.3\\n", encoding="utf-8")
+    requirements.write_text("transformers==4.57.6\nsafetensors>=0.5.3\n", encoding="utf-8")
     monkeypatch.setattr(build, "AI_REQUIREMENTS", requirements)
 
     calls = []
