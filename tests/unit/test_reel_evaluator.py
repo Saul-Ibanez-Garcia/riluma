@@ -272,3 +272,48 @@ def test_action_continuity_assessment_sanitizes_malformed_counts() -> None:
     assert result["direction_change_count"] == 2
     assert result["not_measurable_count"] == 1_000_000
     assert result["measurement_coverage_ratio"] == 0.0
+
+
+def test_action_sequence_report_keeps_only_aggregate_subject_and_perspective_metrics() -> None:
+    report = reel_evaluator._action_sequence_assessment({
+        "_riluma_action_sequence": {
+            "status": "measured",
+            "scene_count": 8,
+            "tracked_scene_count": 7,
+            "appearance_signature_scene_count": 6,
+            "sequence_subject_candidate_count": 3,
+            "recurring_subject_candidate_count": 2,
+            "subject_reappearance_count": 3,
+            "same_appearance_candidate_boundary_count": 4,
+            "different_appearance_candidate_boundary_count": 2,
+            "unmeasurable_subject_boundary_count": 1,
+            "subject_match_coverage_ratio": 6 / 7,
+            "perspective_measured_scene_count": 7,
+            "perspective_coverage_ratio": 7 / 8,
+            "perspective_change_count": 3,
+            "repeated_scale_warning_count": 1,
+            "lead_room_conflict_count": 1,
+            "sequence_review_recommended_count": 2,
+            "shot_scale_distribution": {"wide": 2, "medium": 3, "close": 2},
+            "sequence_action_progression_counts": {"action_continues": 2},
+            "interpretation": "Métricas agregadas.",
+            "scene_annotations": [{"sequence_subject_id": "private-sequence-id"}],
+            "boundaries": [{"private_path": "/private/source.mp4"}],
+            "private_path": "/private/source.mp4",
+            "appearance_signature": [0.1] * 16,
+            "narration": "private narration",
+        },
+    })
+
+    assert report["status"] == "measured"
+    assert report["recurring_subject_candidate_count"] == 2
+    assert report["perspective_change_count"] == 3
+    assert report["shot_scale_distribution"]["medium"] == 3
+    assert report["recommendations"]
+    serialized = json.dumps(report, ensure_ascii=False)
+    assert "/private" not in serialized
+    assert "private-sequence-id" not in serialized
+    assert "private narration" not in serialized
+    assert "appearance_signature" not in serialized
+
+
