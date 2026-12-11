@@ -291,3 +291,35 @@ def test_timeline_document_rejects_duplicate_marker_ids_and_invalid_marker_value
 
     with pytest.raises(ValueError, match="80 caracteres"):
         TimelineMarker("long", 1.0, "x" * 81)
+
+
+
+def test_text_asset_style_round_trips_inside_a_subtitle_track():
+    asset = TimelineAsset(
+        "text-1", "", "text", 3.5,
+        text_content="Una línea\nOtra línea",
+        font_family="DejaVu Sans",
+        font_size=52,
+        font_color="#fefefe",
+        outline_color="#121212",
+        outline_width=2.5,
+        background_color="#000000",
+        alignment="center",
+    )
+    clip = TimelineClip("subtitle-1", "text-1", "subtitle-1", 1.0, 0.0, 3.5)
+    track = TimelineTrack("subtitle-1", "Subtítulos", "subtitle", 0, (clip,))
+    document = TimelineDocument("Texto", assets=(asset,), tracks=(track,))
+
+    restored = TimelineDocument.from_payload(document.to_payload())
+
+    assert restored == document
+    assert restored.assets[0].text_content == "Una línea\nOtra línea"
+    assert restored.assets[0].font_size == 52
+    assert restored.assets[0].background_color == "#000000"
+
+
+def test_text_asset_requires_content_when_it_has_no_source_path():
+    with pytest.raises(ValueError, match="ruta del medio"):
+        TimelineAsset("empty-text", "", "text", 2.0)
+    with pytest.raises(ValueError, match="tamaño de texto"):
+        TimelineAsset("bad-size", "", "text", 2.0, text_content="Hola", font_size=400)
