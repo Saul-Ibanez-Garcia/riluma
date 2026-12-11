@@ -35,10 +35,14 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 
 ### Etapa 3 — Render del editor
 
-- Render por composición de pistas y clips, con audio sincronizado.
-- Transiciones, transformaciones, recorte, posición, escala y opacidad.
-- Subtítulos, títulos y gráficos en pistas editables.
-- Cola de exportación, perfiles, previsualización de baja resolución y cancelación segura.
+- [x] Exportación MP4 desde el documento de línea de tiempo, con múltiples pistas de vídeo y superposición.
+- [x] Mezcla sincronizada de audio explícito y audio incrustado en los vídeos, con velocidad de reproducción.
+- [x] Conservación de transparencia en imágenes superpuestas y relleno de espacios de tiempo con fondo negro.
+- [x] Exportación en trabajador Qt, progreso y cancelación sin bloquear la interfaz.
+- [x] Render a archivo temporal y publicación atómica del destino solo al terminar correctamente.
+- [ ] Transiciones, títulos/subtítulos editables, keyframes y transformaciones por clip.
+- [ ] Control de volumen por clip/pista, automatización y perfiles de exportación configurables.
+- [ ] Cola de exportación y renderizado de previsualización de baja resolución.
 
 ### Etapa 4 — Copiloto de edición con IA
 
@@ -67,6 +71,6 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 
 ## Estado de la interfaz CapCut-inspired
 
-La ventana principal adopta una distribución clara con rail de herramientas, biblioteca multimedia a la izquierda, monitor de previsualización en el área central y línea de tiempo multipista en la parte inferior. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. La reproducción actual funciona como monitor secuencial de clips de una pista; todavía no mezcla ni compone en tiempo real todas las pistas.
+La ventana principal adopta una distribución clara con rail de herramientas, biblioteca multimedia a la izquierda, monitor de previsualización en el área central y línea de tiempo multipista en la parte inferior. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. La reproducción del monitor sigue siendo secuencial por clip; la composición en tiempo real de todas las pistas permanece pendiente.
 
-El botón de exportación informa explícitamente que el render del nuevo documento multipista aún no está conectado. El flujo anterior de generación inteligente continúa disponible desde el botón «Generador IA».
+El botón «Exportar» ya genera MP4 desde el documento multipista. La composición combina las pistas de vídeo y superposición en orden de capa, respeta las posiciones, recortes y velocidades de los clips, y mezcla audio de las pistas dedicadas y audio integrado disponible en los vídeos. El render se ejecuta fuera del hilo de interfaz, informa del progreso, permite cancelación y escribe primero a un archivo temporal. Las pistas de subtítulos y los efectos/transiciones aún no se procesan y se rechazan con un mensaje explícito para evitar una exportación silenciosamente incompleta. El flujo anterior de generación inteligente continúa disponible desde «Generador IA».

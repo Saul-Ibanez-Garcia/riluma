@@ -1,0 +1,333 @@
+"""Render no destructivo de documentos de línea de tiempo mediante FFmpeg."""
+from __future__ import annotations
+
+import math
+import os
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .ports import TimelineRenderRuntimePort
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset,
+    TimelineClip,
+    TimelineDocument,
+    TimelineTrack,
+)
+
+
+class TimelineRenderError(RuntimeError):
+    """La composición no puede renderizarse con las capacidades actuales."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ClipInput:
+    clip: TimelineClip
+    track: TimelineTrack
+    asset: TimelineAsset
+    input_index: int
+
+
+def _number(value: float) -> str:
+    return f"{float(value):.9f}".rstrip("0").rstrip(".") or "0"
+
+
+def _atempo_filters(playback_rate: float) -> list[str]:
+    """Divide velocidades fuera del rango individual admitido por atempo."""
+    remaining = float(playback_rate)
+    filters: list[str] = []
+    while remaining > 2.0:
+        filters.append("atempo=2")
+        remaining /= 2.0
+    while remaining < 0.5:
+        filters.append("atempo=0.5")
+        remaining /= 0.5
+    if not math.isclose(remaining, 1.0, rel_tol=1e-9, abs_tol=1e-9):
+        filters.append(f"atempo={_number(remaining)}")
+    return filters
+
+
+def _input_arguments(clip: TimelineClip, asset: TimelineAsset, frame_rate: float) -> list[str]:
+    source_duration = clip.source_end - clip.source_start
+    if asset.media_type == "image":
+        return [
+            "-loop", "1",
+            "-framerate", _number(frame_rate),
+            "-t", _number(source_duration),
+            "-i", asset.path,
+        ]
+    return [
+        "-ss", _number(clip.source_start),
+        "-t", _number(source_duration),
+        "-i", asset.path,
+    ]
+
+
+def _collect_clips(
+    document: TimelineDocument,
+) -> tuple[list[tuple[TimelineTrack, TimelineClip, TimelineAsset]], list[tuple[TimelineTrack, TimelineClip, TimelineAsset]]]:
+    assets = {asset.asset_id: asset for asset in document.assets}
+    visual: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]] = []
+    audio: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]] = []
+
+    for track in sorted(document.tracks, key=lambda item: (item.order, item.track_id)):
+        if track.hidden:
+            continue
+        if track.kind == "subtitle":
+            if any(clip.enabled for clip in track.clips):
+                raise TimelineRenderError(
+                    "Las pistas de subtítulos todavía no se renderizan desde el editor."
+                )
+            continue
+        for clip in sorted(track.clips, key=lambda item: (item.timeline_start, item.clip_id)):
+            if not clip.enabled:
+                continue
+            asset = assets.get(clip.asset_id)
+            if asset is None:
+                raise TimelineRenderError(f"El clip '{clip.clip_id}' no tiene un medio asociado.")
+            source = Path(asset.path).expanduser()
+            if not source.is_file():
+                raise TimelineRenderError(
+                    f"No se encuentra el medio de '{clip.label or source.name}': {source}"
+                )
+            entry = (track, clip, asset)
+            if track.kind in ("video", "overlay"):
+                if asset.media_type not in ("video", "image"):
+                    raise TimelineRenderError(
+                        f"El medio '{source.name}' no se puede mostrar en la pista '{track.name}'."
+                    )
+                visual.append(entry)
+            elif track.kind == "audio":
+                if track.muted:
+                    continue
+                if asset.media_type not in ("audio", "video"):
+                    raise TimelineRenderError(
+                        f"El medio '{source.name}' no contiene audio utilizable."
+                    )
+                audio.append(entry)
+
+    if not visual:
+        raise TimelineRenderError("Añade al menos un clip de vídeo o imagen a una pista visible.")
+    return visual, audio
+
+
+def _validate_output(document: TimelineDocument, output_path: Path, inputs: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]]) -> None:
+    if output_path.suffix.lower() != ".mp4":
+        raise TimelineRenderError("La primera versión del exportador genera archivos MP4.")
+    if document.width % 2 or document.height % 2:
+        raise TimelineRenderError("La resolución debe tener ancho y alto pares para exportar H.264.")
+    target = output_path.resolve(strict=False)
+    for _track, _clip, asset in inputs:
+        source = Path(asset.path).expanduser().resolve(strict=False)
+        if target == source:
+            raise TimelineRenderError("El archivo de exportación no puede sobrescribir un medio fuente.")
+
+
+def build_timeline_render_command(
+    document: TimelineDocument,
+    output_path: str | Path,
+    *,
+    ffmpeg_path: str | None = None,
+    temporary_output: str | Path | None = None,
+    audio_probe: Callable[[str], tuple[float, set[str]]] | None = None,
+) -> tuple[str, ...]:
+    """Construye un comando reproducible que compone vídeo, overlays y audio."""
+    if not isinstance(document, TimelineDocument):
+        raise TypeError("Se esperaba un documento de línea de tiempo válido.")
+    if document.duration <= 0:
+        raise TimelineRenderError("La línea de tiempo está vacía.")
+    executable = str(ffmpeg_path or "").strip()
+    if not executable:
+        raise TimelineRenderError("El adaptador multimedia no proporcionó la ruta de FFmpeg.")
+
+    visual_clips, explicit_audio_clips = _collect_clips(document)
+    destination = Path(output_path).expanduser().resolve(strict=False)
+    command_output = (
+        Path(temporary_output).expanduser().resolve(strict=False)
+        if temporary_output else destination
+    )
+    all_sources = [*visual_clips, *explicit_audio_clips]
+    _validate_output(document, destination, all_sources)
+
+    input_arguments: list[str] = []
+    visual_inputs: list[_ClipInput] = []
+    audio_sources: list[tuple[int, TimelineTrack, TimelineClip, TimelineAsset]] = []
+    probe = audio_probe
+    stream_cache: dict[str, set[str]] = {}
+
+    for track, clip, asset in visual_clips:
+        input_index = len(visual_inputs)
+        input_arguments.extend(_input_arguments(clip, asset, document.frame_rate))
+        visual_inputs.append(_ClipInput(clip, track, asset, input_index))
+
+        # El audio incrustado en clips de vídeo se conserva salvo que la pista esté silenciada.
+        if asset.media_type == "video" and not track.muted:
+            if probe is None:
+                raise TimelineRenderError(
+                    "Se necesita un adaptador FFprobe para detectar el audio de los vídeos."
+                )
+            if asset.path not in stream_cache:
+                _duration, stream_types = probe(asset.path)
+                stream_cache[asset.path] = set(stream_types)
+            if "audio" in stream_cache[asset.path]:
+                audio_sources.append((input_index, track, clip, asset))
+
+    next_input_index = len(visual_inputs)
+    for track, clip, asset in explicit_audio_clips:
+        input_index = next_input_index
+        next_input_index += 1
+        input_arguments.extend(_input_arguments(clip, asset, document.frame_rate))
+        if asset.media_type == "video":
+            if probe is None:
+                raise TimelineRenderError(
+                    "Se necesita un adaptador FFprobe para detectar el audio de los vídeos."
+                )
+            if asset.path not in stream_cache:
+                _duration, stream_types = probe(asset.path)
+                stream_cache[asset.path] = set(stream_types)
+            if "audio" not in stream_cache[asset.path]:
+                continue
+        audio_sources.append((input_index, track, clip, asset))
+
+    duration = _number(document.duration)
+    width, height = document.width, document.height
+    frame_rate = _number(document.frame_rate)
+    graph: list[str] = [
+        f"color=c=black:s={width}x{height}:r={frame_rate}:d={duration},format=yuv420p[vbase0]"
+    ]
+    current_base = "vbase0"
+
+    # La pista con menor orden aparece más arriba en la interfaz y debe
+    # componerse al final para quedar visualmente por encima de las inferiores.
+    for layer_index, item in enumerate(reversed(visual_inputs), start=1):
+        clip = item.clip
+        layer_label = f"vlayer{layer_index}"
+        next_base = f"vbase{layer_index}"
+        graph.append(
+            f"[{item.input_index}:v:0]"
+            f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
+            f"{_number(clip.timeline_start)}/TB,"
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"setsar=1,fps={frame_rate},format=yuva420p[{layer_label}]"
+        )
+        graph.append(
+            f"[{current_base}][{layer_label}]"
+            f"overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:"
+            f"shortest=0:repeatlast=0:format=auto"
+            f"[{next_base}]"
+        )
+        current_base = next_base
+
+    graph.append(f"[{current_base}]trim=duration={duration},setpts=PTS-STARTPTS[vout]")
+
+    audio_labels: list[str] = []
+    for audio_index, (input_index, _track, clip, _asset) in enumerate(audio_sources, start=1):
+        source_duration = _number(clip.source_end - clip.source_start)
+        delay_ms = max(0, round(clip.timeline_start * 1000))
+        filters = [
+            f"atrim=duration={source_duration}",
+            "asetpts=PTS-STARTPTS",
+            *_atempo_filters(clip.playback_rate),
+            f"adelay=delays={delay_ms}:all=1",
+            "apad",
+            f"atrim=duration={duration}",
+            "asetpts=PTS-STARTPTS",
+        ]
+        label = f"aclip{audio_index}"
+        graph.append(f"[{input_index}:a:0]{','.join(filters)}[{label}]")
+        audio_labels.append(f"[{label}]")
+
+    if audio_labels:
+        graph.append(
+            f"{''.join(audio_labels)}amix=inputs={len(audio_labels)}:"
+            f"duration=longest:normalize=0,alimiter=limit=0.95,"
+            f"atrim=duration={duration},asetpts=PTS-STARTPTS[aout]"
+        )
+
+    command = [
+        str(executable),
+        "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+        *input_arguments,
+        "-filter_complex", ";".join(graph),
+        "-map", "[vout]",
+    ]
+    if audio_labels:
+        command.extend(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+    else:
+        command.append("-an")
+    command.extend([
+        "-c:v", "libx264",
+        "-preset", "medium",
+        "-crf", "20",
+        "-pix_fmt", "yuv420p",
+        "-r", frame_rate,
+        "-t", duration,
+        "-movflags", "+faststart",
+        str(command_output),
+    ])
+    return tuple(command)
+
+
+def render_timeline_document(
+    document: TimelineDocument,
+    output_path: str | Path,
+    *,
+    runtime: TimelineRenderRuntimePort,
+    progress_callback: Callable[[int, str], None] | None = None,
+    cancel_event=None,
+    log: Callable[[str], None] | None = None,
+) -> Path:
+    """Renderiza a un temporal y publica el MP4 solo cuando FFmpeg termina bien."""
+    destination = Path(output_path).expanduser().resolve(strict=False)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(
+        f".{destination.stem}.{uuid.uuid4().hex}.tmp{destination.suffix}"
+    )
+    ffmpeg_path = runtime.find_ffmpeg()
+    if not ffmpeg_path:
+        raise TimelineRenderError("No encuentro FFmpeg. Instálalo y comprueba que esté en el PATH.")
+    command = build_timeline_render_command(
+        document,
+        destination,
+        ffmpeg_path=ffmpeg_path,
+        temporary_output=temporary,
+        audio_probe=runtime.probe_media,
+    )
+    report = log or (lambda _message: None)
+    try:
+        report(f"Exportando composición multipista: {document.duration:.2f} s.")
+        runtime.run(
+            command,
+            report,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
+            progress_duration=document.duration,
+            progress_start=3,
+            progress_end=96,
+        )
+        if not temporary.is_file() or temporary.stat().st_size <= 0:
+            raise TimelineRenderError("FFmpeg terminó sin generar un archivo MP4 válido.")
+        rendered_duration, rendered_streams = runtime.probe_media(temporary, "video")
+        if "video" not in rendered_streams:
+            raise TimelineRenderError("El archivo temporal no contiene una pista de vídeo.")
+        if "-an" not in command and "audio" not in rendered_streams:
+            raise TimelineRenderError("El archivo temporal no contiene la pista de audio esperada.")
+        tolerance = max(0.1, 2.0 / document.frame_rate)
+        if rendered_duration < document.duration - tolerance:
+            raise TimelineRenderError("El vídeo exportado terminó antes de la duración de la línea de tiempo.")
+        os.replace(temporary, destination)
+        if progress_callback is not None:
+            progress_callback(100, "Exportación terminada.")
+        report(f"Vídeo exportado: {destination}")
+        return destination
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+__all__ = [
+    "TimelineRenderError",
+    "build_timeline_render_command",
+    "render_timeline_document",
+]

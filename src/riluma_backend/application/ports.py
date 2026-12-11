@@ -64,3 +64,20 @@ class ProjectWorkspacePort(Protocol):
 class ProjectRepositoryPort(Protocol):
     def save(self, destination: Path, payload: Mapping[str, Any]) -> Path: ...
     def load(self, source: Path) -> Mapping[str, Any]: ...
+
+class TimelineRenderRuntimePort(Protocol):
+    """Puerto para ejecución multimedia, análisis de fuentes y verificación de salida."""
+
+    def find_ffmpeg(self) -> str | None: ...
+    def probe_media(
+        self, path: str | Path, preferred_stream: str | None = None,
+    ) -> tuple[float, set[str]]: ...
+    def run(
+        self, command: Sequence[str], on_log: LogCallback,
+        cancel_event: Event | None = None,
+        progress_callback: ProgressCallback | None = None,
+        progress_duration: float | None = None,
+        progress_start: float = 0.0,
+        progress_end: float = 100.0,
+    ) -> str: ...
+
