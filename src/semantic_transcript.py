@@ -2,23 +2,39 @@
 """Segmentación de transcripciones temporizadas para análisis semántico."""
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
+from collections.abc import Mapping
 from typing import Any
 
 DEFAULT_SEGMENT_SECONDS = 4.0
 _SEGMENT_SECONDS = DEFAULT_SEGMENT_SECONDS
 
+
+def _finite_number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _normalize_transcript_words(words):
     valid = []
-    for item in sorted(words or [], key=lambda word: float(word.get("start", 0.0))):
-        text = str(item.get("word", "")).strip()
-        try:
-            start = max(0.0, float(item.get("start", 0.0)))
-            finish = max(start, float(item.get("end", start)))
-        except (TypeError, ValueError):
+    for item in words or []:
+        if not isinstance(item, Mapping):
             continue
-        if text:
-            valid.append({"start": start, "end": finish, "word": text})
+        text = str(item.get("word", "")).strip()
+        raw_start = _finite_number(item.get("start", 0.0))
+        raw_end = _finite_number(item.get("end", raw_start))
+        if (
+            not text or raw_start is None or raw_end is None
+            or raw_end < raw_start or raw_end < 0.0
+        ):
+            continue
+        start = max(0.0, raw_start)
+        valid.append({"start": start, "end": raw_end, "word": text})
+    valid.sort(key=lambda item: item["start"])
     if not valid:
         raise RuntimeError("No hay transcripción temporizada para el montaje semántico.")
     return valid
@@ -32,6 +48,22 @@ def _build_transcript_chunks(duration, step):
         chunks.append({"start": cursor, "end": finish, "text": ""})
         cursor = finish
     return chunks
+
+
+def _clip_transcript_words(valid_words, duration):
+    """Descarta palabras externas y recorta intervalos que cruzan el clip."""
+    clipped = []
+    for item in valid_words:
+        start = max(0.0, float(item["start"]))
+        end = min(float(duration), float(item["end"]))
+        if end < start or start >= duration:
+            continue
+        clipped.append({"start": start, "end": end, "word": item["word"]})
+    if not clipped:
+        raise RuntimeError(
+            "La transcripción no contiene palabras dentro de la duración del montaje."
+        )
+    return clipped
 
 
 def _transcript_boundary_events(valid_words, duration):
@@ -96,15 +128,21 @@ def _align_chunk_boundaries(chunks, valid_words, duration, step):
     aligned.append({"start": start, "end": float(duration), "text": ""})
     return aligned
 
+
 def _index_words_by_chunk(valid_words, chunks, duration):
     boundaries = [chunk["end"] for chunk in chunks[:-1]]
     selected_words = [[] for _chunk in chunks]
     midpoint_index = []
     for original_index, item in enumerate(valid_words):
-        midpoint = (item["start"] + item["end"]) / 2.0
+        clipped_start = max(0.0, float(item["start"]))
+        clipped_end = min(float(duration), float(item["end"]))
+        if clipped_end < clipped_start:
+            continue
+        midpoint = (clipped_start + clipped_end) / 2.0
+        if not 0.0 <= midpoint < duration:
+            continue
         midpoint_index.append((midpoint, original_index))
-        if 0.0 <= midpoint < duration:
-            selected_words[bisect_right(boundaries, midpoint)].append(item["word"])
+        selected_words[bisect_right(boundaries, midpoint)].append(item["word"])
     return selected_words, sorted(midpoint_index)
 
 
@@ -135,6 +173,7 @@ def _nearest_word(valid_words, nearest_index, target_midpoint):
     )
     return valid_words[first_indices[nearest]]["word"]
 
+
 def _format_transcript_chunk(chunk, selected_words, valid_words, nearest_index, context):
     if not selected_words:
         midpoint = (chunk["start"] + chunk["end"]) / 2.0
@@ -146,21 +185,33 @@ def _format_transcript_chunk(chunk, selected_words, valid_words, nearest_index, 
     chunk["text"] = query
 
 
-def transcript_segments(words: list[dict[str, Any]], target_duration: float,
-                        context: str = "", segment_seconds: float = _SEGMENT_SECONDS) -> list[dict[str, Any]]:
-    """Agrupa palabras temporizadas en fragmentos breves que describen cada tramo del audio."""
-    duration = max(0.1, float(target_duration))
-    step = max(1.5, min(8.0, float(segment_seconds)))
-    valid_words = _normalize_transcript_words(words)
+def transcript_segments(
+    words: list[dict[str, Any]],
+    target_duration: float,
+    context: str = "",
+    segment_seconds: float = _SEGMENT_SECONDS,
+) -> list[dict[str, Any]]:
+    """Agrupa palabras temporizadas en fragmentos alineados con la duración real."""
+    duration_value = _finite_number(target_duration)
+    if duration_value is None or duration_value <= 0.0:
+        raise ValueError("La duración del montaje debe ser un número finito y positivo.")
+    step_value = _finite_number(segment_seconds)
+    if step_value is None or step_value <= 0.0:
+        raise ValueError("La duración de los segmentos debe ser un número finito y positivo.")
+
+    duration = duration_value
+    step = max(1.5, min(8.0, step_value))
+    valid_words = _clip_transcript_words(_normalize_transcript_words(words), duration)
     chunks = _build_transcript_chunks(duration, step)
-    if not chunks:
-        return []
     chunks = _align_chunk_boundaries(chunks, valid_words, duration, step)
     selected_words, midpoint_index = _index_words_by_chunk(valid_words, chunks, duration)
     nearest_index = _build_nearest_word_index(midpoint_index)
     context_text = str(context or "").strip()
     for chunk, words_in_chunk in zip(chunks, selected_words):
-        _format_transcript_chunk(chunk, words_in_chunk, valid_words, nearest_index, context_text)
+        _format_transcript_chunk(
+            chunk, words_in_chunk, valid_words, nearest_index, context_text,
+        )
     return chunks
+
 
 __all__ = ["transcript_segments"]
