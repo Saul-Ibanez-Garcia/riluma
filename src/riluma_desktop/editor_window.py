@@ -684,6 +684,10 @@ class RilumaEditorWindow(QMainWindow):
         self._selected_clip_id = ""
         self._playing_clip_id = ""
         self._active_media_path = ""
+        self._monitor_asset_id = ""
+        self._monitor_source_type = ""
+        self._monitor_source_width = 1920.0
+        self._monitor_source_height = 1080.0
         self._playhead_seconds = 0.0
         self._active_filter = "all"
         self._generator_window = None
@@ -1016,6 +1020,7 @@ class RilumaEditorWindow(QMainWindow):
         )
         self.image_preview = self.video_widget
         self.preview_stack.addWidget(self.video_widget)
+        self._update_monitor_scene_rect()
         self.player = None
         self.audio_output = None
         if QMediaPlayer is not None and QAudioOutput is not None and self.video_item is not None:
@@ -1237,6 +1242,151 @@ class RilumaEditorWindow(QMainWindow):
         if asset is not None:
             self._show_asset_preview(asset)
 
+    def _update_monitor_scene_rect(self) -> None:
+        document = self._editor.document
+        scene_rect = QRectF(0.0, 0.0, document.width, document.height)
+        self.monitor_scene.setSceneRect(scene_rect)
+        if self.video_widget is not None:
+            self.video_widget.fit_scene()
+
+    def _set_monitor_source(
+        self,
+        media_type: str,
+        width: float,
+        height: float,
+        *,
+        asset_id: str = "",
+        pixmap: QPixmap | None = None,
+    ) -> None:
+        self._monitor_source_type = str(media_type or "").lower()
+        self._monitor_asset_id = str(asset_id or "")
+        self._monitor_source_width = max(1.0, float(width or self._editor.document.width))
+        self._monitor_source_height = max(1.0, float(height or self._editor.document.height))
+        if self._monitor_source_type == "image":
+            if pixmap is None or pixmap.isNull():
+                self.image_item.setVisible(False)
+                return
+            self._monitor_source_width = float(pixmap.width())
+            self._monitor_source_height = float(pixmap.height())
+            self.image_item.setPixmap(pixmap)
+            self.image_item.setOffset(QPointF(
+                -self._monitor_source_width / 2.0,
+                -self._monitor_source_height / 2.0,
+            ))
+            self.image_item.setTransformOriginPoint(QPointF(0.0, 0.0))
+            self.image_item.setVisible(True)
+            if self.video_item is not None:
+                self.video_item.setVisible(False)
+        elif self._monitor_source_type == "video" and self.video_item is not None:
+            self.video_item.setSize(QSizeF(
+                self._monitor_source_width, self._monitor_source_height,
+            ))
+            self.video_item.setOffset(QPointF(
+                -self._monitor_source_width / 2.0,
+                -self._monitor_source_height / 2.0,
+            ))
+            self.video_item.setTransformOriginPoint(QPointF(0.0, 0.0))
+            self.video_item.setVisible(True)
+            self.image_item.setVisible(False)
+        else:
+            self.image_item.setVisible(False)
+            if self.video_item is not None:
+                self.video_item.setVisible(False)
+
+        self._update_monitor_scene_rect()
+        self._reset_monitor_visual_transform()
+
+    def _on_monitor_native_size_changed(self, size: QSizeF) -> None:
+        if (
+            self._preview_mode
+            or self._monitor_source_type != "video"
+            or size.width() <= 0
+            or size.height() <= 0
+        ):
+            return
+        self._monitor_source_width = float(size.width())
+        self._monitor_source_height = float(size.height())
+        if self.video_item is not None:
+            self.video_item.setSize(size)
+            self.video_item.setOffset(QPointF(
+                -self._monitor_source_width / 2.0,
+                -self._monitor_source_height / 2.0,
+            ))
+        self._refresh_transform_inspector()
+
+    def _active_monitor_item(self):
+        if self._monitor_source_type == "image":
+            return self.image_item
+        if self._monitor_source_type == "video":
+            return self.video_item
+        return None
+
+    def _apply_monitor_visual_values(
+        self,
+        *,
+        position_x: float = 0.0,
+        position_y: float = 0.0,
+        scale_x: float = 1.0,
+        scale_y: float = 1.0,
+        rotation_degrees: float = 0.0,
+        opacity: float = 1.0,
+    ) -> None:
+        item = self._active_monitor_item()
+        if item is None:
+            return
+        document = self._editor.document
+        media_width = max(1.0, self._monitor_source_width)
+        media_height = max(1.0, self._monitor_source_height)
+        fit_scale = min(
+            document.width / media_width,
+            document.height / media_height,
+        )
+        transform = QTransform()
+        transform.scale(
+            fit_scale * max(0.01, float(scale_x)),
+            fit_scale * max(0.01, float(scale_y)),
+        )
+        item.setTransformOriginPoint(QPointF(0.0, 0.0))
+        item.setTransform(transform)
+        item.setRotation(float(rotation_degrees))
+        item.setPos(QPointF(
+            document.width / 2.0 + float(position_x),
+            document.height / 2.0 + float(position_y),
+        ))
+        item.setOpacity(max(0.0, min(1.0, float(opacity))))
+
+    def _reset_monitor_visual_transform(self) -> None:
+        self._apply_monitor_visual_values()
+
+    def _preview_monitor_transform(
+        self,
+        clip_id: str,
+        position_x: float,
+        position_y: float,
+        scale_x: float,
+        scale_y: float,
+        rotation_degrees: float,
+    ) -> None:
+        if self._preview_mode or clip_id != self._monitor_asset_clip_id():
+            return
+        clip = self._find_clip(clip_id)[1]
+        if clip is None:
+            return
+        current = clip.transform_at(self._clip_local_time(clip))
+        self._apply_monitor_visual_values(
+            position_x=position_x,
+            position_y=position_y,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            rotation_degrees=rotation_degrees,
+            opacity=current.opacity,
+        )
+
+    def _monitor_asset_clip_id(self) -> str:
+        if self._playing_clip_id and not self._preview_mode:
+            return self._playing_clip_id
+        return self._selected_clip_id
+
     def _show_asset_preview(self, asset: TimelineAsset) -> None:
         self._preview_mode = False
         if hasattr(self, "preview_button"):
@@ -1250,19 +1400,22 @@ class RilumaEditorWindow(QMainWindow):
                 self.preview_placeholder.setText("No se pudo cargar la imagen.")
                 self.preview_stack.setCurrentWidget(self.preview_placeholder)
             else:
-                self.image_preview.setPixmap(
-                    pixmap.scaled(
-                        self.preview_stack.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
+                self._set_monitor_source(
+                    "image", pixmap.width(), pixmap.height(),
+                    asset_id=asset.asset_id, pixmap=pixmap,
                 )
                 self.preview_stack.setCurrentWidget(self.image_preview)
-        elif self.player is not None:
+        elif asset.media_type == "video" and self.player is not None:
             if self._active_media_path != asset.path:
                 self.player.stop()
                 self.player.setSource(QUrl.fromLocalFile(asset.path))
                 self._active_media_path = asset.path
+            self._set_monitor_source(
+                "video",
+                asset.width or self._editor.document.width,
+                asset.height or self._editor.document.height,
+                asset_id=asset.asset_id,
+            )
             self.player.setPosition(0)
             self.preview_stack.setCurrentWidget(self.video_widget)
         else:
