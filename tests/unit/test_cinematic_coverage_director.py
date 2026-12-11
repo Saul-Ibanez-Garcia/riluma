@@ -21,6 +21,7 @@ def _track(scale, *, label="person", weights=(1.0, 0.0), confidence=0.9):
         "label": label,
         "confidence": confidence,
         "appearance_signature": _signature(weights),
+        "appearance_confidence": 0.9,
         "composition": {
             "shot_scale": scale,
             "confidence": 0.9,
