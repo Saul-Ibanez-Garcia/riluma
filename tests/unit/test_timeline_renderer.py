@@ -357,6 +357,7 @@ def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path)
             TransformKeyframe(
                 0.0, position_x=0, position_y=0, scale_x=1,
                 scale_y=1, rotation_degrees=0, opacity=1,
+                interpolation="ease_in_out",
             ),
             TransformKeyframe(
                 3.0, position_x=120, position_y=-60, scale_x=1.5,
@@ -384,3 +385,4 @@ def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path)
     assert "overlay=x='" in graph
     assert "if(lt((t-" in graph
     assert "if(lt((T-" in graph
+    assert "1-2*(1-(" in graph

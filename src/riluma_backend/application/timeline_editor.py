@@ -245,6 +245,13 @@ class TimelineEditor:
         try:
             key_time = float(time_seconds)
             current = clip.transform_at(key_time)
+            existing = next(
+                (
+                    item for item in clip.keyframes
+                    if abs(item.time_seconds - key_time) <= 1e-6
+                ),
+                None,
+            )
             frame = TransformKeyframe(
                 time_seconds=key_time,
                 position_x=current.position_x if position_x is None else position_x,
@@ -256,6 +263,7 @@ class TimelineEditor:
                     if rotation_degrees is None else rotation_degrees
                 ),
                 opacity=current.opacity if opacity is None else opacity,
+                interpolation=existing.interpolation if existing else current.interpolation,
             )
             if frame.time_seconds > clip.duration + 1e-6:
                 raise ValueError("El fotograma clave supera la duración del clip.")
@@ -305,6 +313,46 @@ class TimelineEditor:
         updated = replace(
             clip,
             keyframes=tuple(frame for frame in clip.keyframes if frame != nearest),
+        )
+        self._replace_clip(track, updated)
+        return updated
+
+    def set_clip_keyframe_interpolation(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        interpolation: str,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Cambia la curva de salida del fotograma clave hacia el siguiente."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            target_time = float(time_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(target_time)
+                or not math.isfinite(tolerance)
+                or target_time < 0
+                or tolerance < 0
+            ):
+                raise ValueError("El tiempo o la tolerancia del fotograma clave no son válidos.")
+            nearest = min(
+                clip.keyframes,
+                key=lambda frame: abs(frame.time_seconds - target_time),
+            )
+            if abs(nearest.time_seconds - target_time) > tolerance + 1e-6:
+                raise ValueError("No hay un fotograma clave en la posición actual.")
+            updated_frame = replace(nearest, interpolation=interpolation)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        updated = replace(
+            clip,
+            keyframes=tuple(
+                updated_frame if frame == nearest else frame
+                for frame in clip.keyframes
+            ),
         )
         self._replace_clip(track, updated)
         return updated

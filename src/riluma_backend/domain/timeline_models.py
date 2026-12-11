@@ -8,6 +8,9 @@ from typing import Any, Mapping
 
 ASSET_TYPES = frozenset({"video", "audio", "image", "text"})
 TRACK_TYPES = frozenset({"video", "audio", "overlay", "subtitle"})
+KEYFRAME_INTERPOLATIONS = frozenset({
+    "linear", "ease_in", "ease_out", "ease_in_out",
+})
 TRACK_MEDIA_TYPES = {
     "video": frozenset({"video", "image"}),
     "audio": frozenset({"audio", "video"}),
@@ -105,9 +108,13 @@ class TransformKeyframe:
     scale_y: float = 1.0
     rotation_degrees: float = 0.0
     opacity: float = 1.0
+    interpolation: str = "linear"
 
     def __post_init__(self) -> None:
         time_seconds = _finite_number(self.time_seconds, "tiempo del fotograma clave", minimum=0.0)
+        interpolation = str(self.interpolation or "").strip().lower()
+        if interpolation not in KEYFRAME_INTERPOLATIONS:
+            raise ValueError("La curva del fotograma clave no es válida.")
         position_x = _finite_number(self.position_x, "posición horizontal")
         position_y = _finite_number(self.position_y, "posición vertical")
         scale_x = _finite_number(self.scale_x, "escala horizontal", minimum=0.01)
@@ -129,6 +136,7 @@ class TransformKeyframe:
         object.__setattr__(self, "scale_y", scale_y)
         object.__setattr__(self, "rotation_degrees", rotation_degrees)
         object.__setattr__(self, "opacity", opacity)
+        object.__setattr__(self, "interpolation", interpolation)
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TransformKeyframe":
@@ -140,9 +148,10 @@ class TransformKeyframe:
             scale_y=value.get("scale_y", 1.0),
             rotation_degrees=value.get("rotation_degrees", 0.0),
             opacity=value.get("opacity", 1.0),
+            interpolation=value.get("interpolation", "linear"),
         )
 
-    def to_mapping(self) -> dict[str, float]:
+    def to_mapping(self) -> dict[str, Any]:
         return {
             "time_seconds": self.time_seconds,
             "position_x": self.position_x,
@@ -151,6 +160,7 @@ class TransformKeyframe:
             "scale_y": self.scale_y,
             "rotation_degrees": self.rotation_degrees,
             "opacity": self.opacity,
+            "interpolation": self.interpolation,
         }
 
 
@@ -237,7 +247,7 @@ class TimelineClip:
         return self.timeline_start + self.duration
 
     def transform_at(self, time_seconds: float) -> TransformKeyframe:
-        """Evalúa la transformación mediante interpolación lineal por clip."""
+        """Evalúa la transformación con la curva definida en el keyframe inicial."""
         current_time = _finite_number(time_seconds, "tiempo de evaluación", minimum=0.0)
         current_time = min(current_time, self.duration)
         base = (
@@ -248,6 +258,15 @@ class TimelineClip:
             return TransformKeyframe(current_time, *base)
         if current_time < self.keyframes[0].time_seconds:
             return TransformKeyframe(current_time, *base)
+        matching = next(
+            (
+                frame for frame in self.keyframes
+                if math.isclose(frame.time_seconds, current_time, abs_tol=1e-9)
+            ),
+            None,
+        )
+        if matching is not None:
+            return matching
 
         properties = (
             "position_x", "position_y", "scale_x",
@@ -257,18 +276,32 @@ class TimelineClip:
             if current_time <= right.time_seconds:
                 span = right.time_seconds - left.time_seconds
                 progress = (current_time - left.time_seconds) / span
+                if left.interpolation == "ease_in":
+                    progress *= progress
+                elif left.interpolation == "ease_out":
+                    progress = 1.0 - (1.0 - progress) ** 2
+                elif left.interpolation == "ease_in_out":
+                    progress = (
+                        2.0 * progress * progress
+                        if progress < 0.5
+                        else 1.0 - 2.0 * (1.0 - progress) ** 2
+                    )
                 values = tuple(
                     getattr(left, name)
                     + (getattr(right, name) - getattr(left, name)) * progress
                     for name in properties
                 )
-                return TransformKeyframe(current_time, *values)
+                return TransformKeyframe(
+                    current_time, *values,
+                    interpolation=left.interpolation,
+                )
 
         last = self.keyframes[-1]
         return TransformKeyframe(
             current_time,
             last.position_x, last.position_y, last.scale_x,
             last.scale_y, last.rotation_degrees, last.opacity,
+            interpolation=last.interpolation,
         )
 
     @classmethod

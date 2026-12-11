@@ -152,6 +152,7 @@ def test_ffmpeg_renders_animated_transform_keyframes(tmp_path: Path):
                 0.0, position_x=0.0, position_y=0.0,
                 scale_x=1.0, scale_y=1.0,
                 rotation_degrees=0.0, opacity=1.0,
+                interpolation="ease_in_out",
             ),
             TransformKeyframe(
                 0.95, position_x=18.0, position_y=-8.0,

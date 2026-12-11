@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QDoubleSpinBox, QFormLayout, QProgressDialog, QSlider, QSplitter,
-    QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QStackedWidget, QToolButton, QVBoxLayout, QWidget, QComboBox,
 )
 
 try:
@@ -475,6 +475,15 @@ class RilumaEditorWindow(QMainWindow):
         self.remove_keyframe_button.clicked.connect(self._remove_current_keyframe)
         keyframe_row.addWidget(self.remove_keyframe_button)
         layout.addLayout(keyframe_row)
+        self.keyframe_interpolation_combo = QComboBox()
+        self.keyframe_interpolation_combo.addItem("Lineal", "linear")
+        self.keyframe_interpolation_combo.addItem("Acelerar", "ease_in")
+        self.keyframe_interpolation_combo.addItem("Desacelerar", "ease_out")
+        self.keyframe_interpolation_combo.addItem("Suave", "ease_in_out")
+        self.keyframe_interpolation_combo.currentIndexChanged.connect(
+            self._set_current_keyframe_interpolation
+        )
+        form.addRow("Curva al siguiente", self.keyframe_interpolation_combo)
         self.keyframe_count_label = QLabel("Sin animación")
         self.keyframe_count_label.setObjectName("muted")
         layout.addWidget(self.keyframe_count_label)
@@ -507,6 +516,7 @@ class RilumaEditorWindow(QMainWindow):
             spin.setEnabled(False)
         self.keyframe_button.setEnabled(False)
         self.remove_keyframe_button.setEnabled(False)
+        self.keyframe_interpolation_combo.setEnabled(False)
         self.reset_transform_button.setEnabled(False)
         return panel
 
@@ -967,6 +977,7 @@ class RilumaEditorWindow(QMainWindow):
         self.keyframe_button.setEnabled(can_transform)
         self.remove_keyframe_button.setEnabled(can_transform)
         if not can_transform:
+            self.keyframe_interpolation_combo.setEnabled(False)
             self.keyframe_count_label.setText("Sin animación")
             return
 
@@ -986,14 +997,27 @@ class RilumaEditorWindow(QMainWindow):
             spin.blockSignals(False)
 
         tolerance = 0.5 / self._editor.document.frame_rate
-        keyframe_exists = any(
-            abs(frame.time_seconds - local_time) <= tolerance
-            for frame in clip.keyframes
+        current_keyframe = next(
+            (
+                frame for frame in clip.keyframes
+                if abs(frame.time_seconds - local_time) <= tolerance
+            ),
+            None,
         )
+        keyframe_exists = current_keyframe is not None
         self.keyframe_button.setText(
             "◇ Actualizar fotograma" if keyframe_exists else "◇ Añadir fotograma"
         )
         self.remove_keyframe_button.setEnabled(keyframe_exists)
+        self.keyframe_interpolation_combo.blockSignals(True)
+        interpolation_index = self.keyframe_interpolation_combo.findData(
+            current_keyframe.interpolation if current_keyframe else "linear"
+        )
+        self.keyframe_interpolation_combo.setCurrentIndex(
+            max(0, interpolation_index)
+        )
+        self.keyframe_interpolation_combo.setEnabled(keyframe_exists)
+        self.keyframe_interpolation_combo.blockSignals(False)
         self.keyframe_count_label.setText(
             f"{len(clip.keyframes)} fotograma(s) clave · "
             f"{self._format_time(local_time)}"
@@ -1006,6 +1030,29 @@ class RilumaEditorWindow(QMainWindow):
         )
         frame_rate = self._editor.document.frame_rate
         return min(clip.duration, round(elapsed * frame_rate) / frame_rate)
+
+    def _set_current_keyframe_interpolation(self, _index: int) -> None:
+        clip = self._selected_clip()
+        if clip is None or not clip.keyframes:
+            return
+        try:
+            self._editor.set_clip_keyframe_interpolation(
+                clip.clip_id,
+                self._clip_local_time(clip),
+                str(self.keyframe_interpolation_combo.currentData() or "linear"),
+                tolerance_seconds=0.5 / self._editor.document.frame_rate,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo cambiar la curva: {exc}", 4000,
+            )
+            self._refresh_transform_inspector()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            "Curva de interpolación actualizada.", 3500,
+        )
 
     def _add_current_keyframe(self) -> None:
         clip = self._selected_clip()
