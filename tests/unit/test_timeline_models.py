@@ -101,7 +101,7 @@ def test_clip_transform_fields_round_trip_and_default_for_legacy_projects():
     legacy_clip = legacy_payload["tracks"][0]["clips"][0]
     for key in (
         "position_x", "position_y", "scale_x", "scale_y",
-        "rotation_degrees", "opacity",
+        "rotation_degrees", "opacity", "keyframes",
     ):
         legacy_clip.pop(key)
 
