@@ -94,6 +94,12 @@ def test_video_asset_generates_thumbnail_strip_and_embedded_audio_waveform(
         def close(self):
             self.closed = True
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
     containers = []
 
     def fake_open(_path):
@@ -175,4 +181,6 @@ def test_missing_asset_fails_without_creating_partial_cache(tmp_path: Path):
     )
     with pytest.raises(FileNotFoundError):
         previews.prepare_asset_preview(asset, tmp_path / "cache")
-    assert not list((tmp_path / "cache").rglob("*.tmp.png")) if (tmp_path / "cache").exists() else True
+    cache_directory = tmp_path / "cache"
+    if cache_directory.exists():
+        assert not list(cache_directory.rglob("*.tmp.png"))
