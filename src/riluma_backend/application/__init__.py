@@ -7,10 +7,11 @@ from .use_cases import (
 from .job_orchestrator import (
     JobCancelled, JobContext, JobEvent, JobHandlerNotRegistered, JobOrchestrator,
 )
+from .timeline_editor import TimelineEditError, TimelineEditor
 
 __all__ = [
     "AnalyzeSemanticMontage", "LoadProject",
     "LoadProjectDocument", "PlanSceneMontage", "ProbeMedia", "RenderProject", "SaveProject",
     "SaveProjectPayload", "TranscribeNarration", "JobCancelled", "JobContext", "JobEvent",
-    "JobHandlerNotRegistered", "JobOrchestrator",
+    "JobHandlerNotRegistered", "JobOrchestrator", "TimelineEditError", "TimelineEditor",
 ]
