@@ -270,6 +270,15 @@ def _candidate_proposal(
             "path": str(Path(str(source_path)).expanduser()),
             "start": candidate_start,
             "take": candidate_take,
+            "source_duration": _finite(candidate_entry.get("source_duration")),
+            "trim_start": _finite(candidate_entry.get("trim_start")),
+            "trim_end": _finite(candidate_entry.get("trim_end")),
+            "score": _finite(candidate_entry.get("score"), 0.5),
+            "profile": dict(candidate_entry.get("profile", {}))
+            if isinstance(candidate_entry.get("profile"), Mapping) else {},
+            "semantic_start_offset": _finite(candidate_entry.get("semantic_start_offset")),
+            "semantic_match_score": semantic_score,
+            "semantic_visual_quality": visual_quality,
             "semantic_focus": dict(candidate_entry.get("semantic_focus", {}))
             if isinstance(candidate_entry.get("semantic_focus"), Mapping) else {},
             "subject_track": candidate_track_payload,
@@ -432,6 +441,7 @@ def apply_cinematic_coverage_decisions(
     accepted_ids: list[str] = []
     accepted_scenes: list[int] = []
     rejected_ids: list[str] = []
+    accepted_scene_set: set[int] = set()
     frame_tolerance = 1.0 / max(1, int(fps)) + 1e-6
 
     for proposal in proposals:
@@ -448,14 +458,22 @@ def apply_cinematic_coverage_decisions(
             candidate_start = max(0.0, float(application.get("start")))
             candidate_take = float(application.get("take"))
             current_take = float(current_entry.get("take", 0.0))
+            trim_start = max(0.0, float(application.get("trim_start", current_entry.get("trim_start", 0.0))))
+            raw_trim_end = application.get("trim_end", current_entry.get("trim_end"))
+            raw_source_duration = application.get("source_duration", current_entry.get("source_duration"))
+            source_limit = float(raw_source_duration) if raw_source_duration is not None else float("inf")
+            trim_end = min(float(raw_trim_end), source_limit) if raw_trim_end is not None else source_limit
         except (TypeError, ValueError, OSError, OverflowError):
             rejected_ids.append(proposal_id)
             continue
         if (
-            not candidate_path.is_file()
+            scene_index in accepted_scene_set
+            or not candidate_path.is_file()
             or candidate_take <= 0.0
             or current_take <= 0.0
             or abs(candidate_take - current_take) > frame_tolerance
+            or candidate_start < trim_start - 1e-6
+            or candidate_start + current_take > trim_end + 1e-6
             or _candidate_overlaps_plan(
                 scene_index, str(candidate_path), candidate_start, current_take, updated_plan,
             )
@@ -466,6 +484,16 @@ def apply_cinematic_coverage_decisions(
         current_entry["path"] = candidate_path
         current_entry["start"] = candidate_start
         current_entry["take"] = current_take
+        current_entry["source_duration"] = source_limit if math.isfinite(source_limit) else current_entry.get("source_duration")
+        current_entry["trim_start"] = trim_start
+        current_entry["trim_end"] = trim_end if math.isfinite(trim_end) else current_entry.get("trim_end")
+        current_entry["score"] = _finite(application.get("score"), _finite(current_entry.get("score")))
+        current_entry["profile"] = dict(application.get("profile", current_entry.get("profile", {})))
+        current_entry["semantic_start_offset"] = _finite(application.get("semantic_start_offset"))
+        current_entry["semantic_match_score"] = _finite(application.get("semantic_match_score"))
+        current_entry["semantic_visual_quality"] = _finite(application.get("semantic_visual_quality"))
+        current_entry.pop("_repair_alternatives", None)
+        current_entry.pop("_repair_ranked_options", None)
         focus = application.get("semantic_focus")
         if isinstance(focus, Mapping) and focus:
             current_entry["semantic_focus"] = dict(focus)
@@ -507,6 +535,7 @@ def apply_cinematic_coverage_decisions(
             current_effect["coverage_selected_proposal_id"] = proposal_id
         accepted_ids.append(proposal_id)
         accepted_scenes.append(scene_index)
+        accepted_scene_set.add(scene_index)
 
     for effect in updated_effects:
         for suggestion in effect.get("coverage_suggestions", []):
