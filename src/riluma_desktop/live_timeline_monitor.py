@@ -126,6 +126,14 @@ class LiveTimelineCompositor(QObject):
             self._dispose_layers()
             self._document = document
             self._preview_transforms.clear()
+            if any(
+                track.kind == "subtitle"
+                and any(clip.enabled for clip in track.clips)
+                for track in document.tracks
+            ):
+                self.media_error.emit(
+                    "Las pistas de subtítulos todavía no se muestran en el monitor en vivo."
+                )
             self._create_layers(build_live_layer_specs(document))
         self.seek(current_position, keep_playing=was_playing)
 
@@ -336,6 +344,12 @@ class LiveTimelineCompositor(QObject):
                 if layer.item is not None:
                     layer.item.setVisible(False)
             self.playback_finished.emit()
+
+    def clip_size(self, clip_id: str) -> tuple[float, float] | None:
+        layer = self._layers.get(str(clip_id))
+        if layer is None or layer.item is None:
+            return None
+        return layer.width, layer.height
 
     def is_clip_active(self, clip_id: str) -> bool:
         layer = self._layers.get(str(clip_id))
