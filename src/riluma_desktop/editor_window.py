@@ -1642,13 +1642,19 @@ class RilumaEditorWindow(QMainWindow):
                     rotation_degrees=transform.rotation_degrees,
                     opacity=transform.opacity,
                 )
+        monitor_width = asset.width or self._monitor_source_width
+        monitor_height = asset.height or self._monitor_source_height
+        if self._live_compositor_mode and self._live_compositor is not None:
+            layer_size = self._live_compositor.clip_size(clip.clip_id)
+            if layer_size is not None:
+                monitor_width, monitor_height = layer_size
         self.transform_overlay.set_state(
             clip.clip_id,
             transform,
             self._editor.document.width,
             self._editor.document.height,
-            asset.width or self._monitor_source_width,
-            asset.height or self._monitor_source_height,
+            monitor_width,
+            monitor_height,
             enabled=bool(
                 can_transform and source_is_visible and graphics_monitor_visible
             ),
@@ -2315,6 +2321,11 @@ class RilumaEditorWindow(QMainWindow):
             return
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self._cancel_timeline_preview()
+            self.statusBar().showMessage(
+                "Se está cancelando la previsualización anterior. Vuelve a activar el monitor cuando termine.",
+                5000,
+            )
+            return
         if self.player is not None:
             self.player.pause()
             self.player.setSource(QUrl())
