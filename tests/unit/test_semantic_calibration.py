@@ -111,6 +111,39 @@ def test_calibration_manifest_resolves_local_media_and_groups_by_source(tmp_path
     assert "video_path" in samples[0]
 
 
+def test_calibration_manifest_can_group_copies_of_same_original_video(tmp_path: Path) -> None:
+    first_video = tmp_path / "first-copy.mp4"
+    second_video = tmp_path / "second-copy.mp4"
+    first_video.write_bytes(b"copy-a")
+    second_video.write_bytes(b"copy-b")
+    manifest = tmp_path / "calibration.json"
+    manifest.write_text(json.dumps({
+        "schema_version": 1,
+        "samples": [
+            {
+                "id": "first",
+                "video_path": "first-copy.mp4",
+                "group_id": "original-source-one",
+                "timestamp": 1.0,
+                "narration": "La persona camina.",
+                "relevant": True,
+            },
+            {
+                "id": "second",
+                "video_path": "second-copy.mp4",
+                "group_id": "original-source-one",
+                "timestamp": 2.0,
+                "narration": "Una montaña nevada.",
+                "relevant": False,
+            },
+        ],
+    }), encoding="utf-8")
+
+    samples = load_calibration_manifest(manifest)
+
+    assert samples[0]["group_id"] == samples[1]["group_id"]
+
+
 def test_calibration_manifest_rejects_missing_local_media(tmp_path: Path) -> None:
     manifest = tmp_path / "calibration.json"
     manifest.write_text(json.dumps({
