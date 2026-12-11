@@ -154,6 +154,7 @@ def test_transform_keyframes_round_trip_and_interpolate_linearly():
         TransformKeyframe(
             4.0, position_x=200, position_y=-80,
             scale_x=2, scale_y=0.5, rotation_degrees=90, opacity=0.2,
+            interpolation="ease_out",
         ),
     )
     clip = TimelineClip(
@@ -172,6 +173,36 @@ def test_transform_keyframes_round_trip_and_interpolate_linearly():
         evaluated.scale_x, evaluated.scale_y,
         evaluated.rotation_degrees, evaluated.opacity,
     ) == (100.0, -40.0, 1.5, 0.75, 45.0, 0.6)
+
+
+@pytest.mark.parametrize(
+    ("interpolation", "expected"),
+    [
+        ("linear", 25.0),
+        ("ease_in", 6.25),
+        ("ease_out", 43.75),
+        ("ease_in_out", 12.5),
+    ],
+)
+def test_transform_keyframes_support_easing_curves(interpolation, expected):
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    clip = TimelineClip(
+        "clip", "asset-1", "video-1", 0.0, 0.0, 4.0,
+        keyframes=(
+            TransformKeyframe(0.0, position_x=0.0, interpolation=interpolation),
+            TransformKeyframe(4.0, position_x=100.0),
+        ),
+    )
+
+    assert clip.transform_at(1.0).position_x == pytest.approx(expected)
+
+
+def test_transform_keyframe_rejects_unknown_interpolation_curve():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    with pytest.raises(ValueError, match="curva"):
+        TransformKeyframe(0.0, interpolation="bounce")
 
 
 def test_transform_keyframes_hold_base_before_first_and_last_after_end():
