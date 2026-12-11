@@ -1023,8 +1023,10 @@ class RilumaEditorWindow(QMainWindow):
         if QMediaPlayer is None or status != QMediaPlayer.MediaStatus.EndOfMedia:
             return
         current = self._selected_playing_clip()
-        if current is not None:
-            self._advance_playback(current)
+        if current is not None and self.player is not None:
+            source_time = self.player.position() / 1000.0
+            if source_time >= current.source_end - 0.05:
+                self._advance_playback(current)
 
     def _on_player_error(self, _error) -> None:
         if self.player is not None:
