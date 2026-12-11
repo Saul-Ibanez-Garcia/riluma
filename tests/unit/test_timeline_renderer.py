@@ -123,7 +123,7 @@ def test_video_without_embedded_audio_is_not_mapped(tmp_path: Path):
     assert "[aout]" in graph  # Explicit audio tracks remain active.
 
 
-def test_muted_audio_track_is_not_rendered(tmp_path: Path):
+def test_muted_video_and_audio_tracks_suppress_embedded_audio(tmp_path: Path):
     source = tmp_path / "video.mp4"
     source.write_bytes(b"video")
     asset = TimelineAsset("video", str(source), "video", 4.0)
@@ -296,7 +296,7 @@ def test_render_rejects_missing_audio_stream_before_publishing(tmp_path: Path):
     output = tmp_path / "result.mp4"
 
     runtime = FakeTimelineRuntime(
-        probe=lambda _path, preferred_stream: (
+        probe=lambda _path, preferred_stream=None: (
             document.duration,
             {"video"} if preferred_stream == "video" else {"video", "audio"},
         ),
