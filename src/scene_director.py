@@ -50,8 +50,10 @@ def _source_score(item: dict[str, Any], segment_index: int, dummy_weight: float)
     semantic_scores = item.get("semantic_scores") or []
     if segment_index < len(semantic_scores):
         try:
-            return float(semantic_scores[segment_index])
-        except (TypeError, ValueError):
+            score = float(semantic_scores[segment_index])
+            if math.isfinite(score):
+                return score
+        except (TypeError, ValueError, OverflowError):
             pass
     return dummy_weight
 
