@@ -15,7 +15,7 @@ from PySide6.QtCore import (
     QThreadPool, Qt, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
-    QAction, QBrush, QColor, QKeySequence, QPainter, QPainterPath, QPen,
+    QAction, QBrush, QColor, QFont, QKeySequence, QPainter, QPainterPath, QPen,
     QPixmap, QPolygonF, QTransform,
 )
 from PySide6.QtWidgets import (
@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPushButton, QScrollArea, QDoubleSpinBox, QFormLayout,
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
-    QVBoxLayout, QWidget, QComboBox, QInputDialog, QMenu,
+    QVBoxLayout, QWidget, QComboBox, QInputDialog, QMenu, QDialog,
+    QDialogButtonBox, QFontComboBox, QLineEdit, QPlainTextEdit, QSpinBox,
 )
 
 try:
@@ -2208,13 +2209,92 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
         return track
 
+    def _request_text_values(
+        self,
+        dialog_title: str,
+        *,
+        text_content: str = "",
+        font_family: str = "DejaVu Sans",
+        font_size: int = 64,
+        font_color: str = "#FFFFFF",
+        outline_color: str = "#000000",
+        outline_width: float = 3.0,
+        background_color: str = "",
+        alignment: str = "center",
+    ) -> dict | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(dialog_title)
+        dialog.setMinimumWidth(380)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        text_edit = QPlainTextEdit()
+        text_edit.setPlainText(text_content)
+        text_edit.setMinimumHeight(88)
+        form.addRow("Contenido", text_edit)
+
+        font_combo = QFontComboBox()
+        font_combo.setCurrentFont(QFont(font_family))
+        form.addRow("Tipografía", font_combo)
+
+        size_spin = QSpinBox()
+        size_spin.setRange(8, 256)
+        size_spin.setValue(int(font_size))
+        form.addRow("Tamaño", size_spin)
+
+        color_edit = QLineEdit(font_color)
+        color_edit.setPlaceholderText("#RRGGBB")
+        form.addRow("Color", color_edit)
+
+        outline_edit = QLineEdit(outline_color)
+        outline_edit.setPlaceholderText("#RRGGBB")
+        form.addRow("Color del contorno", outline_edit)
+
+        outline_spin = QSpinBox()
+        outline_spin.setRange(0, 20)
+        outline_spin.setValue(max(0, min(20, round(float(outline_width)))))
+        form.addRow("Grosor del contorno", outline_spin)
+
+        background_edit = QLineEdit(background_color)
+        background_edit.setPlaceholderText("Vacío = transparente; usa #RRGGBB")
+        form.addRow("Fondo", background_edit)
+
+        alignment_combo = QComboBox()
+        alignment_combo.addItem("Izquierda", "left")
+        alignment_combo.addItem("Centrada", "center")
+        alignment_combo.addItem("Derecha", "right")
+        alignment_index = alignment_combo.findData(alignment)
+        alignment_combo.setCurrentIndex(max(0, alignment_index))
+        form.addRow("Alineación", alignment_combo)
+
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return {
+            "text_content": text_edit.toPlainText(),
+            "font_family": font_combo.currentFont().family(),
+            "font_size": size_spin.value(),
+            "font_color": color_edit.text().strip(),
+            "outline_color": outline_edit.text().strip(),
+            "outline_width": float(outline_spin.value()),
+            "background_color": background_edit.text().strip(),
+            "alignment": str(alignment_combo.currentData()),
+        }
+
     def _add_text_clip(self, track_kind: str) -> None:
         is_subtitle = track_kind == "subtitle"
         label = "subtítulo" if is_subtitle else "título"
-        content, accepted = QInputDialog.getMultiLineText(
-            self, f"Nuevo {label}", "Texto:", "",
+        values = self._request_text_values(
+            f"Nuevo {label}",
+            font_size=44 if is_subtitle else 68,
+            background_color="#000000" if is_subtitle else "",
         )
-        if not accepted or not content.strip():
+        if values is None or not values["text_content"].strip():
             return
         duration, accepted = QInputDialog.getDouble(
             self, f"Duración del {label}", "Duración en segundos:",
@@ -2227,13 +2307,7 @@ class RilumaEditorWindow(QMainWindow):
             path="",
             media_type="text",
             duration_seconds=duration,
-            text_content=content,
-            font_size=44 if is_subtitle else 68,
-            font_color="#FFFFFF",
-            outline_color="#000000",
-            outline_width=3.0,
-            background_color="#000000" if is_subtitle else "",
-            alignment="center",
+            **values,
         )
         try:
             self._editor.add_asset(asset)
@@ -2254,6 +2328,7 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._selected_clip_id = clip.clip_id
         self._selected_asset_id = asset.asset_id
+        self._show_asset_preview(asset)
         self._refresh_timeline()
         self.statusBar().showMessage(
             f"{'Subtítulo' if is_subtitle else 'Título'} añadido a la línea de tiempo.",
@@ -2270,13 +2345,21 @@ class RilumaEditorWindow(QMainWindow):
         )
         if asset is None or asset.media_type != "text":
             return
-        content, accepted = QInputDialog.getMultiLineText(
-            self, "Editar texto", "Contenido del clip:", asset.text_content,
+        values = self._request_text_values(
+            "Editar texto",
+            text_content=asset.text_content,
+            font_family=asset.font_family,
+            font_size=asset.font_size,
+            font_color=asset.font_color,
+            outline_color=asset.outline_color,
+            outline_width=asset.outline_width,
+            background_color=asset.background_color,
+            alignment=asset.alignment,
         )
-        if not accepted or not content.strip():
+        if values is None or not values["text_content"].strip():
             return
         try:
-            self._editor.update_text_asset(asset.asset_id, text_content=content)
+            self._editor.update_text_asset(asset.asset_id, **values)
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo actualizar el texto: {exc}", 5000)
             return
