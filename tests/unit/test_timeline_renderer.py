@@ -76,6 +76,7 @@ def test_builds_multipista_video_audio_and_overlays(tmp_path: Path):
     assert "[0:v:0]" in graph
     assert "[1:v:0]" in graph
     assert "[2:v:0]" in graph
+    assert graph.index("[2:v:0]") < graph.index("[1:v:0]") < graph.index("[0:v:0]")
     assert "[0:a:0]" in graph
     assert "[3:a:0]" in graph
     assert "[4:a:0]" in graph
