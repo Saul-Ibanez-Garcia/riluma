@@ -18,6 +18,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
+    TransformKeyframe,
 )
 
 
@@ -123,3 +124,56 @@ def test_ffmpeg_renders_a_real_multipista_project_with_audio_and_alpha_overlay(t
     assert {"video", "audio"} <= incremental_streams
     assert 0.8 <= incremental_duration <= 1.3
     assert incremental_progress and incremental_progress[-1][0] == 100
+
+
+@pytest.mark.integration
+def test_ffmpeg_renders_animated_transform_keyframes(tmp_path: Path):
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("FFmpeg no está instalado en este entorno de prueba.")
+
+    source = tmp_path / "animated-source.mp4"
+    output = tmp_path / "animated-output.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=128x72:r=12:d=1",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            str(source),
+        ],
+        check=True, capture_output=True, text=True,
+    )
+
+    asset = TimelineAsset("video", str(source), "video", 1.0)
+    clip = TimelineClip(
+        "animated-clip", "video", "video-1", 0.0, 0.0, 1.0,
+        keyframes=(
+            TransformKeyframe(
+                0.0, position_x=0.0, position_y=0.0,
+                scale_x=1.0, scale_y=1.0,
+                rotation_degrees=0.0, opacity=1.0,
+            ),
+            TransformKeyframe(
+                0.95, position_x=18.0, position_y=-8.0,
+                scale_x=1.2, scale_y=0.85,
+                rotation_degrees=18.0, opacity=0.4,
+            ),
+        ),
+    )
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0, clips=(clip,),
+    )
+    document = TimelineDocument(
+        "Animación", width=128, height=72, frame_rate=12.0,
+        assets=(asset,), tracks=(track,),
+    )
+
+    rendered = render_timeline_document(
+        document, output, runtime=FfmpegTimelineRenderRuntime(),
+    )
+    duration, streams = probe_media(rendered)
+
+    assert rendered == output.resolve()
+    assert rendered.is_file() and rendered.stat().st_size > 0
+    assert "video" in streams
+    assert 0.8 <= duration <= 1.2
