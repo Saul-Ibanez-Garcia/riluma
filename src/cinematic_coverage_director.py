@@ -497,6 +497,8 @@ def apply_cinematic_coverage_decisions(
         focus = application.get("semantic_focus")
         if isinstance(focus, Mapping) and focus:
             current_entry["semantic_focus"] = dict(focus)
+        else:
+            current_entry.pop("semantic_focus", None)
         current_entry["coverage_decision"] = "accepted"
         subject_track = application.get("subject_track")
         if isinstance(current_effect, dict) and isinstance(subject_track, Mapping):
