@@ -2688,6 +2688,14 @@ class RilumaEditorWindow(QMainWindow):
             self._editor.document, self._selected_clip_id,
             self._playhead_seconds, float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
         )
+        if not any(
+            marker.marker_id == self._selected_marker_id
+            for marker in self._editor.document.markers
+        ):
+            self._selected_marker_id = ""
+        self.timeline.set_selected_marker(self._selected_marker_id)
+        if hasattr(self, "delete_marker_button"):
+            self.delete_marker_button.setEnabled(bool(self._selected_marker_id))
         self.undo_button.setEnabled(self._editor.can_undo)
         self.redo_button.setEnabled(self._editor.can_redo)
         self.split_button.setEnabled(self._selected_clip() is not None)
@@ -2907,7 +2915,10 @@ class RilumaEditorWindow(QMainWindow):
         self._project_path = None
         self._selected_clip_id = ""
         self._selected_asset_id = ""
+        self._selected_marker_id = ""
         self._playhead_seconds = 0.0
+        self._saved_document_signature = self._document_signature(self._editor.document)
+        self._last_autosave_signature = ""
         self._playing_clip_id = ""
         self._refresh_timeline()
         self.statusBar().showMessage("Nuevo proyecto", 3000)
@@ -2937,7 +2948,10 @@ class RilumaEditorWindow(QMainWindow):
         self._project_path = Path(path).expanduser().resolve(strict=False)
         self._selected_clip_id = ""
         self._selected_asset_id = ""
+        self._selected_marker_id = ""
         self._playhead_seconds = 0.0
+        self._saved_document_signature = self._document_signature(document)
+        self._last_autosave_signature = ""
         self._refresh_timeline()
         self.statusBar().showMessage(f"Proyecto abierto: {self._project_path.name}", 5000)
 
@@ -2952,25 +2966,19 @@ class RilumaEditorWindow(QMainWindow):
                 return
             self._project_path = Path(path).expanduser().resolve(strict=False)
         document = self._editor.document
-        state = {
-            "project_name": document.name,
-            "project_dir": str(self._project_path.parent),
-            "paths": {"clips": [
-                asset.path for asset in document.assets if asset.media_type in ("video", "image")
-            ]},
-            "options": {},
-            "generation": {},
-            "clip_trims": {},
-            "timeline": document,
-        }
+        state = self._project_state()
         try:
             self._project_service.save_document(
-                self._project_path, state, base_dir=self._project_path.parent,
+                self._project_path,
+                state,
+                base_dir=self._project_path.parent,
                 relative_paths=True,
             )
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo guardar el proyecto", str(exc))
             return
+        self._saved_document_signature = self._document_signature(document)
+        self._last_autosave_signature = ""
         self.statusBar().showMessage(f"Proyecto guardado: {self._project_path.name}", 5000)
 
     def _open_ai_generator(self) -> None:
@@ -3371,6 +3379,17 @@ class RilumaEditorWindow(QMainWindow):
             self._cancel_timeline_preview()
             self.statusBar().showMessage("Cerrando después de cancelar la previsualización…")
             return
+        if hasattr(self, "_autosave_timer"):
+            self._autosave_timer.stop()
+        self._autosave_project(force=True)
+        if (
+            self._document_signature(self._editor.document)
+            == self._saved_document_signature
+        ):
+            try:
+                ProjectRecoveryService.mark_clean_exit(self._clean_marker_path)
+            except (OSError, RuntimeError):
+                pass
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
