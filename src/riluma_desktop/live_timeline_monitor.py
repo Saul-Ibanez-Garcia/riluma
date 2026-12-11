@@ -179,7 +179,10 @@ class LiveTimelineCompositor(QObject):
                     )
                 # Menor orden de pista significa una capa visual superior.
                 item.setZValue(1_000_000.0 - track.order * 1_000.0 + spec.layer_order)
-                item.setTransformOriginPoint(QPointF(0.0, 0.0))
+                if isinstance(item, QGraphicsTextItem):
+                    item.setTransformOriginPoint(QPointF(width / 2.0, height / 2.0))
+                else:
+                    item.setTransformOriginPoint(QPointF(0.0, 0.0))
                 item.setVisible(False)
                 self._scene.addItem(item)
 
