@@ -1136,12 +1136,16 @@ def _annotate_action_continuity(
         )
         subject_relation = str(sequence_boundary.get("subject_relation", "not_measurable"))
         continuity = compare_action_continuity(left_action, right_action)
-        if subject_relation == "different_subject":
+        if subject_relation == "different_appearance_candidate":
             progression = _progression_result(
                 "subject_change", None, "establish_new_subject",
             )
-        else:
+        elif subject_relation == "same_appearance_candidate" or action_sequence is None:
             progression = compare_action_story_progression(left_action, right_action)
+        else:
+            progression = _progression_result(
+                "not_measurable", None, "neutral_transition",
+            )
 
         transition["action_continuity"] = continuity.get("status", "not_measurable")
         transition["action_continuity_score"] = continuity.get("score")
@@ -1150,7 +1154,7 @@ def _annotate_action_continuity(
         transition["visual_continuation"] = progression["visual_continuation"]
         transition["action_review_recommended"] = progression["review_recommended"]
         transition["story_role_transition"] = f"{left_role}_to_{right_role}"
-        transition["sequence_subject_relation"] = subject_relation
+        transition["sequence_appearance_relation"] = subject_relation
         transition["sequence_perspective_transition"] = str(
             sequence_boundary.get("perspective_transition", "not_measurable")
         )
