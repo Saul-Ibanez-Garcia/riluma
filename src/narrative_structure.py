@@ -234,7 +234,43 @@ def analyze_narrative_arc(
     }
 
 
+def summarize_narrative_assignments(
+    scenes: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Resume roles ya asignados al montaje sin almacenar texto ni rutas."""
+    items = [item for item in (scenes or []) if isinstance(item, Mapping)]
+    role_counts = Counter(
+        str(item.get("story_role", "unknown"))
+        for item in items
+    )
+    measured = [
+        item for item in items
+        if item.get("story_role_evidence") == "linguistic_cue"
+        and float(item.get("story_role_confidence", 0.0) or 0.0) >= 0.55
+    ]
+    warnings = _ordering_warnings([
+        {
+            "role": str(item.get("story_role", "unknown")),
+            "role_confidence": float(item.get("story_role_confidence", 0.0) or 0.0),
+        }
+        for item in items
+    ])
+    count = len(items)
+    return {
+        "status": "measured" if measured else "position_only" if count else "not_available",
+        "scene_count": count,
+        "linguistic_cue_scene_count": len(measured),
+        "role_counts": dict(role_counts),
+        "ordering_warning_count": len(warnings),
+        "ordering_warnings": warnings,
+        "interpretation": (
+            "La secuencia de roles es una señal heurística; un arco no lineal puede ser intencional."
+        ),
+    }
+
+
 __all__ = [
     "classify_narrative_segment",
     "analyze_narrative_arc",
+    "summarize_narrative_assignments",
 ]
