@@ -543,6 +543,31 @@ def test_action_progression_replaces_flashy_effect_when_same_action_continues() 
     assert result[0]["story_role_transition"] == "development_to_development"
 
 
+def test_action_continuation_preserves_directional_whip_pan() -> None:
+    transitions_plan = [{
+        "type": "whip_pan", "ffmpeg_transition": "smoothleft",
+        "duration": 0.23, "intensity": 0.8, "reason": "movimiento",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "car",
+            "alignment": "supported",
+        }},
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "car",
+            "alignment": "supported",
+        }},
+    ]
+
+    result = transitions._annotate_action_continuity(transitions_plan, tracks)
+
+    assert result[0]["action_progression"] == "action_continues"
+    assert result[0]["type"] == "whip_pan"
+    assert result[0]["intensity"] == 0.8
+
+
 def test_action_resolution_uses_a_short_clean_cut_and_hold_guidance() -> None:
     transitions_plan = [{
         "type": "flash_cut", "ffmpeg_transition": "fadewhite",
