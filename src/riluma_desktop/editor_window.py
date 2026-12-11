@@ -701,6 +701,9 @@ class RilumaEditorWindow(QMainWindow):
             self._show_asset_preview(asset)
 
     def _show_asset_preview(self, asset: TimelineAsset) -> None:
+        self._preview_mode = False
+        if hasattr(self, "preview_button"):
+            self.preview_button.setText("Previsualizar montaje")
         if asset.media_type == "image":
             if self.player is not None:
                 self.player.stop()
@@ -815,6 +818,10 @@ class RilumaEditorWindow(QMainWindow):
 
     def _seek_timeline(self, seconds: float) -> None:
         self._playhead_seconds = max(0.0, float(seconds))
+        if self._preview_mode and self.player is not None:
+            self.player.setPosition(int(self._playhead_seconds * 1000))
+            self._refresh_timeline()
+            return
         _track, clip = self._clip_at_playhead()
         if clip is not None:
             self._selected_clip_id = clip.clip_id
@@ -918,6 +925,18 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
 
     def _toggle_playback(self) -> None:
+        if self._preview_mode and self.player is not None:
+            if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                self.player.pause()
+                self.play_button.setText("▶")
+                return
+            if self._playhead_seconds >= self._editor.document.duration:
+                self._playhead_seconds = 0.0
+            self.player.setPosition(int(self._playhead_seconds * 1000))
+            self.preview_stack.setCurrentWidget(self.video_widget)
+            self.player.play()
+            self.play_button.setText("Ⅱ")
+            return
         if self._image_playback_timer.isActive():
             self._image_playback_timer.stop()
             self._playing_clip_id = ""
@@ -942,6 +961,8 @@ class RilumaEditorWindow(QMainWindow):
         self._play_clip(clip)
 
     def _play_clip(self, clip: TimelineClip) -> None:
+        self._preview_mode = False
+        self.preview_button.setText("Previsualizar montaje")
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
         if asset is None or not Path(asset.path).is_file():
             self.statusBar().showMessage("El clip no tiene una fuente reproducible.", 3500)
@@ -971,6 +992,19 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("Ⅱ")
 
     def _on_player_position(self, position_ms: int) -> None:
+        if self._preview_mode:
+            self._playhead_seconds = min(
+                self._editor.document.duration, max(0.0, position_ms / 1000.0),
+            )
+            self.timeline.set_state(
+                self._editor.document, self._selected_clip_id, self._playhead_seconds,
+                float(self.zoom_slider.value()),
+            )
+            self.time_label.setText(
+                f"{self._format_time(self._playhead_seconds)}  /  "
+                f"{self._format_time(self._editor.document.duration)}"
+            )
+            return
         clip = self._selected_playing_clip()
         if clip is None:
             return
@@ -1039,6 +1073,11 @@ class RilumaEditorWindow(QMainWindow):
 
     def _on_media_status(self, status) -> None:
         if QMediaPlayer is None or status != QMediaPlayer.MediaStatus.EndOfMedia:
+            return
+        if self._preview_mode:
+            self._playhead_seconds = self._editor.document.duration
+            self.play_button.setText("▶")
+            self._refresh_timeline()
             return
         current = self._selected_playing_clip()
         if current is not None and self.player is not None:
