@@ -340,8 +340,8 @@ def test_clip_transform_is_applied_to_the_visual_render_graph(tmp_path: Path):
     )
     graph = command[command.index("-filter_complex") + 1]
 
-    assert "trunc(iw*1.5/2)*2" in graph
-    assert "trunc(ih*0.75/2)*2" in graph
+    assert "trunc(iw*(1.5)/2)*2" in graph
+    assert "trunc(ih*(0.75)/2)*2" in graph
     assert "rotate=0.523598776" in graph
     assert "colorchannelmixer=aa=0.6" in graph
     assert "overlay=x='(W-w)/2+(125)':y='(H-h)/2+(-40)'" in graph
