@@ -241,10 +241,13 @@ def _split_by_source_group(
         label: max(2, int(math.ceil(total_counts[label] * validation_fraction)))
         for label in (True, False)
     }
-    if any(total_counts[label] < minimum_per_class + 2 for label in (True, False)):
+    if any(
+        total_counts[label] - validation_targets[label] < minimum_per_class
+        for label in (True, False)
+    ):
         raise ValueError(
-            "Calibración insuficiente para separar por video: se necesitan al menos "
-            f"{minimum_per_class + 2} muestras de cada clase."
+            "Calibración insuficiente para mantener entrenamiento y validación separados por video. "
+            f"Aporta más de {minimum_per_class} muestras de cada clase."
         )
 
     validation_groups: set[str] = set()
