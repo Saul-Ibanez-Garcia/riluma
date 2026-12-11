@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF,
-    QTransform,
+    QAction, QBrush, QColor, QKeySequence, QPainter, QPen, QPixmap,
+    QPolygonF, QTransform,
 )
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
@@ -325,7 +325,7 @@ class FittedGraphicsView(QGraphicsView):
         self.setViewportMargins(30, 30, 30, 30)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        self.setBackgroundBrush(QColor("#15191c"))
+        self.setBackgroundBrush(QBrush(QColor("#15191c")))
         self.setCacheMode(QGraphicsView.CacheModeFlag.CacheBackground)
 
     def fit_scene(self) -> None:
@@ -999,7 +999,7 @@ class RilumaEditorWindow(QMainWindow):
         self.preview_placeholder.setWordWrap(True)
         self.preview_stack.addWidget(self.preview_placeholder)
         self.monitor_scene = QGraphicsScene(self)
-        self.monitor_scene.setBackgroundBrush(QColor("#15191c"))
+        self.monitor_scene.setBackgroundBrush(QBrush(QColor("#15191c")))
         self.image_item = QGraphicsPixmapItem()
         self.image_item.setZValue(1)
         self.image_item.setVisible(False)
