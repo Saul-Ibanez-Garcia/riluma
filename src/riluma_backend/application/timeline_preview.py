@@ -70,6 +70,14 @@ def build_preview_document(
                     clip,
                     position_x=clip.position_x * scale,
                     position_y=clip.position_y * scale,
+                    keyframes=tuple(
+                        replace(
+                            frame,
+                            position_x=frame.position_x * scale,
+                            position_y=frame.position_y * scale,
+                        )
+                        for frame in clip.keyframes
+                    ),
                 )
                 for clip in track.clips
             ),
