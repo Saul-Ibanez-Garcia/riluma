@@ -8,10 +8,13 @@ sigue pasando por el planificador validado de reel_core.py.
 """
 from __future__ import annotations
 
+import math
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from semantic_confidence import classify_semantic_match, minimum_clip_similarity
 
 
 def _check_cancel(cancel_event) -> None:
@@ -31,9 +34,10 @@ def _candidate_score(candidate: dict[str, Any], segment_index: int) -> float | N
     if segment_index >= len(scores):
         return None
     try:
-        return float(scores[segment_index])
-    except (TypeError, ValueError):
+        score = float(scores[segment_index])
+    except (TypeError, ValueError, OverflowError):
         return None
+    return score if math.isfinite(score) else None
 
 
 def _source_score(item: dict[str, Any], segment_index: int, dummy_weight: float) -> float:
@@ -46,8 +50,10 @@ def _source_score(item: dict[str, Any], segment_index: int, dummy_weight: float)
     semantic_scores = item.get("semantic_scores") or []
     if segment_index < len(semantic_scores):
         try:
-            return float(semantic_scores[segment_index])
-        except (TypeError, ValueError):
+            score = float(semantic_scores[segment_index])
+            if math.isfinite(score):
+                return score
+        except (TypeError, ValueError, OverflowError):
             pass
     return dummy_weight
 
@@ -110,6 +116,9 @@ def _build_scene_entry(segment_index, source_index, segments, items, score_grid,
     assigned_score = score_grid[segment_index][source_index]
     second_score = ranked_sources[1][0] if len(ranked_sources) > 1 else None
     margin = assigned_score - second_score if second_score is not None else 1.0
+    best_available_score = ranked_sources[0][0] if ranked_sources else None
+    match = classify_semantic_match(assigned_score, best_available_score)
+    review_recommended = bool(match["review_recommended"] or margin < 0.015)
     source_offset = max(0.0, float(item.get("source_offset", 0.0)))
     start, end = _segment_bounds(segment)
     path = Path(str(item["path"]))
@@ -123,7 +132,11 @@ def _build_scene_entry(segment_index, source_index, segments, items, score_grid,
         "clip_offset": round(source_offset + _best_candidate_offset(item, segment_index), 3),
         "match_score": round(float(assigned_score), 5),
         "match_margin": round(float(margin), 5),
-        "review_recommended": bool(margin < 0.015),
+        "match_status": match["status"],
+        "match_threshold": match["threshold"],
+        "best_available_score": match["best_available_score"],
+        "match_sufficient": match["status"] == "matched",
+        "review_recommended": review_recommended,
         "alternatives": _scene_alternatives(items, ranked_sources, source_index, maximum_alternatives),
     }
 
@@ -265,8 +278,9 @@ def _prepare_scene_items(core, valid_clips, trim_ranges, framing, width, height,
 
 def _build_scene_result(audio, model_dir, duration, context, words, items, segments, plan):
     review_count = sum(bool(row["review_recommended"]) for row in plan)
+    insufficient_count = sum(not bool(row.get("match_sufficient", False)) for row in plan)
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "audio_path": str(audio),
         "audio_name": audio.name,
@@ -279,7 +293,13 @@ def _build_scene_result(audio, model_dir, duration, context, words, items, segme
         "segment_count": len(segments),
         "assigned_scene_count": len(plan),
         "review_recommended_count": review_count,
-        "rule": "Cada video fuente se recomienda como máximo una vez; las coincidencias son sugerencias para revisión.",
+        "insufficient_match_count": insufficient_count,
+        "semantic_match_threshold": minimum_clip_similarity(),
+        "semantic_threshold_note": (
+            "Umbral coseno CLIP heurístico y configurable; no es una probabilidad calibrada. "
+            "Las escenas sin coincidencia suficiente se conservan como borradores revisables."
+        ),
+        "rule": "Cada video fuente se recomienda como máximo una vez; las coincidencias son sugerencias para revisión y las débiles quedan marcadas como borrador.",
         "scenes": plan,
     }
 

@@ -392,20 +392,36 @@ def _narrative_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     semantic_count = int(summary.get("semantic_scene_count", 0) or 0)
     if scene_count <= 0:
         return {"status": "not_checked", "detail": "No hay datos del plan de escenas."}
+    insufficient_count = _safe_nonnegative_count(
+        summary.get("insufficient_semantic_match_count", 0)
+    )
     result = {
-        "status": "pass" if semantic_count else "not_checked",
+        "status": (
+            "warning" if semantic_count and insufficient_count
+            else "pass" if semantic_count else "not_checked"
+        ),
         "scene_count": scene_count,
         "semantic_scene_count": semantic_count,
         "mean_semantic_match": summary.get("mean_semantic_match"),
+        "mean_best_available_semantic_match": summary.get("mean_best_available_semantic_match"),
+        "semantic_match_threshold": _finite(summary.get("semantic_match_threshold")),
         "low_confidence_scene_count": int(summary.get("low_confidence_scene_count", 0) or 0),
+        "insufficient_semantic_match_count": insufficient_count,
         "mean_selection_score": summary.get("mean_selection_score"),
         "visual_tiebreak_scene_count": int(summary.get("visual_tiebreak_scene_count", 0) or 0),
         "opening_hook_tiebreak_scene_count": int(summary.get("opening_hook_tiebreak_scene_count", 0) or 0),
         "reused_source_count": int(summary.get("reused_source_count", 0) or 0),
         "mean_shot_seconds": summary.get("mean_shot_seconds"),
         "detail": (
-            "La planificación guardó señales de coincidencia CLIP entre escenas y narración; "
-            "son indicios del modelo, no una garantía de coherencia editorial."
+            (
+                f"{insufficient_count} escena(s) quedaron por debajo del umbral semántico "
+                f"{summary.get('semantic_match_threshold')}; las mejores opciones se conservaron "
+                "como borradores que requieren revisión humana. "
+                "La similitud CLIP es una señal heurística, no una probabilidad calibrada."
+                if insufficient_count else
+                "La planificación guardó señales de coincidencia CLIP entre escenas y narración; "
+                "son indicios del modelo, no una garantía de coherencia editorial."
+            )
             if semantic_count else
             "El montaje no utilizó puntuaciones semánticas CLIP; la correspondencia narrativa no puede medirse con fiabilidad."
         ),

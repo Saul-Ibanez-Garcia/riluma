@@ -21,3 +21,11 @@ No se debe describir la instalación como totalmente offline. Antes de introduci
 ## Datos del usuario
 
 No incluyas en incidencias ni pull requests archivos multimedia privados, transcripciones, proyectos personales, rutas con nombres de usuario, tokens o claves. Usa recursos sintéticos o materiales con autorización de uso.
+
+## Umbral de coincidencia semántica CLIP
+
+El planificador usa la similitud coseno de vectores CLIP normalizados para decidir si una toma constituye una coincidencia semántica suficiente. El valor inicial de `0.25` es un umbral operativo heurístico, no una probabilidad ni una garantía de pertinencia editorial.
+
+Se puede ajustar antes de iniciar Riluma mediante la variable de entorno `RILUMA_CLIP_MIN_SIMILARITY`, con un valor finito entre `-1` y `1`. Un valor mayor exige coincidencias más estrictas. La configuración debe calibrarse con una colección representativa de narraciones y fotogramas etiquetados como pertinentes/no pertinentes; no se debe interpretar el valor predeterminado como validación empírica.
+
+Cuando ninguna candidata supera el umbral, AutoDirector conserva la mejor opción solo como borrador, desactiva sus alternativas automáticas de reparación y marca la escena para revisión humana. La evaluación editorial informa cuántas escenas quedaron por debajo del mínimo. No se descartan ni se reemplazan silenciosamente materiales del usuario.

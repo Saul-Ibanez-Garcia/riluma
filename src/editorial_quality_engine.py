@@ -48,9 +48,20 @@ def _narrative_score(narrative: Mapping[str, Any]) -> dict[str, Any] | None:
     if not scene_count or not semantic_count or low_confidence is None:
         return None
     coverage = min(1.0, semantic_count / scene_count)
+    insufficient = _finite(narrative.get("insufficient_semantic_match_count"))
+    if insufficient is None:
+        insufficient = 0.0
     confidence = 1.0 - min(1.0, max(0.0, low_confidence) / semantic_count)
-    score = 100.0 * (0.35 * coverage + 0.65 * confidence)
-    return _component(score, "Cobertura del plan semántico y confianza relativa de asignación; no prueba por sí sola que la historia sea correcta.")
+    sufficiency = 1.0 - min(1.0, max(0.0, insufficient) / semantic_count)
+    score = 100.0 * (
+        0.25 * coverage + 0.35 * confidence + 0.40 * sufficiency
+    )
+    detail = (
+        "Cobertura semántica, margen relativo y proporción de escenas que superan "
+        "el umbral mínimo CLIP. El umbral es heurístico y no prueba que la historia "
+        "sea correcta."
+    )
+    return _component(score, detail)
 
 
 def _pacing_score(pacing: Mapping[str, Any]) -> dict[str, Any] | None:

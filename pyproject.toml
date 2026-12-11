@@ -63,7 +63,7 @@ py-modules = [
   "render_pipeline_composition", "render_pipeline_filters", "render_pipeline_final",
   "render_pipeline_join", "render_pipeline_models", "render_pipeline_montage",
   "render_pipeline_segments", "render_pipeline_sources", "render_pipeline_verification",
-  "scene_director", "scene_planning_service", "semantic_montage", "semantic_assignment",
+  "scene_director", "scene_planning_service", "semantic_montage", "semantic_assignment", "semantic_confidence",
   "subject_tracking", "action_story_director", "intelligent_composition",
   "semantic_transcript", "subtitle_editing",
   "subtitle_preview", "subtitle_rendering", "subtitle_sidecar", "subtitle_timing",

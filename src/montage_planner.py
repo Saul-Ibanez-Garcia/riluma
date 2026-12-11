@@ -21,6 +21,7 @@ from clip_analysis import (
     _choose_segment_start,
 )
 from autodirector_engine import score_scene_candidate
+from semantic_confidence import minimum_clip_similarity
 
 _PROFILE_FALLBACK = {"width": 0, "height": 0, "fps": 0.0, "bit_rate": 0}
 _MIN_TRIM_DURATION = 0.15
@@ -538,6 +539,7 @@ def _semantic_scene_plan(
     if not candidates or not semantic_segments:
         return None
 
+    minimum_similarity = minimum_clip_similarity()
     transition_reserve = (
         0.25 if requested_transition and target_duration > 0.6 and len(semantic_segments) > 1
         else 0.0
@@ -659,10 +661,23 @@ def _semantic_scene_plan(
             )
             return None
 
-        score_center = statistics.median(raw_semantic_scores)
-        semantic_spread = max(raw_semantic_scores) - min(raw_semantic_scores)
+        best_available_similarity = max(raw_semantic_scores)
+        sufficient_options = [
+            option for option in options
+            if option["semantic_score"] >= minimum_similarity
+        ]
+        match_sufficient = bool(sufficient_options)
+        ranking_options = sufficient_options if match_sufficient else options
+
+        score_center = statistics.median(
+            option["semantic_score"] for option in ranking_options
+        )
+        semantic_spread = (
+            max(option["semantic_score"] for option in ranking_options)
+            - min(option["semantic_score"] for option in ranking_options)
+        )
         ranked_options: list[tuple[float, dict[str, Any]]] = []
-        for option in options:
+        for option in ranking_options:
             reuse_count = usage_counts.get(option["source_key"], 0)
             selection = score_scene_candidate(
                 semantic_score=option["semantic_score"],
@@ -677,9 +692,31 @@ def _semantic_scene_plan(
             option["selection_breakdown"] = selection
             ranked_options.append((float(selection["score"]), option))
 
-        ranked_options.sort(key=lambda entry: (entry[0], entry[1]["semantic_score"]), reverse=True)
+        if match_sufficient:
+            ranked_options.sort(
+                key=lambda entry: (entry[0], entry[1]["semantic_score"]),
+                reverse=True,
+            )
+        else:
+            # Una coincidencia inexistente no debe maquillarse con calidad técnica:
+            # el mejor candidato se conserva como borrador, no como match válido.
+            ranked_options.sort(
+                key=lambda entry: (
+                    entry[1]["semantic_score"],
+                    entry[0],
+                    entry[1]["visual_quality"],
+                ),
+                reverse=True,
+            )
         best_score, selected = ranked_options[0]
         second_score = ranked_options[1][0] if len(ranked_options) > 1 else None
+        if not match_sufficient:
+            log(
+                f"AutoDirector: ninguna toma supera el umbral semántico "
+                f"{minimum_similarity:.3f} para la escena {segment_index + 1}; "
+                f"se conserva la mejor opción ({best_available_similarity:.3f}) "
+                "como borrador y se requiere revisión."
+            )
         source = selected["source"]
         take_frames = max(1, int(math.floor(selected["take"] * fps + _DURATION_EPSILON)))
         take = take_frames / fps
@@ -715,6 +752,11 @@ def _semantic_scene_plan(
             "semantic_match_score": selected["semantic_score"],
             "semantic_visual_quality": selected["visual_quality"],
             "semantic_match_margin": best_score - second_score if second_score is not None else 1.0,
+            "semantic_match_status": "matched" if match_sufficient else "no_sufficient_candidate",
+            "semantic_match_threshold": minimum_similarity,
+            "semantic_best_available_score": best_available_similarity,
+            "semantic_match_sufficient": match_sufficient,
+            "semantic_review_recommended": not match_sufficient,
             "semantic_selection_score": best_score,
             "semantic_selection_mode": selected.get("selection_breakdown", {}).get("mode", "semantic_priority"),
             "semantic_selection_components": dict(selected.get("selection_breakdown", {}).get("components", {})),
@@ -722,7 +764,7 @@ def _semantic_scene_plan(
             "semantic_text": str(selected.get("semantic_text", "") or ""),
             # Las alternativas permanecen solo en memoria; nunca se escriben
             # rutas absolutas en el informe de calidad.
-            "_repair_ranked_options": ranked_options[1:13],
+            "_repair_ranked_options": ranked_options[1:13] if match_sufficient else [],
         }
         if selected.get("semantic_focus") is not None:
             entry["semantic_focus"] = {

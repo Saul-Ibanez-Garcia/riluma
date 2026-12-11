@@ -21,6 +21,9 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
     semantic = []
     margins = []
     selection_scores = []
+    best_available_scores = []
+    insufficient_match_count = 0
+    semantic_thresholds = []
     visual_tiebreak_count = 0
     opening_hook_tiebreak_count = 0
     takes = []
@@ -60,6 +63,24 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
                     selection_scores.append(value)
             except (TypeError, ValueError, OverflowError):
                 pass
+        best_available = item.get("semantic_best_available_score")
+        if best_available is not None:
+            try:
+                value = float(best_available)
+                if math.isfinite(value):
+                    best_available_scores.append(value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        threshold = item.get("semantic_match_threshold")
+        if threshold is not None:
+            try:
+                value = float(threshold)
+                if math.isfinite(value) and -1.0 <= value <= 1.0:
+                    semantic_thresholds.append(value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        if item.get("semantic_match_sufficient") is False:
+            insufficient_match_count += 1
         selection_mode = item.get("semantic_selection_mode")
         if selection_mode == "visual_quality_tiebreak":
             visual_tiebreak_count += 1
@@ -70,6 +91,9 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
         "semantic_scene_count": len(semantic),
         "mean_semantic_match": round(statistics.fmean(semantic), 5) if semantic else None,
         "low_confidence_scene_count": sum(1 for value in margins if value < 0.015),
+        "insufficient_semantic_match_count": insufficient_match_count,
+        "semantic_match_threshold": round(statistics.fmean(semantic_thresholds), 5) if semantic_thresholds else None,
+        "mean_best_available_semantic_match": round(statistics.fmean(best_available_scores), 5) if best_available_scores else None,
         "mean_selection_score": round(statistics.fmean(selection_scores), 5) if selection_scores else None,
         "visual_tiebreak_scene_count": visual_tiebreak_count,
         "opening_hook_tiebreak_scene_count": opening_hook_tiebreak_count,

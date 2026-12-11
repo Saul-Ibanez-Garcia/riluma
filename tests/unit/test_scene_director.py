@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import scene_director as director
 
 
@@ -25,6 +27,40 @@ def test_assign_scene_plan_uses_global_matching_and_unique_sources(tmp_path: Pat
     assert [entry["start"] for entry in plan] == [0.0, 3.0]
     assert len({entry["clip_path"] for entry in plan}) == 2
     assert plan[0]["narration"] == "bosque"
+
+
+def test_assign_scene_plan_marks_low_absolute_similarity_for_review(tmp_path: Path) -> None:
+    source = tmp_path / "unrelated.mp4"
+    segments = [{"start": 0.0, "end": 3.0, "text": "Narración del video: bosque."}]
+    items = [{
+        "path": source,
+        "scene_candidates": [{"offset": 1.0, "scores": [0.18]}],
+    }]
+
+    plan = director.assign_scene_plan(segments, items)
+
+    assert len(plan) == 1
+    assert plan[0]["match_status"] == "no_sufficient_candidate"
+    assert plan[0]["match_sufficient"] is False
+    assert plan[0]["review_recommended"] is True
+    assert plan[0]["best_available_score"] == pytest.approx(0.18)
+    assert plan[0]["match_threshold"] == pytest.approx(0.25)
+
+
+def test_assign_scene_plan_reports_when_global_uniqueness_assigns_weak_match(tmp_path: Path) -> None:
+    weak = tmp_path / "weak.mp4"
+    strong = tmp_path / "strong.mp4"
+    segments = [{"start": 0.0, "end": 3.0, "text": "Narración del video: bosque."}]
+    items = [
+        {"path": weak, "scene_candidates": [{"offset": 1.0, "scores": [0.18]}]},
+        {"path": strong, "scene_candidates": [{"offset": 1.0, "scores": [0.42]}]},
+    ]
+
+    plan = director.assign_scene_plan(segments, items)
+
+    assert plan[0]["match_status"] == "matched"
+    assert plan[0]["match_sufficient"] is True
+    assert plan[0]["best_available_score"] == pytest.approx(0.42)
 
 
 def test_resolve_trim_range_clamps_and_recovers_too_short_ranges(tmp_path: Path) -> None:
