@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from riluma_backend.application.timeline_renderer import (
+    TimelineRenderError,
+    _atempo_filters,
+    build_timeline_render_command,
+)
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset,
+    TimelineClip,
+    TimelineDocument,
+    TimelineTrack,
+)
+
+
+def make_document(tmp_path: Path) -> TimelineDocument:
+    video_a = tmp_path / "video-a.mp4"
+    video_b = tmp_path / "video-b.mp4"
+    image = tmp_path / "title.png"
+    music = tmp_path / "music.wav"
+    narration = tmp_path / "narration.wav"
+    for source in (video_a, video_b, image, music, narration):
+        source.write_bytes(b"media")
+
+    assets = (
+        TimelineAsset("video-a", str(video_a), "video", 8.0),
+        TimelineAsset("video-b", str(video_b), "video", 6.0),
+        TimelineAsset("image", str(image), "image", 5.0),
+        TimelineAsset("music", str(music), "audio", 10.0),
+        TimelineAsset("narration", str(narration), "audio", 5.0),
+    )
+    video_track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(
+            TimelineClip("clip-a", "video-a", "video-1", 0.0, 1.0, 5.0),
+            TimelineClip("clip-b", "video-b", "video-1", 4.0, 0.0, 4.0, playback_rate=2.0),
+        ),
+    )
+    overlay_track = TimelineTrack(
+        "overlay-1", "Superposición 1", "overlay", 1,
+        clips=(TimelineClip("title", "image", "overlay-1", 2.0, 0.0, 3.0),),
+    )
+    audio_track = TimelineTrack(
+        "audio-1", "Audio 1", "audio", 2,
+        clips=(
+            TimelineClip("music-clip", "music", "audio-1", 0.0, 0.0, 8.0),
+            TimelineClip("voice-clip", "narration", "audio-1", 1.0, 0.0, 4.0),
+        ),
+    )
+    return TimelineDocument(
+        "Test", width=1280, height=720, frame_rate=25.0,
+        assets=assets, tracks=(video_track, overlay_track, audio_track),
+    )
+
+
+def audio_probe(_path: str) -> tuple[float, set[str]]:
+    return 10.0, {"video", "audio"}
+
+
+def test_builds_multipista_video_audio_and_overlays(tmp_path: Path):
+    document = make_document(tmp_path)
+
+    command = build_timeline_render_command(
+        document, tmp_path / "output.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    command_text = " ".join(command)
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert command[0] == "ffmpeg"
+    assert "-map" in command
+    assert "[0:v:0]" in graph
+    assert "[1:v:0]" in graph
+    assert "[2:v:0]" in graph
+    assert "[0:a:0]" in graph
+    assert "[3:a:0]" in graph
+    assert "[4:a:0]" in graph
+    assert "overlay=" in graph
+    assert "amix=inputs=3" in graph
+    assert "setpts=(PTS-STARTPTS)/2+4/TB" in graph
+    assert "-c:v libx264" in command_text
+    assert "-c:a aac" in command_text
+    assert str(tmp_path / "output.mp4") in command_text
+
+
+def test_builds_silent_video_without_audio_mapping(tmp_path: Path):
+    source = tmp_path / "picture.png"
+    source.write_bytes(b"image")
+    asset = TimelineAsset("picture", str(source), "image", 3.0)
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(TimelineClip("picture-clip", "picture", "video-1", 0.0, 0.0, 3.0),),
+    )
+    document = TimelineDocument.empty("Silent")
+    document = TimelineDocument(
+        "Silent", assets=(asset,), tracks=(track,), width=1280, height=720,
+    )
+
+    command = build_timeline_render_command(
+        document, tmp_path / "silent.mp4", ffmpeg_path="ffmpeg",
+    )
+
+    assert "-an" in command
+    assert "[aout]" not in command[command.index("-filter_complex") + 1]
+
+
+def test_video_without_embedded_audio_is_not_mapped(tmp_path: Path):
+    document = make_document(tmp_path)
+    command = build_timeline_render_command(
+        document, tmp_path / "output.mp4",
+        ffmpeg_path="ffmpeg",
+        audio_probe=lambda _path: (8.0, {"video"}),
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "[0:a:0]" not in graph
+    assert "[1:a:0]" not in graph
+    assert "[aout]" in graph  # Explicit audio tracks remain active.
+
+
+def test_muted_audio_track_is_not_rendered(tmp_path: Path):
+    source = tmp_path / "video.mp4"
+    source.write_bytes(b"video")
+    asset = TimelineAsset("video", str(source), "video", 4.0)
+    video_track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(TimelineClip("video-clip", "video", "video-1", 0, 0, 4),),
+    )
+    muted_track = TimelineTrack(
+        "audio-1", "Audio 1", "audio", 1, muted=True,
+        clips=(TimelineClip("muted-audio", "video", "audio-1", 0, 0, 4),),
+    )
+    document = TimelineDocument("Muted", assets=(asset,), tracks=(video_track, muted_track))
+
+    command = build_timeline_render_command(
+        document, tmp_path / "muted.mp4", ffmpeg_path="ffmpeg",
+        audio_probe=lambda _path: (4.0, {"video", "audio"}),
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "[0:a:0]" not in graph
+    assert "-an" not in command  # The visible video keeps its embedded audio.
+
+
+def test_rejects_empty_timeline_and_unsupported_subtitle_track(tmp_path: Path):
+    with pytest.raises(TimelineRenderError, match="vacía"):
+        build_timeline_render_command(
+            TimelineDocument.empty("Empty"), tmp_path / "empty.mp4", ffmpeg_path="ffmpeg",
+        )
+
+    source = tmp_path / "subtitle.png"
+    source.write_bytes(b"media")
+    asset = TimelineAsset("text-image", str(source), "image", 4.0)
+    video = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(TimelineClip("visual", "text-image", "video-1", 0, 0, 4),),
+    )
+    subtitle = TimelineTrack(
+        "subtitle-1", "Subtítulos", "subtitle", 1,
+        clips=(TimelineClip("subtitle-clip", "text-image", "subtitle-1", 0, 0, 2),),
+    )
+    document = TimelineDocument("Subtitle", assets=(asset,), tracks=(video, subtitle))
+
+    with pytest.raises(TimelineRenderError, match="subtítulos"):
+        build_timeline_render_command(
+            document, tmp_path / "subtitle.mp4", ffmpeg_path="ffmpeg",
+        )
+
+
+def test_rejects_output_path_that_would_overwrite_a_source(tmp_path: Path):
+    document = make_document(tmp_path)
+
+    with pytest.raises(TimelineRenderError, match="sobrescribir"):
+        build_timeline_render_command(
+            document, tmp_path / "video-a.mp4",
+            ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+        )
+
+
+def test_rejects_non_mp4_output_and_odd_frame_size(tmp_path: Path):
+    document = make_document(tmp_path)
+    with pytest.raises(TimelineRenderError, match="MP4"):
+        build_timeline_render_command(
+            document, tmp_path / "output.mov",
+            ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+        )
+
+    odd_document = TimelineDocument(
+        "Odd", width=1279, height=719,
+        assets=document.assets, tracks=document.tracks,
+    )
+    with pytest.raises(TimelineRenderError, match="pares"):
+        build_timeline_render_command(
+            odd_document, tmp_path / "odd.mp4",
+            ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+        )
+
+
+def test_atempo_splits_filter_for_supported_ffmpeg_ranges():
+    assert _atempo_filters(1.0) == []
+    assert _atempo_filters(4.0) == ["atempo=2", "atempo=2"]
+    assert _atempo_filters(0.25) == ["atempo=0.5", "atempo=0.5"]
+    assert _atempo_filters(1.5) == ["atempo=1.5"]
