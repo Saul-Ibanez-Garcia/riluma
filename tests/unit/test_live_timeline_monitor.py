@@ -16,6 +16,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineDocument,
     TimelineTrack,
 )
+from riluma_desktop import live_timeline_monitor
 from riluma_desktop.live_timeline_monitor import (
     LiveTimelineCompositor,
     build_live_layer_specs,
@@ -206,5 +207,113 @@ def test_live_compositor_clock_advances_and_pauses_without_rendering(
         assert 0.0 < compositor.position < 1.0
         assert not compositor.is_playing
         assert positions
+    finally:
+        compositor.close()
+
+
+def test_video_decoders_are_created_only_when_the_playhead_enters_a_clip(
+    qapp, monkeypatch,
+):
+    class FakeSignal:
+        def connect(self, callback):
+            self.callback = callback
+
+    class FakeAudioOutput:
+        def __init__(self, _parent=None):
+            self.volume = 1.0
+
+        def setVolume(self, value):
+            self.volume = value
+
+        def deleteLater(self):
+            pass
+
+    class FakePlayer:
+        class PlaybackState:
+            PlayingState = 1
+
+        instances = []
+
+        def __init__(self, _parent=None):
+            self.errorOccurred = FakeSignal()
+            self._position = 0
+            self._state = 0
+            self.source = None
+            self.instances.append(self)
+
+        def setAudioOutput(self, output):
+            self.audio_output = output
+
+        def setVideoOutput(self, output):
+            self.video_output = output
+
+        def setSource(self, source):
+            self.source = source
+
+        def setPlaybackRate(self, rate):
+            self.playback_rate = rate
+
+        def position(self):
+            return self._position
+
+        def setPosition(self, value):
+            self._position = value
+
+        def playbackState(self):
+            return self._state
+
+        def play(self):
+            self._state = self.PlaybackState.PlayingState
+
+        def pause(self):
+            self._state = 0
+
+        def stop(self):
+            self._state = 0
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(live_timeline_monitor, "QMediaPlayer", FakePlayer)
+    monkeypatch.setattr(live_timeline_monitor, "QAudioOutput", FakeAudioOutput)
+
+    asset = TimelineAsset(
+        "video",
+        "/tmp/video-source.mp4",
+        "video",
+        8.0,
+        width=1920,
+        height=1080,
+    )
+    clips = (
+        make_clip("clip-a", "video", "video-1", start=0.0, end=2.0),
+        make_clip("clip-b", "video", "video-1", start=3.0, end=5.0),
+        make_clip("clip-c", "video", "video-1", start=6.0, end=8.0),
+    )
+    document = TimelineDocument(
+        "Decodificación diferida",
+        assets=(asset,),
+        tracks=(TimelineTrack("video-1", "Vídeo", "video", 0, clips),),
+    )
+    compositor = LiveTimelineCompositor(QGraphicsScene())
+
+    try:
+        compositor.set_document(document, position_seconds=1.0)
+
+        assert len(FakePlayer.instances) == 1
+        assert compositor._layers["clip-a"].player is not None
+        assert compositor._layers["clip-b"].player is None
+        assert compositor._layers["clip-c"].player is None
+        assert compositor._active_layer_ids == {"clip-a"}
+
+        compositor.seek(4.0)
+
+        assert len(FakePlayer.instances) == 2
+        assert compositor._layers["clip-a"].player is FakePlayer.instances[0]
+        assert compositor._layers["clip-b"].player is FakePlayer.instances[1]
+        assert compositor._layers["clip-c"].player is None
+        assert compositor._active_layer_ids == {"clip-b"}
+        assert not compositor._layers["clip-a"].active
+        assert compositor._layers["clip-b"].active
     finally:
         compositor.close()
