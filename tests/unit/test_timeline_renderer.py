@@ -81,7 +81,7 @@ def test_builds_multipista_video_audio_and_overlays(tmp_path: Path):
     assert "[3:a:0]" in graph
     assert "[4:a:0]" in graph
     assert "overlay=" in graph
-    assert "amix=inputs=3" in graph
+    assert "amix=inputs=4" in graph
     assert "setpts=(PTS-STARTPTS)/2+4/TB" in graph
     assert "-c:v libx264" in command_text
     assert "-c:a aac" in command_text
@@ -128,7 +128,7 @@ def test_muted_audio_track_is_not_rendered(tmp_path: Path):
     source.write_bytes(b"video")
     asset = TimelineAsset("video", str(source), "video", 4.0)
     video_track = TimelineTrack(
-        "video-1", "Vídeo 1", "video", 0,
+        "video-1", "Vídeo 1", "video", 0, muted=True,
         clips=(TimelineClip("video-clip", "video", "video-1", 0, 0, 4),),
     )
     muted_track = TimelineTrack(
@@ -144,7 +144,7 @@ def test_muted_audio_track_is_not_rendered(tmp_path: Path):
     graph = command[command.index("-filter_complex") + 1]
 
     assert "[0:a:0]" not in graph
-    assert "-an" not in command  # The visible video keeps its embedded audio.
+    assert "-an" in command  # The video remains visible, but its embedded audio is muted.
 
 
 def test_rejects_empty_timeline_and_unsupported_subtitle_track(tmp_path: Path):
@@ -228,25 +228,35 @@ def make_still_document(tmp_path: Path) -> TimelineDocument:
     )
 
 
-def test_render_publishes_only_a_verified_completed_mp4(tmp_path: Path, monkeypatch):
-    from riluma_backend.application import timeline_renderer
+class FakeTimelineRuntime:
+    def __init__(self, probe, runner):
+        self._probe = probe
+        self._runner = runner
+
+    def find_ffmpeg(self):
+        return "ffmpeg"
+
+    def probe_media(self, path, preferred_stream=None):
+        return self._probe(path, preferred_stream)
+
+    def run(self, command, on_log, **kwargs):
+        return self._runner(command, on_log, **kwargs)
+
+
+def test_render_publishes_only_a_verified_completed_mp4(tmp_path: Path):
+    from riluma_backend.application.timeline_renderer import render_timeline_document
 
     document = make_still_document(tmp_path)
     output = tmp_path / "result.mp4"
     progress = []
 
-    monkeypatch.setattr(timeline_renderer, "find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(
-        timeline_renderer, "run",
-        lambda command, _log, **_kwargs: Path(command[-1]).write_bytes(b"complete"),
+    runtime = FakeTimelineRuntime(
+        probe=lambda _path, _stream: (2.0, {"video"}),
+        runner=lambda command, _log, **_kwargs: Path(command[-1]).write_bytes(b"complete"),
     )
-    monkeypatch.setattr(
-        timeline_renderer, "probe_media",
-        lambda _path, _stream: (2.0, {"video"}),
-    )
-
-    rendered = timeline_renderer.render_timeline_document(
-        document, output, progress_callback=lambda value, message: progress.append(value),
+    rendered = render_timeline_document(
+        document, output, runtime=runtime,
+        progress_callback=lambda value, message: progress.append(value),
     )
 
     assert rendered == output.resolve()
@@ -256,9 +266,9 @@ def test_render_publishes_only_a_verified_completed_mp4(tmp_path: Path, monkeypa
 
 
 def test_failed_render_preserves_existing_destination_and_removes_temporary(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path,
 ):
-    from riluma_backend.application import timeline_renderer
+    from riluma_backend.application.timeline_renderer import render_timeline_document
 
     document = make_still_document(tmp_path)
     output = tmp_path / "result.mp4"
@@ -268,34 +278,32 @@ def test_failed_render_preserves_existing_destination_and_removes_temporary(
         Path(command[-1]).write_bytes(b"partial")
         raise RuntimeError("FFmpeg error")
 
-    monkeypatch.setattr(timeline_renderer, "find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(timeline_renderer, "run", fail_after_partial_output)
-
+    runtime = FakeTimelineRuntime(
+        probe=lambda _path, _stream: (2.0, {"video"}),
+        runner=fail_after_partial_output,
+    )
     with pytest.raises(RuntimeError, match="FFmpeg error"):
-        timeline_renderer.render_timeline_document(document, output)
+        render_timeline_document(document, output, runtime=runtime)
 
     assert output.read_bytes() == b"previous export"
     assert not list(tmp_path.glob(".result.*.tmp.mp4"))
 
 
-def test_render_rejects_missing_audio_stream_before_publishing(tmp_path: Path, monkeypatch):
-    from riluma_backend.application import timeline_renderer
+def test_render_rejects_missing_audio_stream_before_publishing(tmp_path: Path):
+    from riluma_backend.application.timeline_renderer import render_timeline_document
 
     document = make_document(tmp_path)
     output = tmp_path / "result.mp4"
 
-    monkeypatch.setattr(timeline_renderer, "find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(
-        timeline_renderer, "run",
-        lambda command, _log, **_kwargs: Path(command[-1]).write_bytes(b"video only"),
+    runtime = FakeTimelineRuntime(
+        probe=lambda _path, preferred_stream: (
+            document.duration,
+            {"video"} if preferred_stream == "video" else {"video", "audio"},
+        ),
+        runner=lambda command, _log, **_kwargs: Path(command[-1]).write_bytes(b"video only"),
     )
-    monkeypatch.setattr(
-        timeline_renderer, "probe_media",
-        lambda _path, _stream: (document.duration, {"video"}),
-    )
-
     with pytest.raises(TimelineRenderError, match="pista de audio esperada"):
-        timeline_renderer.render_timeline_document(document, output)
+        render_timeline_document(document, output, runtime=runtime)
 
     assert not output.exists()
     assert not list(tmp_path.glob(".result.*.tmp.mp4"))
