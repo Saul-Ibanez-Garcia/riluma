@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -343,14 +344,14 @@ def test_clip_transform_is_applied_to_the_visual_render_graph(tmp_path: Path):
     assert "trunc(ih*0.75/2)*2" in graph
     assert "rotate=0.523598776" in graph
     assert "colorchannelmixer=aa=0.6" in graph
-    assert "overlay=x=(W-w)/2+125:y=(H-h)/2-40" in graph
+    assert "overlay=x='(W-w)/2+(125)':y='(H-h)/2+(-40)'" in graph
 
 def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path):
     from riluma_backend.domain.timeline_models import TransformKeyframe
 
     document = make_document(tmp_path)
     track = document.tracks[0]
-    animated = __import__("dataclasses").replace(
+    animated = replace(
         track.clips[0],
         keyframes=(
             TransformKeyframe(
