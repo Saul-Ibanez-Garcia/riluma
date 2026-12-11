@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from media_runtime import GenerationCancelled, find_ffmpeg, probe_media, run
+from .ports import TimelineRenderRuntimePort
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
     TimelineClip,
@@ -137,9 +137,9 @@ def build_timeline_render_command(
         raise TypeError("Se esperaba un documento de línea de tiempo válido.")
     if document.duration <= 0:
         raise TimelineRenderError("La línea de tiempo está vacía.")
-    executable = ffmpeg_path or find_ffmpeg()
+    executable = str(ffmpeg_path or "").strip()
     if not executable:
-        raise TimelineRenderError("No encuentro FFmpeg. Instálalo y comprueba que esté en el PATH.")
+        raise TimelineRenderError("El adaptador multimedia no proporcionó la ruta de FFmpeg.")
 
     visual_clips, explicit_audio_clips = _collect_clips(document)
     destination = Path(output_path).expanduser().resolve(strict=False)
@@ -153,7 +153,7 @@ def build_timeline_render_command(
     input_arguments: list[str] = []
     visual_inputs: list[_ClipInput] = []
     audio_sources: list[tuple[int, TimelineTrack, TimelineClip, TimelineAsset]] = []
-    probe = audio_probe or probe_media
+    probe = audio_probe
     stream_cache: dict[str, set[str]] = {}
 
     for track, clip, asset in visual_clips:
@@ -163,6 +163,10 @@ def build_timeline_render_command(
 
         # El audio incrustado en clips de vídeo se conserva salvo que la pista esté silenciada.
         if asset.media_type == "video" and not track.muted:
+            if probe is None:
+                raise TimelineRenderError(
+                    "Se necesita un adaptador FFprobe para detectar el audio de los vídeos."
+                )
             if asset.path not in stream_cache:
                 _duration, stream_types = probe(asset.path)
                 stream_cache[asset.path] = set(stream_types)
@@ -175,6 +179,10 @@ def build_timeline_render_command(
         next_input_index += 1
         input_arguments.extend(_input_arguments(clip, asset, document.frame_rate))
         if asset.media_type == "video":
+            if probe is None:
+                raise TimelineRenderError(
+                    "Se necesita un adaptador FFprobe para detectar el audio de los vídeos."
+                )
             if asset.path not in stream_cache:
                 _duration, stream_types = probe(asset.path)
                 stream_cache[asset.path] = set(stream_types)
@@ -265,6 +273,7 @@ def render_timeline_document(
     document: TimelineDocument,
     output_path: str | Path,
     *,
+    runtime: TimelineRenderRuntimePort,
     progress_callback: Callable[[int, str], None] | None = None,
     cancel_event=None,
     log: Callable[[str], None] | None = None,
@@ -276,13 +285,20 @@ def render_timeline_document(
     temporary = destination.with_name(
         f".{destination.stem}.{uuid.uuid4().hex}.tmp{destination.suffix}"
     )
+    ffmpeg_path = runtime.find_ffmpeg()
+    if not ffmpeg_path:
+        raise TimelineRenderError("No encuentro FFmpeg. Instálalo y comprueba que esté en el PATH.")
     command = build_timeline_render_command(
-        document, destination, ffmpeg_path=ffmpeg_path, temporary_output=temporary,
+        document,
+        destination,
+        ffmpeg_path=ffmpeg_path,
+        temporary_output=temporary,
+        audio_probe=runtime.probe_media,
     )
     report = log or (lambda _message: None)
     try:
         report(f"Exportando composición multipista: {document.duration:.2f} s.")
-        run(
+        runtime.run(
             command,
             report,
             cancel_event=cancel_event,
@@ -293,7 +309,7 @@ def render_timeline_document(
         )
         if not temporary.is_file() or temporary.stat().st_size <= 0:
             raise TimelineRenderError("FFmpeg terminó sin generar un archivo MP4 válido.")
-        rendered_duration, rendered_streams = probe_media(temporary, "video")
+        rendered_duration, rendered_streams = runtime.probe_media(temporary, "video")
         if "video" not in rendered_streams:
             raise TimelineRenderError("El archivo temporal no contiene una pista de vídeo.")
         if "-an" not in command and "audio" not in rendered_streams:
