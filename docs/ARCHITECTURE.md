@@ -67,3 +67,14 @@ El seguimiento YOLOS puede calcular una firma cromática HSV compacta del recort
 Estas firmas son descriptores visuales de baja resolución, no reconocimiento facial ni identificación biométrica. Los identificadores de secuencia son efímeros, locales a una exportación y no persisten entre proyectos o videos. No se exportan en el informe de calidad: solo se guardan métricas agregadas de cobertura y recurrencia.
 
 El análisis de secuencia también relaciona las acciones observadas en reapariciones de un sujeto, detecta cambios de escala entre plano abierto, medio, cerrado y detalle, y avisa de repeticiones prolongadas de la misma escala o de un espacio de mirada que contradice la dirección medida. La guía de perspectiva es una recomendación revisable; no reordena escenas ni inventa ángulos, posiciones de cámara o identidades que los datos disponibles no permiten medir.
+
+
+## Cinematic Coverage Director
+
+El Cinematic Coverage Director evalúa la cobertura de la secuencia usando las escalas de plano medidas por Intelligent Composition: abierto, medio, cerrado y detalle. Resume la distribución de escalas y sus transiciones, identifica desajustes heurísticos entre escala y función narrativa, y detecta repeticiones prolongadas de escala para un candidato visual recurrente.
+
+Cuando el plan semántico ha conservado alternativas de AutoRepair, el director puede seleccionar un conjunto pequeño de candidatos para análisis adicional. Las alternativas se procesan con el mismo tracker YOLOS local que las tomas seleccionadas. Una propuesta solo se emite cuando hay categoría genérica coincidente, escala distinta, confianza de tracking suficiente, similitud cromática suficiente y puntuación semántica por encima del umbral configurado. Si no hay tracking fiable, la alternativa no se presenta como cobertura confirmada.
+
+Las propuestas incluyen escala actual y propuesta, puntuación semántica, similitud visual, calidad auxiliar y explicación editorial. Permanecen asociadas al clip como opciones de revisión; nunca sustituyen ni reordenan el montaje, no cambian los tiempos y no alteran automáticamente los efectos. La evaluación de calidad conserva métricas agregadas y resúmenes de recomendaciones, no rutas de las alternativas.
+
+Las preferencias de escala según función narrativa son heurísticas de revisión, no reglas estéticas obligatorias. La cobertura cinematográfica no se reduce a variar escalas: el criterio humano sigue siendo necesario para valorar intención, ritmo, eje, raccord, actuación y motivación del corte. El análisis utiliza el tracking y las señales semánticas locales ya disponibles; no requiere nuevos proveedores ni transfiere medios.
