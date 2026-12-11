@@ -505,3 +505,153 @@ def test_cut_alignment_ignores_malformed_music_timestamps() -> None:
     assert result['music_sync']['status'] == 'measured'
     assert result['music_sync']['measured_cut_count'] == 1
     assert result['music_sync']['mean_error_after_seconds'] <= result['music_sync']['mean_error_before_seconds']
+
+
+def test_action_progression_replaces_flashy_effect_when_same_action_continues() -> None:
+    transitions_plan = [{
+        "type": "glitch", "ffmpeg_transition": "pixelize",
+        "duration": 0.14, "intensity": 0.9, "reason": "golpe musical",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.85, "subject_category": "person",
+            "alignment": "supported",
+        }},
+    ]
+    story_plan = [
+        {"story_role": "development"},
+        {"story_role": "payoff"},
+    ]
+
+    result = transitions._annotate_action_continuity(
+        transitions_plan, tracks, montage_plan=story_plan,
+    )
+
+    assert result[0]["action_progression"] == "action_continues"
+    assert result[0]["action_continuity"] == "matching_direction"
+    assert result[0]["visual_continuation"] == "carry_motion_direction"
+    assert result[0]["type"] == "jump_cut"
+    assert result[0]["ffmpeg_transition"] == "fade"
+    assert result[0]["duration"] <= 0.055
+    assert result[0]["intensity"] <= 0.62
+    assert result[0]["story_role_transition"] == "development_to_payoff"
+
+
+def test_action_resolution_uses_a_short_clean_cut_and_hold_guidance() -> None:
+    transitions_plan = [{
+        "type": "flash_cut", "ffmpeg_transition": "fadewhite",
+        "duration": 0.12, "intensity": 0.95, "reason": "revelación",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "approaching", "direction": "toward_camera",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+        {"action_story": {
+            "action": "stationary", "direction": "center",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "not_specified",
+        }},
+    ]
+
+    result = transitions._annotate_action_continuity(transitions_plan, tracks)
+
+    assert result[0]["action_progression"] == "action_resolves"
+    assert result[0]["visual_continuation"] == "hold_on_action_resolution"
+    assert result[0]["type"] == "jump_cut"
+    assert result[0]["intensity"] <= 0.44
+
+
+def test_narration_action_conflict_recommends_review_without_rewriting_transition() -> None:
+    transitions_plan = [{
+        "type": "flash_cut", "ffmpeg_transition": "fadewhite",
+        "duration": 0.12, "intensity": 0.9, "reason": "impacto musical",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "stationary", "direction": "center",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "not_supported",
+        }},
+        {"action_story": {
+            "action": "stationary", "direction": "center",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+    ]
+
+    result = transitions._annotate_action_continuity(transitions_plan, tracks)
+
+    assert result[0]["action_progression"] == "narration_conflict"
+    assert result[0]["action_review_recommended"] is True
+    assert result[0]["type"] == "flash_cut"
+    assert "revisar correspondencia" in result[0]["reason"]
+
+
+def test_clip_effects_expose_story_role_and_visual_continuation_guidance() -> None:
+    plan = [
+        {"path": "one.mp4", "story_role": "hook"},
+        {"path": "two.mp4", "story_role": "development"},
+    ]
+    descriptors = [_descriptor(0.5), _descriptor(0.5)]
+    transitions_plan = [{
+        "type": "jump_cut", "intensity": 0.4,
+        "action_progression": "action_continues",
+        "visual_continuation": "carry_motion_direction",
+        "action_review_recommended": False,
+    }]
+    tracks = [
+        {"action_story": {"action": "moving_horizontally", "direction": "right"}},
+        {"action_story": {"action": "moving_horizontally", "direction": "right"}},
+    ]
+
+    clips = transitions._build_clip_effects(plan, descriptors, transitions_plan, tracks)
+
+    assert clips[0]["story_role"] == "hook"
+    assert clips[1]["story_role"] == "development"
+    assert clips[1]["action_progression"] == "action_continues"
+    assert clips[1]["visual_continuation"] == "carry_motion_direction"
+    assert clips[1]["action_review_recommended"] is False
+
+
+def test_action_progression_summary_counts_guidance_and_review_flags() -> None:
+    from action_story_director import summarize_action_continuity
+
+    summary = summarize_action_continuity([
+        {
+            "action_continuity": "matching_direction",
+            "action_continuity_score": 0.82,
+            "action_progression": "action_continues",
+            "action_progression_score": 0.86,
+            "visual_continuation": "carry_motion_direction",
+        },
+        {
+            "action_continuity": "direction_change",
+            "action_continuity_score": 0.22,
+            "action_progression": "direction_reversal",
+            "action_progression_score": 0.28,
+            "visual_continuation": "clean_cut_for_direction_change",
+            "action_review_recommended": True,
+        },
+        {
+            "action_continuity": "not_measurable",
+            "action_continuity_score": None,
+            "action_progression": "not_measurable",
+            "action_progression_score": None,
+        },
+    ])
+
+    assert summary["measured_boundary_count"] == 2
+    assert summary["action_progression_count"] == 2
+    assert summary["action_progression_coverage_ratio"] == pytest.approx(0.667)
+    assert summary["action_progression_counts"]["action_continues"] == 1
+    assert summary["action_progression_counts"]["direction_reversal"] == 1
+    assert summary["visual_continuation_guidance_counts"]["carry_motion_direction"] == 1
+    assert summary["review_recommended_count"] == 1
