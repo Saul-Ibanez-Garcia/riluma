@@ -215,13 +215,30 @@ class LiveTimelineCompositor(QObject):
         layer.audio_output = audio_output
         return player
 
+    def _release_layer_player(self, layer: _LiveLayer) -> None:
+        """Libera el decodificador de un clip que ya salió del intervalo activo."""
+        player = layer.player
+        audio_output = layer.audio_output
+        if player is not None:
+            player.stop()
+            try:
+                player.setVideoOutput(None)
+                player.setAudioOutput(None)
+                player.setSource(QUrl())
+            except (RuntimeError, TypeError):
+                pass
+            player.deleteLater()
+        if audio_output is not None:
+            audio_output.deleteLater()
+        layer.player = None
+        layer.audio_output = None
+
     def _deactivate_layer(self, clip_id: str) -> None:
         layer = self._layers.get(clip_id)
         if layer is None:
             self._active_layer_ids.discard(clip_id)
             return
-        if layer.player is not None and layer.active:
-            layer.player.pause()
+        self._release_layer_player(layer)
         if layer.item is not None:
             layer.item.setVisible(False)
         layer.active = False
