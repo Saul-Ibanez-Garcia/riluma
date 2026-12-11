@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
@@ -301,6 +301,9 @@ class RilumaEditorWindow(QMainWindow):
         self._playhead_seconds = 0.0
         self._active_filter = "all"
         self._generator_window = None
+        self._image_playback_timer = QTimer(self)
+        self._image_playback_timer.setInterval(33)
+        self._image_playback_timer.timeout.connect(self._advance_image_frame)
         self._build_ui()
         self._refresh_timeline()
         self.statusBar().showMessage("Listo · importa vídeos, imágenes o audio para comenzar")
@@ -755,14 +758,22 @@ class RilumaEditorWindow(QMainWindow):
         return None, None
 
     def _select_clip(self, clip_id: str) -> None:
-        track, clip = self._find_clip(clip_id)
+        _track, clip = self._find_clip(clip_id)
         if clip is None:
             return
+        self._image_playback_timer.stop()
+        if self.player is not None:
+            self.player.pause()
+        self._playing_clip_id = ""
+        self.play_button.setText("▶")
         self._selected_clip_id = clip_id
+        self._playhead_seconds = clip.timeline_start
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
         if asset is not None:
             self._selected_asset_id = asset.asset_id
             self._show_asset_preview(asset)
+            if self.player is not None and asset.media_type != "image":
+                self.player.setPosition(int(clip.source_start * 1000))
             self.preview_note.setText(Path(asset.path).name)
         self._refresh_timeline()
 
@@ -786,12 +797,22 @@ class RilumaEditorWindow(QMainWindow):
         if clip is not None:
             self._selected_clip_id = clip.clip_id
             asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
-            if asset is not None and asset.media_type != "image":
+            if asset is not None and asset.media_type == "image":
+                if self._image_playback_timer.isActive():
+                    self._image_playback_timer.stop()
+                    self._playing_clip_id = ""
+                    self.play_button.setText("▶")
                 self._show_asset_preview(asset)
+            elif asset is not None:
+                if self._active_media_path != asset.path:
+                    self._image_playback_timer.stop()
+                    if self.player is not None:
+                        self.player.pause()
+                    self._playing_clip_id = ""
+                    self.play_button.setText("▶")
+                    self._show_asset_preview(asset)
                 if self.player is not None:
                     source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
-                    if self._active_media_path != asset.path:
-                        self._show_asset_preview(asset)
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
 
@@ -870,10 +891,12 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
 
     def _toggle_playback(self) -> None:
-        if self.player is None:
-            self.statusBar().showMessage("Instala PySide6-Addons para habilitar la reproducción.", 5000)
+        if self._image_playback_timer.isActive():
+            self._image_playback_timer.stop()
+            self._playing_clip_id = ""
+            self.play_button.setText("▶")
             return
-        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+        if self.player is not None and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
             self.play_button.setText("▶")
             return
@@ -883,16 +906,35 @@ class RilumaEditorWindow(QMainWindow):
         if clip is None:
             self.statusBar().showMessage("Coloca el cursor sobre un clip para reproducir.", 3500)
             return
+        asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
+        if asset is None:
+            return
+        if asset.media_type != "image" and self.player is None:
+            self.statusBar().showMessage("Instala PySide6-Addons para habilitar la reproducción.", 5000)
+            return
         self._play_clip(clip)
 
     def _play_clip(self, clip: TimelineClip) -> None:
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
-        if asset is None or asset.media_type == "image" or not Path(asset.path).is_file():
+        if asset is None or not Path(asset.path).is_file():
             self.statusBar().showMessage("El clip no tiene una fuente reproducible.", 3500)
             return
-        if self.player is None:
-            return
         self._playing_clip_id = clip.clip_id
+        if asset.media_type == "image":
+            if self.player is not None:
+                self.player.pause()
+            self._active_media_path = ""
+            self._show_asset_preview(asset)
+            self._playhead_seconds = clip.timeline_start
+            self._image_playback_timer.start()
+            self.play_button.setText("Ⅱ")
+            self._refresh_timeline()
+            return
+        if self.player is None:
+            self._playing_clip_id = ""
+            self.statusBar().showMessage("Instala PySide6-Addons para habilitar la reproducción.", 5000)
+            return
+        self._image_playback_timer.stop()
         self.preview_stack.setCurrentWidget(self.video_widget)
         if self._active_media_path != asset.path:
             self.player.setSource(QUrl.fromLocalFile(asset.path))
@@ -926,9 +968,32 @@ class RilumaEditorWindow(QMainWindow):
         _track, clip = self._find_clip(self._playing_clip_id)
         return clip
 
+    def _advance_image_frame(self) -> None:
+        clip = self._selected_playing_clip()
+        if clip is None:
+            self._image_playback_timer.stop()
+            self._playing_clip_id = ""
+            self.play_button.setText("▶")
+            return
+        next_position = self._playhead_seconds + self._image_playback_timer.interval() / 1000.0
+        if next_position >= clip.timeline_end:
+            self._image_playback_timer.stop()
+            self._advance_playback(clip)
+            return
+        self._playhead_seconds = next_position
+        self.timeline.set_state(
+            self._editor.document, clip.clip_id, self._playhead_seconds,
+            float(self.zoom_slider.value()),
+        )
+        self.time_label.setText(
+            f"{self._format_time(self._playhead_seconds)}  /  "
+            f"{self._format_time(self._editor.document.duration)}"
+        )
+
     def _advance_playback(self, current: TimelineClip) -> None:
         if self._playing_clip_id != current.clip_id:
             return
+        self._image_playback_timer.stop()
         self._playing_clip_id = ""
         track, _clip = self._find_clip(current.clip_id)
         following = sorted(
@@ -960,6 +1025,7 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("▶")
 
     def _new_project(self) -> None:
+        self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
         self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
@@ -984,6 +1050,7 @@ class RilumaEditorWindow(QMainWindow):
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo abrir el proyecto", str(exc))
             return
+        self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
         self._playing_clip_id = ""
@@ -1046,6 +1113,7 @@ class RilumaEditorWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
         event.accept()
