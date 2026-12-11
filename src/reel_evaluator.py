@@ -516,6 +516,50 @@ def _action_continuity_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _cinematic_coverage_assessment(settings: dict[str, Any]) -> dict[str, Any]:
+    summary = settings.get("_riluma_cinematic_coverage")
+    if not isinstance(summary, dict):
+        return {
+            "status": "not_checked",
+            "detail": "No se conservó evidencia de variedad de escalas y cobertura cinematográfica.",
+        }
+    count_fields = (
+        "scene_count", "measured_scene_count", "unmeasured_scene_count",
+        "distinct_scale_count", "narrative_coverage_gap_count",
+        "coverage_proposal_count", "coverage_candidate_count",
+    )
+    result = {
+        name: _safe_nonnegative_count(summary.get(name, 0))
+        for name in count_fields
+    }
+    diversity = _finite(summary.get("scale_diversity_ratio"))
+    result.update({
+        "status": str(summary.get("status", "not_available")),
+        "scale_diversity_ratio": max(0.0, min(1.0, diversity)) if diversity is not None else 0.0,
+        "shot_scale_distribution": _safe_count_mapping(summary.get("shot_scale_distribution")),
+        "scale_transition_counts": _safe_count_mapping(summary.get("scale_transition_counts")),
+        "interpretation": str(summary.get("interpretation", ""))[:400],
+    })
+    if result["status"] not in {"measured", "not_available"}:
+        result["status"] = "not_available"
+    safe_proposals = []
+    for proposal in summary.get("proposals", [])[:16]:
+        if not isinstance(proposal, dict):
+            continue
+        safe_proposals.append({
+            "scene_index": _safe_nonnegative_count(proposal.get("scene_index")),
+            "story_role": str(proposal.get("story_role", "unknown"))[:32],
+            "current_scale": str(proposal.get("current_scale", "unknown"))[:16],
+            "proposed_scale": str(proposal.get("proposed_scale", "unknown"))[:16],
+            "rank_score": max(0.0, min(1.0, _finite(proposal.get("rank_score")))),
+            "review_required": True,
+            "automatic_replacement": False,
+            "explanation": str(proposal.get("explanation", ""))[:300],
+        })
+    result["reviewable_proposals"] = safe_proposals
+    return result
+
+
 def _action_sequence_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     summary = settings.get("_riluma_action_sequence")
     if not isinstance(summary, dict):
@@ -629,6 +673,7 @@ def evaluate_editorial_quality(
         "narrative": _narrative_assessment(config),
         "action_continuity": _action_continuity_assessment(config),
         "action_sequence": _action_sequence_assessment(config),
+        "cinematic_coverage": _cinematic_coverage_assessment(config),
         "ending": {"notes": ["No se pudo evaluar el cierre."]},
         "subtitles": _evaluate_subtitles(config, float(duration)),
         "automatic_repairs": config.get("_riluma_subtitle_repair_report", {
@@ -643,6 +688,7 @@ def evaluate_editorial_quality(
             "La continuidad direccional requiere seguimiento fiable; un cambio de dirección no es necesariamente un error narrativo.",
             "La relación de sujetos entre planos usa una firma cromática HSV temporal y categorías genéricas; no es reconocimiento de identidad ni garantiza que dos apariciones sean la misma persona.",
             "La perspectiva se resume mediante escala de plano y espacio de mirada; no se infieren ángulos de cámara no medidos.",
+            "Las alternativas de cobertura son propuestas locales y revisables; no sustituyen planos ni garantizan la intención cinematográfica.",
         ],
     }
     if ffmpeg and duration > 0 and path.is_file():
