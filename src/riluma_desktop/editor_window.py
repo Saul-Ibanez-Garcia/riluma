@@ -1141,7 +1141,7 @@ class RilumaEditorWindow(QMainWindow):
         self._clean_marker_path = self._recovery_directory / "clean_exit.marker"
         self._recovery_service = ProjectRecoveryService()
         self._last_autosave_signature = ""
-        self._saved_document_signature = self._document_signature(self._editor.document)
+        self._saved_session_signature = ""
         if recovery_directory is None:
             ProjectRecoveryService.migrate_legacy_state(self._recovery_directory)
         ProjectRecoveryService.cleanup_stale_temporary_files(self._recovery_directory)
@@ -1150,6 +1150,7 @@ class RilumaEditorWindow(QMainWindow):
         self._image_playback_timer.timeout.connect(self._advance_image_frame)
         self._build_ui()
         self._refresh_timeline()
+        self._saved_session_signature = self._session_signature()
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(20_000)
         self._autosave_timer.timeout.connect(self._autosave_project)
@@ -1161,10 +1162,16 @@ class RilumaEditorWindow(QMainWindow):
     def timeline_document(self) -> TimelineDocument:
         return self._editor.document
 
-    @staticmethod
-    def _document_signature(document: TimelineDocument) -> str:
+    def _session_signature(self) -> str:
+        """Incluye montaje y posición visual actual de la sesión de edición."""
+        payload = ProjectService.build_payload(
+            self._project_state(),
+            base_dir=None,
+            relative_paths=False,
+            autosave=False,
+        )
         serialized = json.dumps(
-            document.to_payload(),
+            payload,
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
@@ -1315,7 +1322,7 @@ class RilumaEditorWindow(QMainWindow):
         self.zoom_slider.setValue(max(10, min(120, zoom)))
         horizontal = max(0, int(state.get("horizontal_scroll", 0) or 0))
         vertical = max(0, int(state.get("vertical_scroll", 0) or 0))
-        self._saved_document_signature = ""
+        self._saved_session_signature = ""
         self._last_autosave_signature = ""
         try:
             self._clean_marker_path.unlink(missing_ok=True)
@@ -2917,10 +2924,11 @@ class RilumaEditorWindow(QMainWindow):
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0
-        self._saved_document_signature = self._document_signature(self._editor.document)
+        self._saved_session_signature = ""
         self._last_autosave_signature = ""
         self._playing_clip_id = ""
         self._refresh_timeline()
+        self._saved_session_signature = self._session_signature()
         self.statusBar().showMessage("Nuevo proyecto", 3000)
 
     def _open_project(self) -> None:
@@ -2950,9 +2958,10 @@ class RilumaEditorWindow(QMainWindow):
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0
-        self._saved_document_signature = self._document_signature(document)
+        self._saved_session_signature = ""
         self._last_autosave_signature = ""
         self._refresh_timeline()
+        self._saved_session_signature = self._session_signature()
         self.statusBar().showMessage(f"Proyecto abierto: {self._project_path.name}", 5000)
 
     def _save_project(self) -> None:
@@ -2977,7 +2986,7 @@ class RilumaEditorWindow(QMainWindow):
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo guardar el proyecto", str(exc))
             return
-        self._saved_document_signature = self._document_signature(document)
+        self._saved_session_signature = self._session_signature()
         self._last_autosave_signature = ""
         self.statusBar().showMessage(f"Proyecto guardado: {self._project_path.name}", 5000)
 
@@ -3383,8 +3392,8 @@ class RilumaEditorWindow(QMainWindow):
             self._autosave_timer.stop()
         self._autosave_project(force=True)
         if (
-            self._document_signature(self._editor.document)
-            == self._saved_document_signature
+            self._session_signature()
+            == self._saved_session_signature
         ):
             try:
                 ProjectRecoveryService.mark_clean_exit(self._clean_marker_path)
