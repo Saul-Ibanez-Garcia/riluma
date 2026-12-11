@@ -36,6 +36,7 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Caché incremental por bloques: una edición solo recompone los segmentos afectados y concatena los bloques sin volver a codificarlos.
 - [ ] Composición live por fotograma durante la reproducción y actualización automática mientras se edita.
 - [x] Inspector lateral de propiedades para clips visuales y restablecimiento de transformaciones.
+- [x] Manipuladores sobre el monitor para arrastrar, escalar desde las esquinas y rotar clips; los cambios se registran en el historial y actualizan el proxy compuesto.
 - [ ] Snapping, marcadores, autosave y restauración de sesión.
 
 ### Etapa 3 — Render del editor
