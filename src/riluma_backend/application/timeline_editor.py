@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 from uuid import uuid4
 
 from ..domain.timeline_models import (
@@ -286,6 +287,13 @@ class TimelineEditor:
             tolerance = float(tolerance_seconds)
         except (TypeError, ValueError, OverflowError) as exc:
             raise TimelineEditError("El tiempo del fotograma clave no es válido.") from exc
+        if (
+            not math.isfinite(target_time)
+            or not __import__("math").isfinite(tolerance)
+            or target_time < 0
+            or tolerance < 0
+        ):
+            raise TimelineEditError("El tiempo o la tolerancia del fotograma clave no son válidos.")
         if not clip.keyframes:
             raise TimelineEditError("El clip no contiene fotogramas clave.")
         nearest = min(
