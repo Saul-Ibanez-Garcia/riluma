@@ -39,6 +39,13 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
             "shot_scale_distribution": {"medium": 1},
             "scene_annotations": [{"sequence_subject_id": "sequence-subject-1"}],
         },
+        "cinematic_coverage": {
+            "status": "measured", "scene_count": 1,
+            "coverage_proposal_count": 1,
+            "shot_scale_distribution": {"close": 1},
+            "proposals": [{"scene_index": 0, "proposed_scale": "close"}],
+            "scene_gaps": [],
+        },
     })
     settings = {"auto_transitions": True}
     result = render_pipeline_montage.prepare_montage(
@@ -51,6 +58,8 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
     assert summary["direction_change_count"] == 1
     assert settings["_riluma_action_sequence"]["status"] == "measured"
     assert settings["_riluma_action_sequence"]["sequence_subject_count"] == 1
+    assert settings["_riluma_cinematic_coverage"]["status"] == "measured"
+    assert settings["_riluma_cinematic_coverage"]["coverage_proposal_count"] == 1
     assert summary["action_progression_count"] == 2
     assert summary["action_progression_counts"]["action_continues"] == 1
     assert summary["visual_continuation_guidance_counts"]["carry_motion_direction"] == 1
