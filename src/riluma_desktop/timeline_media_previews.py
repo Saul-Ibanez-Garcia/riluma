@@ -30,6 +30,7 @@ class AssetPreviewPaths:
     fingerprint: str
     thumbnail_path: str = ""
     waveform_path: str = ""
+    error: str = ""
 
 
 def asset_preview_fingerprint(asset: TimelineAsset) -> str:
@@ -189,65 +190,65 @@ def prepare_asset_preview(
     asset: TimelineAsset,
     cache_directory: str | Path,
 ) -> AssetPreviewPaths:
-    """Genera los recursos que correspondan; está diseñado para ejecutarse en worker."""
+    """Genera por separado miniaturas y ondas, conservando resultados parciales."""
     source = Path(asset.path).expanduser().resolve(strict=True)
     paths = asset_preview_paths(asset, cache_directory)
     thumbnail = paths.thumbnail_path
     waveform = paths.waveform_path
+    errors: list[str] = []
+    video_has_audio = asset.media_type == "audio"
 
     if thumbnail and not _valid_cached_file(thumbnail):
         target = Path(thumbnail)
-        if asset.media_type == "image":
-            _atomic_image_write(
-                target,
-                lambda temporary: _render_image_thumbnail(source, temporary),
-            )
-
-    video_has_audio = asset.media_type == "audio"
-    if asset.media_type == "video":
-        target = Path(thumbnail)
-        if not _valid_cached_file(thumbnail):
-            has_audio = False
-
-            def render(temporary: Path) -> None:
-                nonlocal has_audio
-                has_audio = _render_video_thumbnail_strip(
-                    source,
-                    temporary,
-                    fallback_duration=asset.duration_seconds,
+        try:
+            if asset.media_type == "image":
+                _atomic_image_write(
+                    target,
+                    lambda temporary: _render_image_thumbnail(source, temporary),
                 )
+            elif asset.media_type == "video":
+                detected_audio = False
 
-            _atomic_image_write(target, render)
-            video_has_audio = has_audio
-        else:
-            try:
-                with av.open(str(source)) as container:
-                    video_has_audio = bool(list(container.streams.audio))
-            except Exception:
-                video_has_audio = False
+                def render(temporary: Path) -> None:
+                    nonlocal detected_audio
+                    detected_audio = _render_video_thumbnail_strip(
+                        source,
+                        temporary,
+                        fallback_duration=asset.duration_seconds,
+                    )
+
+                _atomic_image_write(target, render)
+                video_has_audio = detected_audio
+        except Exception as exc:
+            errors.append(f"Miniatura: {exc}")
+
+    if asset.media_type == "video" and _valid_cached_file(thumbnail):
+        try:
+            with av.open(str(source)) as container:
+                video_has_audio = bool(list(container.streams.audio))
+        except Exception as exc:
+            errors.append(f"Pista de audio: {exc}")
 
     if waveform and video_has_audio and not _valid_cached_file(waveform):
-        _atomic_image_write(
-            Path(waveform),
-            lambda temporary: render_audio_waveform(
-                source,
-                temporary,
-                width=WAVEFORM_WIDTH,
-                height=WAVEFORM_HEIGHT,
-            ),
-        )
-    elif waveform and asset.media_type == "audio" and not _valid_cached_file(waveform):
-        _atomic_image_write(
-            Path(waveform),
-            lambda temporary: render_audio_waveform(
-                source,
-                temporary,
-                width=WAVEFORM_WIDTH,
-                height=WAVEFORM_HEIGHT,
-            ),
-        )
+        try:
+            _atomic_image_write(
+                Path(waveform),
+                lambda temporary: render_audio_waveform(
+                    source,
+                    temporary,
+                    width=WAVEFORM_WIDTH,
+                    height=WAVEFORM_HEIGHT,
+                ),
+            )
+        except Exception as exc:
+            errors.append(f"Forma de onda: {exc}")
 
-    return paths
+    return AssetPreviewPaths(
+        paths.fingerprint,
+        thumbnail if _valid_cached_file(thumbnail) else "",
+        waveform if _valid_cached_file(waveform) else "",
+        "; ".join(errors),
+    )
 
 
 class _AssetPreviewSignals(QObject):
@@ -272,6 +273,7 @@ class TimelineAssetPreviewTask(QRunnable):
             result = prepare_asset_preview(self.asset, self.cache_directory)
             thumbnail = result.thumbnail_path
             waveform = result.waveform_path
+            error = result.error
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
         self.signals.completed.emit(
