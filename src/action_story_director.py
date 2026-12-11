@@ -164,7 +164,7 @@ _VALID_DIRECTIONS = {
 def _is_measurable_action(profile: Mapping[str, Any] | None) -> bool:
     if not isinstance(profile, Mapping):
         return False
-    if str(profile.get("action", "")).strip() in {"", "unclassified"}:
+    if str(profile.get("action") or "").strip() in {"", "unclassified"}:
         return False
     return _finite(profile.get("confidence")) >= 0.42
 
@@ -188,8 +188,8 @@ def compare_action_story_progression(
     if not _is_measurable_action(previous) or not _is_measurable_action(following):
         return _progression_result("not_measurable", None, "neutral_transition")
     confidence = min(_finite(previous.get("confidence")), _finite(following.get("confidence")))
-    previous_category = str(previous.get("subject_category", "")).casefold()
-    following_category = str(following.get("subject_category", "")).casefold()
+    previous_category = str(previous.get("subject_category") or "").casefold()
+    following_category = str(following.get("subject_category") or "").casefold()
     if not previous_category or previous_category != following_category:
         return _progression_result("subject_change", None, "establish_new_subject")
 
