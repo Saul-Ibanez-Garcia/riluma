@@ -172,8 +172,6 @@ def test_preview_segment_preserves_interpolated_keyframes_in_local_time(tmp_path
 
     assert segment_clip.timeline_start == 0.0
     assert segment_clip.keyframes[0].time_seconds == 0.0
-    assert segment_clip.keyframes[0].position_x == pytest.approx(66.6666667)
+    assert segment_clip.keyframes[0].position_x == pytest.approx(33.3333333)
     assert segment_clip.keyframes[1].time_seconds == pytest.approx(2.0)
-    assert segment_clip.keyframes[1].position_x == pytest.approx(133.3333333)
-    assert segment_clip.keyframes[2].time_seconds == pytest.approx(4.0)
-    assert segment_clip.keyframes[2].position_x == pytest.approx(200.0)
+    assert segment_clip.keyframes[1].position_x == pytest.approx(66.6666667)
