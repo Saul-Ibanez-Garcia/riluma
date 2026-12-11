@@ -152,8 +152,10 @@ class TimelineCanvas(QWidget):
         """Puntos de referencia: cero, cabezal y extremos de otros clips."""
         candidates = {0.0, self._playhead_seconds}
         for track in self._document.tracks:
+            if track.hidden:
+                continue
             for clip in track.clips:
-                if clip.clip_id == clip_id:
+                if clip.clip_id == clip_id or not clip.enabled:
                     continue
                 candidates.add(clip.timeline_start)
                 candidates.add(clip.timeline_end)
@@ -239,6 +241,19 @@ class TimelineCanvas(QWidget):
                     asset.duration_seconds - clip.source_end
                 ) / clip.playback_rate
             snapped_delta = min(maximum, max(minimum, snapped_delta))
+
+        if guide is not None:
+            if self._drag_mode == "move":
+                anchors = (clip.timeline_start, clip.timeline_end)
+            elif self._drag_mode == "trim_left":
+                anchors = (clip.timeline_start,)
+            else:
+                anchors = (clip.timeline_end,)
+            if not any(
+                math.isclose(anchor + snapped_delta, guide, abs_tol=1e-6)
+                for anchor in anchors
+            ):
+                guide = None
 
         self._drag_delta_seconds = snapped_delta
         self._snap_guide_seconds = (
@@ -369,9 +384,10 @@ class TimelineCanvas(QWidget):
                 if self._drag_mode == "move":
                     preview.translate(delta_pixels, top - preview.top())
                 elif self._drag_mode == "trim_left":
+                    original_width = preview.width()
                     preview.setLeft(preview.left() + delta_pixels)
                     preview.setTop(top)
-                    preview.setWidth(max(5.0, preview.width() - delta_pixels))
+                    preview.setWidth(max(5.0, original_width - delta_pixels))
                 elif self._drag_mode == "trim_right":
                     preview.setTop(top)
                     preview.setWidth(max(5.0, preview.width() + delta_pixels))
