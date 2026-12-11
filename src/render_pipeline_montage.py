@@ -214,6 +214,15 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
         )
         montage_plan = decisions["montage_plan"]
         automatic_plan["clips"] = decisions["clip_effects"]
+        accepted_ids = set(decisions["accepted_proposal_ids"])
+        rejected_ids = set(decisions["rejected_proposal_ids"])
+        for proposal in coverage_summary.get("proposals", []):
+            proposal_id = str(proposal.get("proposal_id", ""))
+            proposal["decision"] = (
+                "accepted" if proposal_id in accepted_ids
+                else "rejected" if proposal_id in rejected_ids
+                else "dismissed"
+            )
         coverage_summary["review_status"] = decisions["decision_status"]
         coverage_summary["accepted_proposal_count"] = decisions["accepted_count"]
         coverage_summary["accepted_scene_count"] = len(set(decisions["accepted_scene_indices"]))
@@ -229,7 +238,7 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
     coverage_summary["review_status"] = review_status
     safe_proposal_fields = {
         "scene_index", "story_role", "current_scale", "proposed_scale",
-        "rank_score", "review_required", "automatic_replacement", "explanation",
+        "rank_score", "review_required", "automatic_replacement", "explanation", "decision",
     }
     coverage_summary["proposals"] = [
         {
