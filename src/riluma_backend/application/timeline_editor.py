@@ -43,6 +43,41 @@ class TimelineEditor:
             raise TimelineEditError(f"Ya existe el medio '{asset.asset_id}'.")
         self._commit(replace(self._document, assets=(*self._document.assets, asset)))
 
+    def update_text_asset(
+        self,
+        asset_id: str,
+        *,
+        text_content: str | None = None,
+        font_family: str | None = None,
+        font_size: int | None = None,
+        font_color: str | None = None,
+        outline_color: str | None = None,
+        outline_width: float | None = None,
+        background_color: str | None = None,
+    ) -> TimelineAsset:
+        """Actualiza un título/subtítulo y registra el cambio en undo/redo."""
+        current = self._asset(asset_id)
+        if current.media_type != "text":
+            raise TimelineEditError("El medio seleccionado no es un clip de texto.")
+        changes = {
+            key: value for key, value in {
+                "text_content": text_content,
+                "font_family": font_family,
+                "font_size": font_size,
+                "font_color": font_color,
+                "outline_color": outline_color,
+                "outline_width": outline_width,
+                "background_color": background_color,
+            }.items() if value is not None
+        }
+        try:
+            updated = replace(current, **changes)
+            assets = tuple(updated if item.asset_id == asset_id else item for item in self._document.assets)
+            self._commit(replace(self._document, assets=assets))
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
     def add_track(
         self, name: str, kind: str, *, track_id: str | None = None,
     ) -> TimelineTrack:
@@ -66,6 +101,8 @@ class TimelineEditor:
         playback_rate: float = 1.0,
         clip_id: str | None = None,
         label: str = "",
+        position_x: float = 0.0,
+        position_y: float = 0.0,
     ) -> TimelineClip:
         track = self._track(track_id)
         self._require_unlocked(track)
@@ -81,6 +118,8 @@ class TimelineEditor:
             source_end=source_end,
             playback_rate=playback_rate,
             label=label,
+            position_x=position_x,
+            position_y=position_y,
         )
         updated_track = replace(track, clips=(*track.clips, clip))
         self._replace_track(updated_track)
