@@ -118,7 +118,7 @@ create_icon 512 icon_512x512.png
 create_icon 1024 icon_512x512@2x.png
 iconutil -c icns "$ICONSET" -o "$ICON_FILE"
 
-say "Compilando Riluma $VERSION para $architecture…"
+say "Compilando Riluma ${VERSION} para ${architecture}…"
 cd "$PROJECT_ROOT"
 python3 build.py --icon "$ICON_FILE" "$@"
 
