@@ -329,6 +329,10 @@ class TransformHandlesOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setToolTip(
+            "Arrastra dentro del marco para mover. Usa las esquinas para escalar "
+            "y el control superior para rotar."
+        )
         self.hide()
 
     @staticmethod
@@ -816,8 +820,8 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(self.reset_transform_button)
 
         help_text = QLabel(
-            "Los ajustes son no destructivos y se conservan en el proyecto. "
-            "Se aplican al monitor compuesto y a la exportación."
+            "Arrastra el marco del monitor para mover, escalar o rotar. "
+            "Los ajustes son no destructivos y se conservan en el proyecto."
         )
         help_text.setObjectName("muted")
         help_text.setWordWrap(True)
