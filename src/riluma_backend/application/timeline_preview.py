@@ -157,17 +157,34 @@ def build_preview_segment_document(
             if overlap_end - overlap_start <= 1e-9:
                 continue
 
-            source_start = clip.source_start + (
-                overlap_start - clip.timeline_start
-            ) * clip.playback_rate
-            source_end = clip.source_start + (
-                overlap_end - clip.timeline_start
-            ) * clip.playback_rate
+            clip_offset_start = overlap_start - clip.timeline_start
+            clip_offset_end = overlap_end - clip.timeline_start
+            source_start = clip.source_start + clip_offset_start * clip.playback_rate
+            source_end = clip.source_start + clip_offset_end * clip.playback_rate
+            segment_keyframes = clip.keyframes
+            if clip.keyframes:
+                start_transform = replace(
+                    clip.transform_at(clip_offset_start),
+                    time_seconds=0.0,
+                )
+                segment_keyframes = (
+                    start_transform,
+                    *(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - clip_offset_start,
+                        )
+                        for frame in clip.keyframes
+                        if clip_offset_start + 1e-6 < frame.time_seconds
+                        <= clip_offset_end + 1e-6
+                    ),
+                )
             sliced_clips.append(replace(
                 clip,
                 timeline_start=overlap_start - start,
                 source_start=source_start,
                 source_end=source_end,
+                keyframes=segment_keyframes,
             ))
             used_asset_ids.add(clip.asset_id)
 
