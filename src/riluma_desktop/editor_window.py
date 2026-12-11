@@ -1336,7 +1336,13 @@ class RilumaEditorWindow(QMainWindow):
             )
             return
         if self._preview_path or self._preview_mode:
+            was_previewing_composite = self._preview_mode
             self._clear_preview_cache()
+            if was_previewing_composite:
+                self.preview_placeholder.setText(
+                    "El montaje cambió. Genera una nueva previsualización para ver todas las pistas."
+                )
+                self.preview_stack.setCurrentWidget(self.preview_placeholder)
             self.statusBar().showMessage(
                 "Previsualización desactualizada. Actualízala para ver los cambios.",
                 4500,
