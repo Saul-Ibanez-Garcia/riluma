@@ -169,6 +169,41 @@ class TimelineEditor:
         self._replace_clip(track, updated_clip)
         return updated_clip
 
+    def set_clip_transform(
+        self,
+        clip_id: str,
+        *,
+        position_x: float | None = None,
+        position_y: float | None = None,
+        scale_x: float | None = None,
+        scale_y: float | None = None,
+        rotation_degrees: float | None = None,
+        opacity: float | None = None,
+    ) -> TimelineClip:
+        """Actualiza la transformación visual de un clip con historial reversible."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        changes = {
+            key: value
+            for key, value in {
+                "position_x": position_x,
+                "position_y": position_y,
+                "scale_x": scale_x,
+                "scale_y": scale_y,
+                "rotation_degrees": rotation_degrees,
+                "opacity": opacity,
+            }.items()
+            if value is not None
+        }
+        if not changes:
+            return clip
+        try:
+            updated_clip = replace(clip, **changes)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return updated_clip
+
     def remove_clip(self, clip_id: str) -> None:
         track, _clip = self._find_clip(clip_id)
         self._require_unlocked(track)
