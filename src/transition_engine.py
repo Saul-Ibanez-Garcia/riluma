@@ -932,9 +932,13 @@ def _build_transition_record(
     return transition, transition_center
 
 
-def _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks=None):
+def _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks=None, action_sequence=None):
     clips = []
     subject_tracks = list(subject_tracks or [])
+    sequence_scenes = (
+        list(action_sequence.get("scene_annotations", []))
+        if isinstance(action_sequence, dict) else []
+    )
     color_grades = build_color_match_grades(descriptors)
     for index, (item, descriptor) in enumerate(zip(montage_plan, descriptors)):
         incoming = transitions[index - 1] if index > 0 else None
@@ -967,6 +971,8 @@ def _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks=N
             end_y = float(end.get("focus_y", mean_y))
             focus_source = "visual_saliency"
         subject_track = subject_tracks[index] if index < len(subject_tracks) else None
+        sequence_scene = sequence_scenes[index] if index < len(sequence_scenes) else {}
+        sequence_scene = sequence_scene if isinstance(sequence_scene, dict) else {}
         story_role = str(item.get("story_role", "unknown")) if isinstance(item, dict) else "unknown"
         action_boundary = incoming if isinstance(incoming, dict) else outgoing
         action_story = (
@@ -1004,6 +1010,14 @@ def _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks=N
             "action_progression": str(action_boundary.get("action_progression", "not_measurable")) if action_boundary else "not_measurable",
             "visual_continuation": str(action_boundary.get("visual_continuation", "neutral_transition")) if action_boundary else "neutral_transition",
             "action_review_recommended": bool(action_boundary.get("action_review_recommended", False)) if action_boundary else False,
+            "sequence_subject_id": sequence_scene.get("sequence_subject_id"),
+            "subject_match_status": str(sequence_scene.get("subject_match_status", "not_measurable")),
+            "subject_appearance_index": int(sequence_scene.get("subject_appearance_index", 0) or 0),
+            "perspective_transition": str(sequence_scene.get("perspective_transition", "not_measurable")),
+            "perspective_guidance": str(sequence_scene.get("perspective_guidance", "neutral_perspective")),
+            "sequence_action_progression": str(sequence_scene.get("sequence_action_progression", "not_measurable")),
+            "sequence_visual_guidance": str(sequence_scene.get("sequence_visual_guidance", "neutral_transition")),
+            "sequence_review_recommended": bool(sequence_scene.get("review_recommended", False)),
             "focus_keyframes": (
                 [dict(point) for point in subject_track.get("keyframes", [])
                  if isinstance(point, dict) and "time" in point and "x" in point and "y" in point]
@@ -1086,16 +1100,23 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
     )
 
 
-def _annotate_action_continuity(transitions, subject_tracks, log=None, montage_plan=None):
-    """Añade evidencia de continuidad de movimiento y suaviza cortes bruscos."""
+def _annotate_action_continuity(
+    transitions, subject_tracks, log=None, montage_plan=None, action_sequence=None,
+):
+    """Combina comparación entre planos con relaciones observadas en toda la secuencia."""
     try:
         from action_story_director import (
             compare_action_continuity,
             compare_action_story_progression,
+            _progression_result,
         )
     except ImportError:
         return transitions
     montage_plan = list(montage_plan or [])
+    sequence_boundaries = (
+        list(action_sequence.get("boundaries", []))
+        if isinstance(action_sequence, dict) else []
+    )
     for index, transition in enumerate(transitions):
         left = subject_tracks[index] if index < len(subject_tracks) else None
         right = subject_tracks[index + 1] if index + 1 < len(subject_tracks) else None
@@ -1108,8 +1129,24 @@ def _annotate_action_continuity(transitions, subject_tracks, log=None, montage_p
         if isinstance(right_action, dict):
             right_action = {**right_action, "story_role": right_role}
 
+        sequence_boundary = (
+            sequence_boundaries[index]
+            if index < len(sequence_boundaries) and isinstance(sequence_boundaries[index], dict)
+            else {}
+        )
+        subject_relation = str(sequence_boundary.get("subject_relation", "not_measurable"))
         continuity = compare_action_continuity(left_action, right_action)
-        progression = compare_action_story_progression(left_action, right_action)
+        if subject_relation == "different_appearance_candidate":
+            progression = _progression_result(
+                "subject_change", None, "establish_new_subject",
+            )
+        elif subject_relation == "same_appearance_candidate" or action_sequence is None:
+            progression = compare_action_story_progression(left_action, right_action)
+        else:
+            progression = _progression_result(
+                "not_measurable", None, "neutral_transition",
+            )
+
         transition["action_continuity"] = continuity.get("status", "not_measurable")
         transition["action_continuity_score"] = continuity.get("score")
         transition["action_progression"] = progression["status"]
@@ -1117,6 +1154,19 @@ def _annotate_action_continuity(transitions, subject_tracks, log=None, montage_p
         transition["visual_continuation"] = progression["visual_continuation"]
         transition["action_review_recommended"] = progression["review_recommended"]
         transition["story_role_transition"] = f"{left_role}_to_{right_role}"
+        transition["sequence_appearance_relation"] = subject_relation
+        transition["sequence_perspective_transition"] = str(
+            sequence_boundary.get("perspective_transition", "not_measurable")
+        )
+        transition["sequence_perspective_guidance"] = str(
+            sequence_boundary.get("perspective_guidance", "neutral_perspective")
+        )
+        transition["sequence_action_progression"] = str(
+            sequence_boundary.get("sequence_action_progression", "not_measurable")
+        )
+        transition["sequence_review_recommended"] = bool(
+            sequence_boundary.get("review_recommended", False)
+        )
 
         if continuity.get("status") == "matching_direction":
             transition["reason"] = str(transition.get("reason", "")) + "; movimiento compatible entre tomas"
@@ -1126,12 +1176,15 @@ def _annotate_action_continuity(transitions, subject_tracks, log=None, montage_p
             transition["reason"] = str(transition.get("reason", "")) + "; efecto contenido por cambio de dirección"
 
         _apply_visual_continuation_guidance(transition, progression, right_role)
-        if progression["review_recommended"]:
-            transition["reason"] = str(transition.get("reason", "")) + "; revisar correspondencia entre acción y narración"
-        if log and progression["status"] != "not_measurable":
+        if progression["review_recommended"] or transition["sequence_review_recommended"]:
+            transition["reason"] = str(transition.get("reason", "")) + "; revisar continuidad de acción o perspectiva"
+        if log and (
+            progression["status"] != "not_measurable" or subject_relation != "not_measurable"
+        ):
             log(
                 f"Action & Story Director: corte {index + 1}, "
-                f"{progression['status']} · {progression['visual_continuation']}."
+                f"{progression['status']} · sujeto {subject_relation} · "
+                f"perspectiva {transition['sequence_perspective_transition']}."
             )
     return transitions
 
@@ -1146,8 +1199,11 @@ def plan_automatic_transitions(
     """Crea un plan distinto para cada corte y movimientos de cámara por clip."""
     narration = analyze_narration(narration_words, duration)
     if not montage_plan:
-        return {"transitions": [], "clips": [], "narration": narration, "music_beats": [],
-                "music_rhythm": summarize_music_rhythm([])}
+        return {
+            "transitions": [], "clips": [], "narration": narration, "music_beats": [],
+            "music_rhythm": summarize_music_rhythm([]),
+            "action_sequence": {"status": "not_available", "scene_count": 0},
+        }
 
     ffmpeg = find_ffmpeg()
     beats = list(music_beats) if music_beats is not None else analyze_music_beats(
@@ -1196,8 +1252,14 @@ def plan_automatic_transitions(
             subject_tracks = track_montage_subjects(
                 tracking_plan, log, cancel_event, model_dir=subject_model_path, ffmpeg=ffmpeg,
             )
-    _annotate_action_continuity(transitions, subject_tracks, log, montage_plan)
-    clips = _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks)
+    from action_story_director import analyze_action_story_sequence
+    action_sequence = analyze_action_story_sequence(subject_tracks, montage_plan)
+    _annotate_action_continuity(
+        transitions, subject_tracks, log, montage_plan, action_sequence,
+    )
+    clips = _build_clip_effects(
+        montage_plan, descriptors, transitions, subject_tracks, action_sequence,
+    )
     counts = _log_transition_summary(transitions, log)
     composed = sum(1 for clip in clips if clip.get("composition", {}).get("shot_scale"))
     action_measured = sum(1 for clip in clips if clip.get("action_story", {}).get("action") not in (None, "unclassified"))
@@ -1222,6 +1284,7 @@ def plan_automatic_transitions(
         "music_rhythm": summarize_music_rhythm(beats, duration),
         "counts": counts,
         "subject_tracks": subject_tracks,
+        "action_sequence": action_sequence,
     }
 
 def _transition_reason(effect_type: str, speech: dict[str, Any], beat: dict[str, Any], similarity: float, motion: float) -> str:
