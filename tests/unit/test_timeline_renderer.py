@@ -152,18 +152,23 @@ def test_rejects_empty_timeline_and_unsupported_subtitle_track(tmp_path: Path):
             TimelineDocument.empty("Empty"), tmp_path / "empty.mp4", ffmpeg_path="ffmpeg",
         )
 
-    source = tmp_path / "subtitle.png"
-    source.write_bytes(b"media")
-    asset = TimelineAsset("text-image", str(source), "image", 4.0)
+    video_source = tmp_path / "video.png"
+    subtitle_source = tmp_path / "subtitle.txt"
+    video_source.write_bytes(b"media")
+    subtitle_source.write_text("Subtítulo", encoding="utf-8")
+    video_asset = TimelineAsset("image", str(video_source), "image", 4.0)
+    subtitle_asset = TimelineAsset("text", str(subtitle_source), "text", 4.0)
     video = TimelineTrack(
         "video-1", "Vídeo 1", "video", 0,
-        clips=(TimelineClip("visual", "text-image", "video-1", 0, 0, 4),),
+        clips=(TimelineClip("visual", "image", "video-1", 0, 0, 4),),
     )
     subtitle = TimelineTrack(
         "subtitle-1", "Subtítulos", "subtitle", 1,
-        clips=(TimelineClip("subtitle-clip", "text-image", "subtitle-1", 0, 0, 2),),
+        clips=(TimelineClip("subtitle-clip", "text", "subtitle-1", 0, 0, 2),),
     )
-    document = TimelineDocument("Subtitle", assets=(asset,), tracks=(video, subtitle))
+    document = TimelineDocument(
+        "Subtitle", assets=(video_asset, subtitle_asset), tracks=(video, subtitle),
+    )
 
     with pytest.raises(TimelineRenderError, match="subtítulos"):
         build_timeline_render_command(
