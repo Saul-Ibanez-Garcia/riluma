@@ -194,6 +194,12 @@ def _candidate_proposal(
     candidate_category = str(candidate_track.get("label", "")).casefold()
     if not selected_category or selected_category != candidate_category:
         return None
+    appearance_confidence = min(
+        _finite(selected_track.get("appearance_confidence")),
+        _finite(candidate_track.get("appearance_confidence")),
+    )
+    if appearance_confidence < 0.48:
+        return None
     appearance_similarity = _appearance_similarity(selected_track, candidate_track)
     if appearance_similarity is None or appearance_similarity < MINIMUM_APPEARANCE_SIMILARITY:
         return None
