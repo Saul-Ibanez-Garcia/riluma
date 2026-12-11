@@ -201,14 +201,14 @@ class TimelineTrack:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineTrack":
         raw_clips = value.get("clips", [])
-        if not isinstance(raw_clips, (list, tuple)):
+        if not isinstance(raw_clips, (list, tuple)) or any(not isinstance(item, Mapping) for item in raw_clips):
             raise ValueError("La lista de clips de una pista no es válida.")
         return cls(
             track_id=value.get("track_id", ""),
             name=value.get("name", ""),
             kind=value.get("kind", "video"),
             order=value.get("order", 0),
-            clips=tuple(TimelineClip.from_mapping(item) for item in raw_clips if isinstance(item, Mapping)),
+            clips=tuple(TimelineClip.from_mapping(item) for item in raw_clips),
             muted=value.get("muted", False),
             hidden=value.get("hidden", False),
             locked=value.get("locked", False),
@@ -271,7 +271,9 @@ class TimelineDocument:
                     raise ValueError(f"El clip '{clip.clip_id}' referencia un medio inexistente.")
                 if asset.duration_seconds is not None and clip.source_end > asset.duration_seconds + 1e-6:
                     raise ValueError(f"El clip '{clip.clip_id}' excede la duración de su medio.")
-        version = int(self.schema_version)
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError("La versión de línea de tiempo no es compatible.")
+        version = self.schema_version
         if version != 1:
             raise ValueError("La versión de línea de tiempo no es compatible.")
         object.__setattr__(self, "name", name)
@@ -309,15 +311,20 @@ class TimelineDocument:
         if value.get("format") != "riluma-timeline":
             raise ValueError("El archivo no tiene el formato de línea de tiempo de Riluma.")
         raw_assets, raw_tracks = value.get("assets", []), value.get("tracks", [])
-        if not isinstance(raw_assets, (list, tuple)) or not isinstance(raw_tracks, (list, tuple)):
+        if (
+            not isinstance(raw_assets, (list, tuple))
+            or not isinstance(raw_tracks, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_assets)
+            or any(not isinstance(item, Mapping) for item in raw_tracks)
+        ):
             raise ValueError("La biblioteca o las pistas de la línea de tiempo no son válidas.")
         return cls(
             name=value.get("name", "Proyecto"),
             width=value.get("width", 1920),
             height=value.get("height", 1080),
             frame_rate=value.get("frame_rate", 30.0),
-            assets=tuple(TimelineAsset.from_mapping(item) for item in raw_assets if isinstance(item, Mapping)),
-            tracks=tuple(TimelineTrack.from_mapping(item) for item in raw_tracks if isinstance(item, Mapping)),
+            assets=tuple(TimelineAsset.from_mapping(item) for item in raw_assets),
+            tracks=tuple(TimelineTrack.from_mapping(item) for item in raw_tracks),
             schema_version=value.get("schema_version", 1),
         )
 
