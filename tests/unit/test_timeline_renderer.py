@@ -210,3 +210,91 @@ def test_atempo_splits_filter_for_supported_ffmpeg_ranges():
     assert _atempo_filters(4.0) == ["atempo=2", "atempo=2"]
     assert _atempo_filters(0.25) == ["atempo=0.5", "atempo=0.5"]
     assert _atempo_filters(1.5) == ["atempo=1.5"]
+
+
+
+def make_still_document(tmp_path: Path) -> TimelineDocument:
+    source = tmp_path / "still.png"
+    source.write_bytes(b"image")
+    asset = TimelineAsset("still", str(source), "image", 2.0)
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(TimelineClip("still-clip", "still", "video-1", 0.0, 0.0, 2.0),),
+    )
+    return TimelineDocument(
+        "Still", width=128, height=72, frame_rate=12.0,
+        assets=(asset,), tracks=(track,),
+    )
+
+
+def test_render_publishes_only_a_verified_completed_mp4(tmp_path: Path, monkeypatch):
+    from riluma_backend.application import timeline_renderer
+
+    document = make_still_document(tmp_path)
+    output = tmp_path / "result.mp4"
+    progress = []
+
+    monkeypatch.setattr(timeline_renderer, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(
+        timeline_renderer, "run",
+        lambda command, _log, **_kwargs: Path(command[-1]).write_bytes(b"complete"),
+    )
+    monkeypatch.setattr(
+        timeline_renderer, "probe_media",
+        lambda _path, _stream: (2.0, {"video"}),
+    )
+
+    rendered = timeline_renderer.render_timeline_document(
+        document, output, progress_callback=lambda value, message: progress.append(value),
+    )
+
+    assert rendered == output.resolve()
+    assert output.read_bytes() == b"complete"
+    assert progress[-1] == 100
+    assert not list(tmp_path.glob(".result.*.tmp.mp4"))
+
+
+def test_failed_render_preserves_existing_destination_and_removes_temporary(
+    tmp_path: Path, monkeypatch,
+):
+    from riluma_backend.application import timeline_renderer
+
+    document = make_still_document(tmp_path)
+    output = tmp_path / "result.mp4"
+    output.write_bytes(b"previous export")
+
+    def fail_after_partial_output(command, _log, **_kwargs):
+        Path(command[-1]).write_bytes(b"partial")
+        raise RuntimeError("FFmpeg error")
+
+    monkeypatch.setattr(timeline_renderer, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(timeline_renderer, "run", fail_after_partial_output)
+
+    with pytest.raises(RuntimeError, match="FFmpeg error"):
+        timeline_renderer.render_timeline_document(document, output)
+
+    assert output.read_bytes() == b"previous export"
+    assert not list(tmp_path.glob(".result.*.tmp.mp4"))
+
+
+def test_render_rejects_missing_audio_stream_before_publishing(tmp_path: Path, monkeypatch):
+    from riluma_backend.application import timeline_renderer
+
+    document = make_document(tmp_path)
+    output = tmp_path / "result.mp4"
+
+    monkeypatch.setattr(timeline_renderer, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(
+        timeline_renderer, "run",
+        lambda command, _log, **_kwargs: Path(command[-1]).write_bytes(b"video only"),
+    )
+    monkeypatch.setattr(
+        timeline_renderer, "probe_media",
+        lambda _path, _stream: (document.duration, {"video"}),
+    )
+
+    with pytest.raises(TimelineRenderError, match="pista de audio esperada"):
+        timeline_renderer.render_timeline_document(document, output)
+
+    assert not output.exists()
+    assert not list(tmp_path.glob(".result.*.tmp.mp4"))
