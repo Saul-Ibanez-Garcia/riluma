@@ -1195,8 +1195,11 @@ def plan_automatic_transitions(
     """Crea un plan distinto para cada corte y movimientos de cámara por clip."""
     narration = analyze_narration(narration_words, duration)
     if not montage_plan:
-        return {"transitions": [], "clips": [], "narration": narration, "music_beats": [],
-                "music_rhythm": summarize_music_rhythm([])}
+        return {
+            "transitions": [], "clips": [], "narration": narration, "music_beats": [],
+            "music_rhythm": summarize_music_rhythm([]),
+            "action_sequence": {"status": "not_available", "scene_count": 0},
+        }
 
     ffmpeg = find_ffmpeg()
     beats = list(music_beats) if music_beats is not None else analyze_music_beats(
