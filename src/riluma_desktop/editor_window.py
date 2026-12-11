@@ -422,12 +422,6 @@ class TimelineCanvas(QWidget):
         self._snap_guide_seconds = None
         self.clip_selected.emit(clip.clip_id)
         self.update()
-        self.transform_preview_changed.emit(
-            self._clip_id,
-            self._values["position_x"], self._values["position_y"],
-            self._values["scale_x"], self._values["scale_y"],
-            self._values["rotation_degrees"],
-        )
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -461,6 +455,7 @@ class TimelineCanvas(QWidget):
         elif mode == "trim_right":
             source_end = max(clip.source_start + 0.05, clip.source_end + delta * clip.playback_rate)
             self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
+        self.update()
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
