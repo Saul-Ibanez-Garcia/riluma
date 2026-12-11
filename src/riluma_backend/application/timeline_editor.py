@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
 from uuid import uuid4
 
 from ..domain.timeline_models import (
@@ -113,7 +112,10 @@ class TimelineEditor:
         """Ajusta los límites de fuente y desplaza el inicio según los fotogramas retirados."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
-        new_start, new_end = float(source_start), float(source_end)
+        try:
+            new_start, new_end = float(source_start), float(source_end)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("Los límites del recorte no son numéricos.") from exc
         if new_start < 0 or new_end <= new_start:
             raise TimelineEditError("Los límites del recorte no son válidos.")
         asset = self._asset(clip.asset_id)
