@@ -1496,53 +1496,77 @@ class RilumaEditorWindow(QMainWindow):
     def _refresh_transform_inspector(self) -> None:
         if not hasattr(self, "transform_clip_label"):
             return
-        track, clip = self._find_clip(self._selected_clip_id)
+
+        active_clip_id = (
+            self._playing_clip_id
+            if self._playing_clip_id and not self._preview_mode
+            else self._selected_clip_id
+        )
+        track, clip = self._find_clip(active_clip_id)
         asset = None
         if clip is not None:
             asset = next(
                 (item for item in self._editor.document.assets if item.asset_id == clip.asset_id),
                 None,
             )
-        can_transform = (
+        has_visual_clip = (
             clip is not None
             and track is not None
             and track.kind in ("video", "overlay")
-            and not track.locked
             and asset is not None
             and asset.media_type in ("video", "image")
         )
+        can_transform = has_visual_clip and not track.locked
+        source_is_visible = (
+            has_visual_clip
+            and not self._preview_mode
+            and self._monitor_asset_id == asset.asset_id
+        )
+
         self.transform_clip_label.setText(
-            Path(asset.path).name if can_transform
+            Path(asset.path).name if has_visual_clip
             else "Selecciona un clip de vídeo o imagen"
         )
-        if not can_transform:
+        for spin in self._transform_spins:
+            spin.setEnabled(can_transform)
+        self.reset_transform_button.setEnabled(can_transform)
+        self.keyframe_button.setEnabled(can_transform)
+        self.remove_keyframe_button.setEnabled(can_transform)
+
+        if not has_visual_clip:
             self.transform_overlay.set_state(
                 "", None,
                 self._editor.document.width,
                 self._editor.document.height,
                 enabled=False,
             )
-        for spin in self._transform_spins:
-            spin.setEnabled(can_transform)
-        self.reset_transform_button.setEnabled(can_transform)
-        self.keyframe_button.setEnabled(can_transform)
-        self.remove_keyframe_button.setEnabled(can_transform)
-        if not can_transform:
             self.keyframe_interpolation_combo.setEnabled(False)
             self.keyframe_count_label.setText("Sin animación")
+            if not self._preview_mode and self._monitor_source_type:
+                self._reset_monitor_visual_transform()
             return
 
         local_time = self._clip_local_time(clip)
         transform = clip.transform_at(local_time)
+        if source_is_visible and not self.transform_overlay.is_dragging:
+            self._apply_monitor_visual_values(
+                position_x=transform.position_x,
+                position_y=transform.position_y,
+                scale_x=transform.scale_x,
+                scale_y=transform.scale_y,
+                rotation_degrees=transform.rotation_degrees,
+                opacity=transform.opacity,
+            )
         self.transform_overlay.set_state(
             clip.clip_id,
             transform,
             self._editor.document.width,
             self._editor.document.height,
-            asset.width,
-            asset.height,
-            enabled=can_transform,
+            asset.width or self._monitor_source_width,
+            asset.height or self._monitor_source_height,
+            enabled=bool(can_transform and source_is_visible),
         )
+
         values = (
             transform.position_x,
             transform.position_y,
@@ -1568,7 +1592,7 @@ class RilumaEditorWindow(QMainWindow):
         self.keyframe_button.setText(
             "◇ Actualizar fotograma" if keyframe_exists else "◇ Añadir fotograma"
         )
-        self.remove_keyframe_button.setEnabled(keyframe_exists)
+        self.remove_keyframe_button.setEnabled(can_transform and keyframe_exists)
         self.keyframe_interpolation_combo.blockSignals(True)
         interpolation_index = self.keyframe_interpolation_combo.findData(
             current_keyframe.interpolation if current_keyframe else "linear"
@@ -1576,12 +1600,10 @@ class RilumaEditorWindow(QMainWindow):
         self.keyframe_interpolation_combo.setCurrentIndex(
             max(0, interpolation_index)
         )
-        self.keyframe_interpolation_combo.setEnabled(keyframe_exists)
-        self.keyframe_interpolation_combo.blockSignals(False)
-        self.keyframe_count_label.setText(
-            f"{len(clip.keyframes)} fotograma(s) clave · "
-            f"{self._format_time(local_time)}"
+        self.keyframe_interpolation_combo.setEnabled(
+            can_transform and keyframe_exists
         )
+        self.keyframe_interpolation_combo.blockSignals(False)
 
     def _clip_local_time(self, clip: TimelineClip) -> float:
         elapsed = min(
@@ -1754,11 +1776,9 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._refresh_timeline()
         self.statusBar().showMessage(
-            "Transformación aplicada. Actualizando el monitor compuesto…",
-            5000,
+            "Transformación confirmada. El monitor sigue mostrando el clip en vivo.",
+            4000,
         )
-        if self.player is not None and self.video_widget is not None:
-            self._prepare_timeline_preview()
 
     def _reset_selected_clip_transform(self) -> None:
         if self._selected_clip() is None:
