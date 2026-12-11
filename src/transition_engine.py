@@ -1041,7 +1041,7 @@ def _log_transition_summary(transitions, log):
     return counts
 
 
-def _apply_visual_continuation_guidance(transition, progression):
+def _apply_visual_continuation_guidance(transition, progression, following_role="unknown"):
     """Adapta efectos llamativos a la continuidad de acción medida."""
     status = str(progression.get("status", "not_measurable"))
     aggressive = {"flash_cut", "glitch", "speed_ramp", "whip_pan"}
@@ -1052,6 +1052,10 @@ def _apply_visual_continuation_guidance(transition, progression):
         "action_begins": 0.58,
     }
     limit = intensity_limits.get(status)
+    payoff_roles = {"payoff", "closing", "call_to_action"}
+    if status == "action_continues" and following_role in payoff_roles:
+        limit = min(limit or 1.0, 0.48)
+        progression["visual_continuation"] = "settle_for_story_payoff"
     if limit is not None and effect_type in aggressive:
         spec = _TRANSITIONS["jump_cut"]
         transition["type"] = "jump_cut"
@@ -1110,7 +1114,7 @@ def _annotate_action_continuity(transitions, subject_tracks, log=None, montage_p
                 transition["intensity"] = min(0.56, float(transition.get("intensity", 0.56)))
             transition["reason"] = str(transition.get("reason", "")) + "; efecto contenido por cambio de dirección"
 
-        _apply_visual_continuation_guidance(transition, progression)
+        _apply_visual_continuation_guidance(transition, progression, right_role)
         if progression["review_recommended"]:
             transition["reason"] = str(transition.get("reason", "")) + "; revisar correspondencia entre acción y narración"
         if log and progression["status"] != "not_measurable":
