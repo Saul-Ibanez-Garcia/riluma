@@ -33,6 +33,12 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
     monkeypatch.setattr(render_pipeline_montage, "align_montage_cuts_to_audio", lambda *_a, **_k: {})
     monkeypatch.setattr(render_pipeline_montage, "plan_automatic_transitions", lambda *_a, **_k: {
         "transitions": transitions, "clips": [], "counts": {"fade": 2},
+        "action_sequence": {
+            "status": "measured", "scene_count": 1,
+            "sequence_subject_count": 1, "recurring_subject_count": 0,
+            "shot_scale_distribution": {"medium": 1},
+            "scene_annotations": [{"sequence_subject_id": "sequence-subject-1"}],
+        },
     })
     settings = {"auto_transitions": True}
     result = render_pipeline_montage.prepare_montage(
@@ -43,6 +49,8 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
     assert summary["status"] == "measured"
     assert summary["measured_boundary_count"] == 2
     assert summary["direction_change_count"] == 1
+    assert settings["_riluma_action_sequence"]["status"] == "measured"
+    assert settings["_riluma_action_sequence"]["sequence_subject_count"] == 1
     assert summary["action_progression_count"] == 2
     assert summary["action_progression_counts"]["action_continues"] == 1
     assert summary["visual_continuation_guidance_counts"]["carry_motion_direction"] == 1
