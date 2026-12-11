@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
+
+from riluma_backend.domain.timeline_models import TimelineDocument
 
 PROJECT_FILE_NAME = "Proyecto.riluma.json"
 
@@ -40,6 +42,7 @@ class LoadedProject:
     name_from_file: str
     project_id: str = ""
     document_revision: int = 1
+    timeline: dict[str, Any] = field(default_factory=dict)
 
     def resolve_path(self, value: Any) -> str:
         if not isinstance(value, str) or not value:
@@ -287,6 +290,30 @@ class ProjectService:
             "clip_trims": trims,
             "options": dict(state.get("options", {})),
         }
+        raw_timeline = state.get("timeline")
+        if raw_timeline is not None:
+            timeline_payload = (
+                raw_timeline.to_payload()
+                if callable(getattr(raw_timeline, "to_payload", None))
+                else dict(raw_timeline) if isinstance(raw_timeline, Mapping) else None
+            )
+            if timeline_payload is None:
+                raise ValueError("El documento de línea de tiempo no es válido.")
+            timeline_assets = timeline_payload.get("assets", [])
+            if not isinstance(timeline_assets, list):
+                raise ValueError("La biblioteca de medios de la línea de tiempo no es válida.")
+            serialized_assets = []
+            for item in timeline_assets:
+                if not isinstance(item, Mapping):
+                    raise ValueError("La biblioteca contiene un medio no válido.")
+                asset = dict(item)
+                asset_path = Path(str(asset.get("path", "") or "")).expanduser()
+                if asset_path and not asset_path.is_absolute() and base is not None:
+                    asset_path = base / asset_path
+                asset["path"] = serialize_path(asset_path)
+                serialized_assets.append(asset)
+            timeline_payload["assets"] = serialized_assets
+            payload["timeline"] = timeline_payload
         for metadata_key in ("project_id", "document_revision", "created_at", "updated_at"):
             if metadata_key in state:
                 payload[metadata_key] = state[metadata_key]
@@ -328,6 +355,14 @@ class ProjectService:
         is_autosave, incoming_dir, project_name, name_from_file = _resolve_project_identity(
             data, source, base_dir, current_project_dir, current_project_name
         )
+        raw_timeline = data.get("timeline")
+        timeline = (
+            TimelineDocument.empty(project_name).to_payload()
+            if raw_timeline is None
+            else TimelineDocument.from_payload(raw_timeline).to_payload()
+        )
+        for asset in timeline["assets"]:
+            asset["path"] = _resolve_stored_path(asset["path"], base_dir, relative_paths)
         return LoadedProject(
             path=source,
             data=data,
@@ -343,6 +378,7 @@ class ProjectService:
             name_from_file=name_from_file,
             project_id=str(data.get("project_id", "")),
             document_revision=max(1, int(data.get("document_revision", 1) or 1)),
+            timeline=timeline,
         )
 
     @staticmethod
