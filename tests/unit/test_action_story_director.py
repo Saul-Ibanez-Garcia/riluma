@@ -217,3 +217,159 @@ def test_action_story_progression_does_not_infer_missing_action_labels() -> None
 
     assert result["status"] == "not_measurable"
     assert result["score"] is None
+
+
+def _sequence_signature(weights: tuple[float, float] = (1.0, 0.0)) -> list[float]:
+    values = [0.0] * 16
+    for offset in (0, 8, 12):
+        values[offset] = weights[0]
+        values[offset + 1] = weights[1]
+    return values
+
+
+def _sequence_track(
+    signature: list[float] | None,
+    *,
+    label: str = "person",
+    action: str = "moving_horizontally",
+    direction: str = "right",
+    shot_scale: str = "medium",
+    lead_room: str = "right",
+) -> dict:
+    return {
+        "label": label,
+        "confidence": 0.9,
+        "appearance_signature": signature or [],
+        "appearance_confidence": 0.9 if signature else 0.0,
+        "action_story": {
+            "action": action,
+            "direction": direction,
+            "confidence": 0.9,
+            "alignment": "supported",
+            "subject_category": label,
+        },
+        "composition": {
+            "shot_scale": shot_scale,
+            "lead_room": lead_room,
+        },
+    }
+
+
+def test_sequence_analysis_links_returning_subject_across_intercut_scenes() -> None:
+    from action_story_director import analyze_action_story_sequence
+
+    actor_first = _sequence_track(_sequence_signature((1.0, 0.0)), shot_scale="wide")
+    cutaway = _sequence_track(
+        _sequence_signature((0.0, 1.0)), label="car",
+        action="stationary", direction="center", shot_scale="detail",
+    )
+    actor_return = _sequence_track(
+        _sequence_signature((0.92, 0.08)), shot_scale="medium",
+    )
+    actor_close = _sequence_track(
+        _sequence_signature((0.90, 0.10)), shot_scale="close",
+    )
+    actor_final = _sequence_track(
+        _sequence_signature((0.91, 0.09)), shot_scale="close",
+    )
+    actor_last = _sequence_track(
+        _sequence_signature((0.89, 0.11)), shot_scale="close",
+    )
+
+    result = analyze_action_story_sequence(
+        [actor_first, cutaway, actor_return, actor_close, actor_final, actor_last],
+        [{"story_role": "development"}] * 6,
+    )
+    annotations = result["scene_annotations"]
+
+    assert result["status"] == "measured"
+    assert annotations[0]["sequence_subject_id"] == annotations[2]["sequence_subject_id"]
+    assert annotations[2]["subject_match_status"] == "matched"
+    assert annotations[2]["perspective_transition"] == "progressive_tightening"
+    assert annotations[2]["sequence_action_progression"] == "action_continues"
+    assert annotations[5]["perspective_guidance"] == "vary_subject_scale_if_coverage_allows"
+    assert result["recurring_subject_candidate_count"] == 1
+    assert result["subject_reappearance_count"] == 1
+    assert result["same_appearance_candidate_boundary_count"] == 3
+    assert result["different_appearance_candidate_boundary_count"] == 2
+    assert result["perspective_change_count"] == 2
+    assert result["repeated_scale_warning_count"] == 1
+    assert result["sequence_action_progression_counts"]["action_continues"] >= 1
+
+
+def test_sequence_analysis_does_not_force_ambiguous_appearance_matches() -> None:
+    from action_story_director import analyze_action_story_sequence
+
+    first = _sequence_track(_sequence_signature((0.95, 0.05)))
+    second = _sequence_track(_sequence_signature((0.80, 0.20)))
+    ambiguous = _sequence_track(_sequence_signature((0.875, 0.125)))
+
+    result = analyze_action_story_sequence(
+        [first, second, ambiguous],
+        [{}, {}, {}],
+        appearance_threshold=0.90,
+        ambiguity_margin=0.07,
+    )
+
+    assert result["scene_annotations"][2]["subject_match_status"] == "ambiguous"
+    assert result["scene_annotations"][2]["sequence_subject_id"] is None
+    assert result["different_appearance_candidate_boundary_count"] == 1
+    assert result["unmeasurable_subject_boundary_count"] == 1
+
+
+def test_sequence_analysis_requires_visual_signature_before_linking_subjects() -> None:
+    from action_story_director import analyze_action_story_sequence
+
+    result = analyze_action_story_sequence(
+        [
+            _sequence_track(None),
+            _sequence_track(None),
+        ],
+        [{}, {}],
+    )
+
+    assert result["status"] == "not_available"
+    assert result["sequence_subject_candidate_count"] == 0
+    assert result["same_appearance_candidate_boundary_count"] == 0
+    assert result["unmeasurable_subject_boundary_count"] == 1
+
+
+def test_sequence_analysis_reports_lead_room_conflicts_without_reordering() -> None:
+    from action_story_director import analyze_action_story_sequence
+
+    result = analyze_action_story_sequence(
+        [
+            _sequence_track(_sequence_signature(), lead_room="left"),
+            _sequence_track(_sequence_signature((0.93, 0.07)), lead_room="left"),
+        ],
+        [{}, {}],
+    )
+
+    assert result["lead_room_conflict_count"] == 2
+    assert result["scene_annotations"][0]["perspective_guidance"] == "review_lead_room_alignment"
+    assert result["scene_annotations"][0]["review_recommended"] is True
+    assert result["scene_annotations"][1]["review_recommended"] is True
+    assert result["sequence_review_recommended_count"] >= 1
+
+
+def test_sequence_summary_does_not_expose_signatures_paths_or_narration() -> None:
+    from action_story_director import analyze_action_story_sequence
+
+    result = analyze_action_story_sequence(
+        [
+            _sequence_track(_sequence_signature()),
+            _sequence_track(_sequence_signature((0.92, 0.08))),
+        ],
+        [
+            {"path": "/private/source-one.mp4", "semantic_text": "private narration"},
+            {"path": "/private/source-two.mp4", "semantic_text": "private narration"},
+        ],
+    )
+
+    serialized = str({
+        key: value for key, value in result.items()
+        if key not in {"scene_annotations", "boundaries"}
+    })
+    assert "/private" not in serialized
+    assert "private narration" not in serialized
+    assert "appearance_signature" not in serialized
