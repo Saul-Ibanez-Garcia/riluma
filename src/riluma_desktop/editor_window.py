@@ -1,0 +1,987 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Espacio de edición multipista de Riluma inspirado en editores de vídeo de escritorio."""
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+from PySide6.QtCore import QPoint, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+    QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+)
+
+try:
+    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+    from PySide6.QtMultimediaWidgets import QVideoWidget
+except ImportError:  # La instalación mínima todavía puede abrir el editor.
+    QAudioOutput = None
+    QMediaPlayer = None
+    QVideoWidget = None
+
+from media_metadata_service import MediaMetadataService
+from media_runtime import find_ffmpeg, probe_media
+from project_service import ProjectService
+from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
+from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+)
+
+
+EDITOR_STYLESHEET = """
+QMainWindow, QWidget {
+    background: #f4f6f7;
+    color: #252a30;
+    font-family: "Inter", "Segoe UI", sans-serif;
+    font-size: 13px;
+}
+QFrame#topBar, QFrame#assetPanel, QFrame#timelinePanel {
+    background: #ffffff;
+    border: 0;
+}
+QFrame#topBar { border-bottom: 1px solid #e3e8eb; }
+QFrame#assetPanel { border-right: 1px solid #e3e8eb; }
+QFrame#timelinePanel { border-top: 1px solid #e3e8eb; }
+QLabel#brand { font-size: 20px; font-weight: 800; color: #242a30; }
+QLabel#projectName { font-size: 13px; font-weight: 650; color: #353c43; }
+QLabel#sectionTitle { font-size: 15px; font-weight: 700; color: #252a30; }
+QLabel#muted { color: #77818a; }
+QLabel#viewer { background: #20252a; color: #c6cdd2; border: 1px solid #dce2e5; }
+QPushButton {
+    background: #ffffff;
+    border: 1px solid #dfe5e8;
+    border-radius: 7px;
+    padding: 7px 11px;
+    color: #30383e;
+    font-weight: 600;
+}
+QPushButton:hover { background: #f0fbfc; border-color: #77d5dc; }
+QPushButton:pressed { background: #ddf5f6; }
+QPushButton:disabled { color: #aeb7bd; background: #f4f6f7; border-color: #e7ecee; }
+QPushButton#primaryButton {
+    background: #111518; color: #ffffff; border: 1px solid #111518;
+    padding-left: 18px; padding-right: 18px;
+}
+QPushButton#primaryButton:hover { background: #2e373b; }
+QPushButton#accentButton {
+    background: #e7f9fa; color: #0c9da8; border: 1px solid #c6eff1;
+}
+QPushButton#accentButton:hover { background: #d6f4f6; }
+QToolButton {
+    background: transparent; border: 0; border-radius: 8px;
+    padding: 7px 4px; color: #606a71; font-weight: 550;
+}
+QToolButton:hover { background: #f1f6f7; color: #139eaa; }
+QToolButton:checked { background: #e5f8f9; color: #0b9eaa; }
+QListWidget {
+    background: #ffffff; border: 1px solid #e5eaed; border-radius: 8px;
+    outline: 0; padding: 4px;
+}
+QListWidget::item { padding: 10px 8px; border-radius: 6px; }
+QListWidget::item:selected { background: #e4f7f8; color: #176b72; }
+QListWidget::item:hover:!selected { background: #f5f9fa; }
+QSlider::groove:horizontal { height: 4px; background: #e0e7e9; border-radius: 2px; }
+QSlider::handle:horizontal {
+    width: 12px; margin: -5px 0; border-radius: 6px;
+    background: #20b8c2; border: 1px solid #ffffff;
+}
+QScrollArea { border: 0; background: transparent; }
+QStatusBar { background: #ffffff; border-top: 1px solid #e5eaed; color: #748089; }
+"""
+
+
+class TimelineCanvas(QWidget):
+    """Vista de pistas, clips, regla temporal y cabezal de reproducción."""
+
+    clip_selected = Signal(str)
+    playhead_changed = Signal(float)
+    clip_move_requested = Signal(str, float, str)
+    clip_trim_requested = Signal(str, float, float)
+
+    RULER_HEIGHT = 34
+    TRACK_HEIGHT = 58
+    LABEL_WIDTH = 118
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._document = TimelineDocument.empty()
+        self._selected_clip_id = ""
+        self._playhead_seconds = 0.0
+        self._pixels_per_second = 30.0
+        self._clip_rects: dict[str, tuple[QRectF, TimelineClip]] = {}
+        self._drag_clip: TimelineClip | None = None
+        self._drag_mode = ""
+        self._drag_origin = QPoint()
+        self.setMouseTracking(True)
+        self.setMinimumHeight(self.RULER_HEIGHT + 2 * self.TRACK_HEIGHT)
+
+    @property
+    def pixels_per_second(self) -> float:
+        return self._pixels_per_second
+
+    def set_state(
+        self,
+        document: TimelineDocument,
+        selected_clip_id: str = "",
+        playhead_seconds: float = 0.0,
+        pixels_per_second: float | None = None,
+    ) -> None:
+        self._document = document
+        self._selected_clip_id = str(selected_clip_id or "")
+        self._playhead_seconds = max(0.0, float(playhead_seconds))
+        if pixels_per_second is not None:
+            self._pixels_per_second = max(8.0, min(150.0, float(pixels_per_second)))
+        track_count = max(2, len(document.tracks))
+        duration = max(45.0, document.duration + 12.0)
+        width = self.LABEL_WIDTH + int(duration * self._pixels_per_second)
+        self.setMinimumSize(min(160000, max(900, width)), self.RULER_HEIGHT + track_count * self.TRACK_HEIGHT + 8)
+        self.updateGeometry()
+        self.update()
+
+    def _track_at(self, y: int) -> TimelineTrack | None:
+        row = (y - self.RULER_HEIGHT) // self.TRACK_HEIGHT
+        tracks = sorted(self._document.tracks, key=lambda item: item.order)
+        return tracks[row] if 0 <= row < len(tracks) else None
+
+    def _clip_at(self, point: QPoint) -> tuple[TimelineClip, QRectF] | None:
+        for rectangle, clip in reversed(tuple(self._clip_rects.values())):
+            if rectangle.contains(point):
+                return clip, rectangle
+        return None
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#f8fafb"))
+        painter.fillRect(QRectF(0, 0, self.width(), self.RULER_HEIGHT), QColor("#ffffff"))
+        painter.fillRect(QRectF(0, self.RULER_HEIGHT, self.LABEL_WIDTH, self.height()), QColor("#f4f6f7"))
+        self._clip_rects.clear()
+
+        tick_step = 5 if self._pixels_per_second <= 42 else 2
+        visible_seconds = max(45.0, (self.width() - self.LABEL_WIDTH) / self._pixels_per_second)
+        painter.setPen(QPen(QColor("#e7ecee"), 1))
+        for second in range(0, int(visible_seconds) + tick_step, tick_step):
+            x = self.LABEL_WIDTH + second * self._pixels_per_second
+            painter.drawLine(int(x), self.RULER_HEIGHT, int(x), self.height())
+            painter.setPen(QColor("#8b969d"))
+            painter.drawText(int(x + 4), 22, f"{second // 60:02d}:{second % 60:02d}")
+            painter.setPen(QPen(QColor("#e7ecee"), 1))
+
+        tracks = sorted(self._document.tracks, key=lambda item: item.order)
+        for row, track in enumerate(tracks):
+            top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT
+            painter.fillRect(
+                QRectF(self.LABEL_WIDTH, top, self.width() - self.LABEL_WIDTH, self.TRACK_HEIGHT),
+                QColor("#ffffff" if row % 2 == 0 else "#fbfcfc"),
+            )
+            painter.setPen(QPen(QColor("#e8edef"), 1))
+            painter.drawLine(0, top + self.TRACK_HEIGHT, self.width(), top + self.TRACK_HEIGHT)
+            painter.setPen(QColor("#3b444a"))
+            painter.drawText(12, top + 24, track.name)
+            state = "Bloqueada" if track.locked else ("Silenciada" if track.muted else track.kind.upper())
+            painter.setPen(QColor("#9aa4aa"))
+            painter.drawText(12, top + 43, state)
+
+            for clip in track.clips:
+                left = self.LABEL_WIDTH + clip.timeline_start * self._pixels_per_second
+                width = max(5.0, clip.duration * self._pixels_per_second)
+                rectangle = QRectF(left, top + 7, width, self.TRACK_HEIGHT - 14)
+                self._clip_rects[clip.clip_id] = (rectangle, clip)
+                asset = next((item for item in self._document.assets if item.asset_id == clip.asset_id), None)
+                kind = asset.media_type if asset else track.kind
+                fill = QColor("#82c5e8") if kind in ("video", "image") else QColor("#7ed9cc")
+                if clip.clip_id == self._selected_clip_id:
+                    painter.setPen(QPen(QColor("#079ca8"), 2))
+                    painter.setBrush(fill.lighter(108))
+                else:
+                    painter.setPen(QPen(fill.darker(112), 1))
+                    painter.setBrush(fill)
+                painter.drawRoundedRect(rectangle, 6, 6)
+                label = clip.label or (Path(asset.path).name if asset else "Clip")
+                painter.setPen(QColor("#17353b"))
+                painter.drawText(
+                    rectangle.adjusted(8, 0, -5, 0),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    label,
+                )
+
+        playhead_x = self.LABEL_WIDTH + self._playhead_seconds * self._pixels_per_second
+        painter.setPen(QPen(QColor("#111518"), 2))
+        painter.drawLine(int(playhead_x), 0, int(playhead_x), self.height())
+        painter.setBrush(QColor("#ffffff"))
+        painter.setPen(QPen(QColor("#111518"), 2))
+        painter.drawRoundedRect(QRectF(playhead_x - 5, 2, 10, 17), 4, 4)
+        painter.end()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        point = event.position().toPoint()
+        if point.y() <= self.RULER_HEIGHT and point.x() >= self.LABEL_WIDTH:
+            seconds = max(0.0, (point.x() - self.LABEL_WIDTH) / self._pixels_per_second)
+            self.playhead_changed.emit(seconds)
+            return
+        found = self._clip_at(point)
+        if found is None:
+            return
+        clip, rectangle = found
+        self._drag_clip = clip
+        self._drag_origin = point
+        edge_size = min(9.0, rectangle.width() / 4.0)
+        offset = point.x() - rectangle.left()
+        self._drag_mode = (
+            "trim_left" if offset <= edge_size
+            else "trim_right" if rectangle.right() - point.x() <= edge_size
+            else "move"
+        )
+        self.clip_selected.emit(clip.clip_id)
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() != Qt.MouseButton.LeftButton or self._drag_clip is None:
+            return
+        clip = self._drag_clip
+        delta = (event.position().x() - self._drag_origin.x()) / self._pixels_per_second
+        target_track = self._track_at(int(event.position().y()))
+        mode = self._drag_mode
+        self._drag_clip = None
+        self._drag_mode = ""
+        if abs(delta) < 0.025 and mode == "move":
+            return
+        if mode == "move":
+            start = max(0.0, clip.timeline_start + delta)
+            track_id = target_track.track_id if target_track else clip.track_id
+            self.clip_move_requested.emit(clip.clip_id, start, track_id)
+        elif mode == "trim_left":
+            source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
+            self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
+        elif mode == "trim_right":
+            source_end = max(clip.source_start + 0.05, clip.source_end + delta * clip.playback_rate)
+            self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._drag_clip is not None:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        found = self._clip_at(event.position().toPoint())
+        if found is None:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        clip, rectangle = found
+        offset = event.position().x() - rectangle.left()
+        edge_size = min(9.0, rectangle.width() / 4.0)
+        if offset <= edge_size or rectangle.right() - event.position().x() <= edge_size:
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+
+class RilumaEditorWindow(QMainWindow):
+    """Interfaz principal del editor: medios, monitor y línea de tiempo."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} · Editor")
+        self.resize(1540, 940)
+        self.setMinimumSize(1120, 720)
+        self.setStyleSheet(EDITOR_STYLESHEET)
+        self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
+        self._project_service = ProjectService(Path.home() / "Riluma")
+        self._project_path: Path | None = None
+        self._selected_asset_id = ""
+        self._selected_clip_id = ""
+        self._playhead_seconds = 0.0
+        self._active_filter = "all"
+        self._generator_window = None
+        self._metadata_service = MediaMetadataService()
+        self._build_ui()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Listo · importa vídeos, imágenes o audio para comenzar")
+
+    @property
+    def timeline_document(self) -> TimelineDocument:
+        return self._editor.document
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.setCentralWidget(central)
+
+        top = QFrame()
+        top.setObjectName("topBar")
+        top.setFixedHeight(58)
+        top_layout = QHBoxLayout(top)
+        top_layout.setContentsMargins(18, 7, 18, 7)
+        brand = QLabel("RILUMA")
+        brand.setObjectName("brand")
+        top_layout.addWidget(brand)
+        self.project_label = QLabel("Proyecto sin título")
+        self.project_label.setObjectName("projectName")
+        top_layout.addSpacing(22)
+        top_layout.addWidget(self.project_label)
+        top_layout.addStretch(1)
+
+        self.undo_button = QPushButton("↶  Deshacer")
+        self.undo_button.clicked.connect(self._undo)
+        top_layout.addWidget(self.undo_button)
+        self.redo_button = QPushButton("↷  Rehacer")
+        self.redo_button.clicked.connect(self._redo)
+        top_layout.addWidget(self.redo_button)
+        self.ai_button = QPushButton("✦  Generador IA")
+        self.ai_button.setObjectName("accentButton")
+        self.ai_button.clicked.connect(self._open_ai_generator)
+        top_layout.addWidget(self.ai_button)
+        self.export_button = QPushButton("Exportar")
+        self.export_button.setObjectName("primaryButton")
+        self.export_button.clicked.connect(self._export_timeline)
+        top_layout.addWidget(self.export_button)
+        root.addWidget(top)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        root.addLayout(body, 1)
+        body.addWidget(self._build_tool_rail())
+        body.addWidget(self._build_asset_panel())
+
+        workspace = QSplitter(Qt.Orientation.Vertical)
+        workspace.setChildrenCollapsible(False)
+        workspace.addWidget(self._build_viewer_panel())
+        workspace.addWidget(self._build_timeline_panel())
+        workspace.setStretchFactor(0, 4)
+        workspace.setStretchFactor(1, 2)
+        workspace.setSizes([580, 310])
+        body.addWidget(workspace, 1)
+
+        self.setCentralWidget(central)
+        self._create_shortcuts()
+
+    def _build_tool_rail(self) -> QWidget:
+        rail = QFrame()
+        rail.setFixedWidth(76)
+        rail.setStyleSheet("QFrame { background:#ffffff; border-right:1px solid #e3e8eb; }")
+        layout = QVBoxLayout(rail)
+        layout.setContentsMargins(7, 10, 7, 10)
+        layout.setSpacing(5)
+        tools = [
+            ("▦", "Multimedia", True),
+            ("♫", "Audio", True),
+            ("T", "Texto", False),
+            ("▤", "Subtítulos", False),
+            ("✧", "Efectos", False),
+            ("⋈", "Transiciones", False),
+            ("◈", "Filtros", False),
+        ]
+        self.tool_buttons: list[QToolButton] = []
+        for index, (symbol, label, enabled) in enumerate(tools):
+            button = QToolButton()
+            button.setText(f"{symbol}\n{label}")
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button.setCheckable(True)
+            button.setChecked(index == 0)
+            button.setEnabled(enabled)
+            button.setToolTip(label if enabled else f"{label}: en desarrollo")
+            if enabled:
+                button.clicked.connect(lambda _checked=False, name=label: self._select_tool(name))
+            layout.addWidget(button)
+            self.tool_buttons.append(button)
+        layout.addStretch(1)
+        return rail
+
+    def _build_asset_panel(self) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("assetPanel")
+        panel.setFixedWidth(294)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(15, 14, 15, 14)
+        layout.setSpacing(10)
+
+        heading = QLabel("Multimedia")
+        heading.setObjectName("sectionTitle")
+        layout.addWidget(heading)
+        self.import_button = QPushButton("＋  Importar medios")
+        self.import_button.setObjectName("accentButton")
+        self.import_button.clicked.connect(self._import_media_dialog)
+        layout.addWidget(self.import_button)
+
+        filter_row = QHBoxLayout()
+        self.all_media_button = QPushButton("Todo")
+        self.all_media_button.clicked.connect(lambda: self._set_media_filter("all"))
+        self.video_media_button = QPushButton("Vídeo")
+        self.video_media_button.clicked.connect(lambda: self._set_media_filter("video"))
+        self.audio_media_button = QPushButton("Audio")
+        self.audio_media_button.clicked.connect(lambda: self._set_media_filter("audio"))
+        for button in (self.all_media_button, self.video_media_button, self.audio_media_button):
+            filter_row.addWidget(button)
+        layout.addLayout(filter_row)
+
+        self.media_list = QListWidget()
+        self.media_list.setAlternatingRowColors(False)
+        self.media_list.itemClicked.connect(self._asset_selected)
+        self.media_list.itemDoubleClicked.connect(lambda _item: self._insert_selected_asset())
+        layout.addWidget(self.media_list, 1)
+
+        self.insert_button = QPushButton("Añadir a la línea de tiempo")
+        self.insert_button.setEnabled(False)
+        self.insert_button.clicked.connect(self._insert_selected_asset)
+        layout.addWidget(self.insert_button)
+        helper = QLabel("Doble clic en un medio para insertarlo en el cursor.")
+        helper.setObjectName("muted")
+        helper.setWordWrap(True)
+        layout.addWidget(helper)
+        return panel
+
+    def _build_viewer_panel(self) -> QWidget:
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(14, 12, 14, 8)
+        layout.setSpacing(8)
+
+        viewer_host = QFrame()
+        viewer_host.setStyleSheet("QFrame { background:#e9eef0; border:0; border-radius:8px; }")
+        viewer_layout = QVBoxLayout(viewer_host)
+        viewer_layout.setContentsMargins(16, 16, 16, 16)
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.setMinimumSize(420, 240)
+        self.preview_placeholder = QLabel("Añade un vídeo o selecciona un clip para previsualizarlo")
+        self.preview_placeholder.setObjectName("viewer")
+        self.preview_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_placeholder.setWordWrap(True)
+        self.preview_stack.addWidget(self.preview_placeholder)
+        self.image_preview = QLabel()
+        self.image_preview.setObjectName("viewer")
+        self.image_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_preview.setScaledContents(False)
+        self.preview_stack.addWidget(self.image_preview)
+        self.video_widget = None
+        self.player = None
+        if QMediaPlayer is not None and QAudioOutput is not None and QVideoWidget is not None:
+            self.video_widget = QVideoWidget()
+            self.video_widget.setStyleSheet("background:#15191c; border:0;")
+            self.preview_stack.addWidget(self.video_widget)
+            self.player = QMediaPlayer(self)
+            self.audio_output = QAudioOutput(self)
+            self.player.setAudioOutput(self.audio_output)
+            self.player.setVideoOutput(self.video_widget)
+            self.player.positionChanged.connect(self._on_player_position)
+            self.player.mediaStatusChanged.connect(self._on_media_status)
+            self.player.errorOccurred.connect(self._on_player_error)
+        else:
+            self.audio_output = None
+            self.preview_placeholder.setText(
+                "La reproducción requiere instalar PySide6-Addons.\n"
+                "Los clips y la línea de tiempo siguen disponibles."
+            )
+        viewer_layout.addWidget(self.preview_stack, 1)
+        layout.addWidget(viewer_host, 1)
+
+        controls = QHBoxLayout()
+        self.play_button = QPushButton("▶")
+        self.play_button.setFixedWidth(48)
+        self.play_button.clicked.connect(self._toggle_playback)
+        controls.addStretch(1)
+        controls.addWidget(self.play_button)
+        self.time_label = QLabel("00:00:00  /  00:00:00")
+        self.time_label.setObjectName("projectName")
+        controls.addWidget(self.time_label)
+        controls.addStretch(1)
+        self.preview_note = QLabel("Monitor de clip")
+        self.preview_note.setObjectName("muted")
+        controls.addWidget(self.preview_note)
+        layout.addLayout(controls)
+        return panel
+
+    def _build_timeline_panel(self) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("timelinePanel")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(12, 9, 12, 10)
+        layout.setSpacing(7)
+
+        toolbar = QHBoxLayout()
+        title = QLabel("Línea de tiempo")
+        title.setObjectName("sectionTitle")
+        toolbar.addWidget(title)
+        toolbar.addSpacing(12)
+        self.split_button = QPushButton("✂  Dividir")
+        self.split_button.clicked.connect(self._split_selected_clip)
+        toolbar.addWidget(self.split_button)
+        self.remove_button = QPushButton("Eliminar")
+        self.remove_button.clicked.connect(self._remove_selected_clip)
+        toolbar.addWidget(self.remove_button)
+        self.add_video_track_button = QPushButton("+ Vídeo")
+        self.add_video_track_button.clicked.connect(lambda: self._add_track("video"))
+        toolbar.addWidget(self.add_video_track_button)
+        self.add_audio_track_button = QPushButton("+ Audio")
+        self.add_audio_track_button.clicked.connect(lambda: self._add_track("audio"))
+        toolbar.addWidget(self.add_audio_track_button)
+        toolbar.addStretch(1)
+        toolbar.addWidget(QLabel("Zoom"))
+        self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.zoom_slider.setRange(10, 120)
+        self.zoom_slider.setValue(30)
+        self.zoom_slider.setFixedWidth(125)
+        self.zoom_slider.valueChanged.connect(self._zoom_changed)
+        toolbar.addWidget(self.zoom_slider)
+        layout.addLayout(toolbar)
+
+        self.timeline = TimelineCanvas()
+        self.timeline.clip_selected.connect(self._select_clip)
+        self.timeline.playhead_changed.connect(self._seek_timeline)
+        self.timeline.clip_move_requested.connect(self._move_clip)
+        self.timeline.clip_trim_requested.connect(self._trim_clip)
+        self.timeline_scroll = QScrollArea()
+        self.timeline_scroll.setWidgetResizable(False)
+        self.timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.timeline_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.timeline_scroll.setWidget(self.timeline)
+        layout.addWidget(self.timeline_scroll, 1)
+        return panel
+
+    def _create_shortcuts(self) -> None:
+        actions = (
+            ("Ctrl+O", self._open_project),
+            ("Ctrl+S", self._save_project),
+            ("Ctrl+Z", self._undo),
+            ("Ctrl+Shift+Z", self._redo),
+            ("Delete", self._remove_selected_clip),
+            ("S", self._split_selected_clip),
+            ("Space", self._toggle_playback),
+        )
+        for sequence, callback in actions:
+            action = QAction(self)
+            action.setShortcut(QKeySequence(sequence))
+            action.triggered.connect(callback)
+            self.addAction(action)
+
+    def _select_tool(self, name: str) -> None:
+        for button in self.tool_buttons:
+            button.setChecked(button.text().endswith(name))
+        self._set_media_filter("audio" if name == "Audio" else "all")
+
+    def _set_media_filter(self, selected_filter: str) -> None:
+        self._active_filter = selected_filter
+        self._refresh_asset_list()
+
+    def _import_media_dialog(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Importar medios", str(Path.home()),
+            "Medios compatibles (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mpeg *.mpg "
+            "*.png *.jpg *.jpeg *.webp *.bmp *.mp3 *.wav *.m4a *.aac *.ogg *.flac *.opus);;"
+            "Todos los archivos (*)",
+        )
+        added = 0
+        failures: list[str] = []
+        for raw_path in paths:
+            try:
+                added += int(self._register_asset(Path(raw_path)))
+            except (OSError, RuntimeError, ValueError) as exc:
+                failures.append(f"{Path(raw_path).name}: {exc}")
+        self._refresh_asset_list()
+        self._refresh_timeline()
+        if failures:
+            QMessageBox.warning(self, "Algunos medios no se importaron", "\n".join(failures[:8]))
+        self.statusBar().showMessage(f"{added} medio(s) importado(s)", 5000)
+
+    def _register_asset(self, path: Path) -> bool:
+        source = path.expanduser().resolve(strict=True)
+        if not source.is_file():
+            raise FileNotFoundError(f"No existe el archivo: {source}")
+        if any(Path(asset.path).resolve(strict=False) == source for asset in self._editor.document.assets):
+            return False
+        extension = source.suffix.lower()
+        if extension in IMAGE_EXTS:
+            media_type = "image"
+            duration = 5.0
+            width = height = 0
+        elif extension in VIDEO_EXTS:
+            media_type = "video"
+            duration, _streams = probe_media(source, "video")
+            width = height = 0
+        elif extension in AUDIO_EXTS:
+            media_type = "audio"
+            duration, _streams = probe_media(source, "audio")
+            width = height = 0
+        else:
+            raise ValueError("Formato de medio no compatible.")
+        asset = TimelineAsset(
+            asset_id=str(uuid4()), path=str(source), media_type=media_type,
+            duration_seconds=float(duration), width=width, height=height,
+        )
+        self._editor.add_asset(asset)
+        return True
+
+    def _refresh_asset_list(self) -> None:
+        selected_id = self._selected_asset_id
+        self.media_list.blockSignals(True)
+        self.media_list.clear()
+        for asset in self._editor.document.assets:
+            if self._active_filter == "audio" and asset.media_type != "audio":
+                continue
+            if self._active_filter == "video" and asset.media_type not in ("video", "image"):
+                continue
+            icon = {"video": "▣", "image": "▧", "audio": "♫", "text": "T"}.get(asset.media_type, "•")
+            duration = asset.duration_seconds or 0.0
+            item = QListWidgetItem(f"{icon}  {Path(asset.path).name}\n      {duration:.1f} s")
+            item.setData(Qt.ItemDataRole.UserRole, asset.asset_id)
+            item.setToolTip(asset.path)
+            self.media_list.addItem(item)
+            if asset.asset_id == selected_id:
+                self.media_list.setCurrentItem(item)
+        self.media_list.blockSignals(False)
+        self.insert_button.setEnabled(bool(self._selected_asset_id))
+
+    def _asset_selected(self, item: QListWidgetItem) -> None:
+        asset_id = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        self._selected_asset_id = asset_id
+        asset = next((item for item in self._editor.document.assets if item.asset_id == asset_id), None)
+        self.insert_button.setEnabled(asset is not None)
+        if asset is not None:
+            self._show_asset_preview(asset)
+
+    def _show_asset_preview(self, asset: TimelineAsset) -> None:
+        if asset.media_type == "image":
+            pixmap = QPixmap(asset.path)
+            if pixmap.isNull():
+                self.preview_placeholder.setText("No se pudo cargar la imagen.")
+                self.preview_stack.setCurrentWidget(self.preview_placeholder)
+            else:
+                self.image_preview.setPixmap(
+                    pixmap.scaled(
+                        self.preview_stack.size(),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                self.preview_stack.setCurrentWidget(self.image_preview)
+        elif self.player is not None:
+            self.player.stop()
+            self.player.setSource(QUrl.fromLocalFile(asset.path))
+            self.player.setPosition(0)
+            self.preview_stack.setCurrentWidget(self.video_widget)
+        else:
+            self.preview_placeholder.setText(Path(asset.path).name)
+            self.preview_stack.setCurrentWidget(self.preview_placeholder)
+        self.preview_note.setText(Path(asset.path).name)
+
+    def _insert_selected_asset(self) -> None:
+        asset = next(
+            (item for item in self._editor.document.assets if item.asset_id == self._selected_asset_id),
+            None,
+        )
+        if asset is None:
+            return
+        kind = "audio" if asset.media_type == "audio" else "video"
+        tracks = sorted(
+            (track for track in self._editor.document.tracks if track.kind == kind),
+            key=lambda item: item.order,
+        )
+        if not tracks:
+            track = self._add_track(kind)
+        else:
+            track = tracks[0]
+        start = max(0.0, self._playhead_seconds)
+        try:
+            clip = self._editor.insert_clip(
+                track.track_id, asset.asset_id, start, 0.0,
+                float(asset.duration_seconds or 5.0), label=Path(asset.path).name,
+            )
+        except (ValueError, TimelineEditError) as exc:
+            QMessageBox.warning(self, "No se pudo insertar el medio", str(exc))
+            return
+        self._selected_clip_id = clip.clip_id
+        self._show_asset_preview(asset)
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"Insertado: {Path(asset.path).name}", 3500)
+
+    def _add_track(self, kind: str) -> TimelineTrack:
+        count = sum(track.kind == kind for track in self._editor.document.tracks) + 1
+        label = "Vídeo" if kind == "video" else "Audio"
+        track = self._editor.add_track(f"{label} {count}", kind)
+        self._refresh_timeline()
+        return track
+
+    def _find_clip(self, clip_id: str) -> tuple[TimelineTrack, TimelineClip] | tuple[None, None]:
+        for track in self._editor.document.tracks:
+            for clip in track.clips:
+                if clip.clip_id == clip_id:
+                    return track, clip
+        return None, None
+
+    def _select_clip(self, clip_id: str) -> None:
+        track, clip = self._find_clip(clip_id)
+        if clip is None:
+            return
+        self._selected_clip_id = clip_id
+        asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
+        if asset is not None:
+            self._selected_asset_id = asset.asset_id
+            self._show_asset_preview(asset)
+            self.preview_note.setText(Path(asset.path).name)
+        self._refresh_timeline()
+
+    def _move_clip(self, clip_id: str, timeline_start: float, target_track_id: str) -> None:
+        try:
+            self._editor.move_clip(clip_id, timeline_start, target_track_id=target_track_id)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo mover el clip: {exc}", 5000)
+        self._refresh_timeline()
+
+    def _trim_clip(self, clip_id: str, source_start: float, source_end: float) -> None:
+        try:
+            self._editor.trim_clip(clip_id, source_start, source_end)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo recortar el clip: {exc}", 5000)
+        self._refresh_timeline()
+
+    def _seek_timeline(self, seconds: float) -> None:
+        self._playhead_seconds = max(0.0, float(seconds))
+        track, clip = self._clip_at_playhead()
+        if clip is not None:
+            self._selected_clip_id = clip.clip_id
+            asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
+            if asset is not None and asset.media_type != "image":
+                self._show_asset_preview(asset)
+                if self.player is not None:
+                    source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
+                    self.player.setPosition(int(source_time * 1000))
+        self._refresh_timeline()
+
+    def _clip_at_playhead(self) -> tuple[TimelineTrack | None, TimelineClip | None]:
+        video_tracks = sorted(
+            (track for track in self._editor.document.tracks if track.kind == "video"),
+            key=lambda item: item.order,
+        )
+        for track in video_tracks:
+            for clip in track.clips:
+                if clip.enabled and clip.timeline_start <= self._playhead_seconds < clip.timeline_end:
+                    return track, clip
+        return None, None
+
+    def _selected_clip(self) -> TimelineClip | None:
+        _track, clip = self._find_clip(self._selected_clip_id)
+        return clip
+
+    def _split_selected_clip(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            self.statusBar().showMessage("Selecciona un clip para dividirlo.", 3500)
+            return
+        try:
+            self._editor.split_clip(clip.clip_id, self._playhead_seconds)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._refresh_timeline()
+
+    def _remove_selected_clip(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            self._editor.remove_clip(clip.clip_id)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._selected_clip_id = ""
+        self._refresh_timeline()
+
+    def _undo(self) -> None:
+        if self._editor.undo():
+            self._selected_clip_id = ""
+            self._refresh_timeline()
+
+    def _redo(self) -> None:
+        if self._editor.redo():
+            self._selected_clip_id = ""
+            self._refresh_timeline()
+
+    def _refresh_timeline(self) -> None:
+        self.timeline.set_state(
+            self._editor.document, self._selected_clip_id,
+            self._playhead_seconds, float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
+        )
+        self.undo_button.setEnabled(self._editor.can_undo)
+        self.redo_button.setEnabled(self._editor.can_redo)
+        self.split_button.setEnabled(self._selected_clip() is not None)
+        self.remove_button.setEnabled(self._selected_clip() is not None)
+        duration = self._editor.document.duration
+        self.time_label.setText(f"{self._format_time(self._playhead_seconds)}  /  {self._format_time(duration)}")
+        self.project_label.setText(self._editor.document.name)
+        self._refresh_asset_list()
+
+    @staticmethod
+    def _format_time(seconds: float) -> str:
+        total_frames = max(0, int(round(float(seconds) * 30)))
+        hours, remainder = divmod(total_frames // 30, 3600)
+        minutes, whole_seconds = divmod(remainder, 60)
+        frames = total_frames % 30
+        return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d}.{frames:02d}"
+
+    def _zoom_changed(self, value: int) -> None:
+        self._refresh_timeline()
+
+    def _toggle_playback(self) -> None:
+        if self.player is None:
+            self.statusBar().showMessage("Instala PySide6-Addons para habilitar la reproducción.", 5000)
+            return
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+            self.play_button.setText("▶")
+            return
+        track, clip = self._clip_at_playhead()
+        if clip is None:
+            clip = self._selected_clip()
+        if clip is None:
+            self.statusBar().showMessage("Coloca el cursor sobre un clip para reproducir.", 3500)
+            return
+        self._play_clip(clip)
+
+    def _play_clip(self, clip: TimelineClip) -> None:
+        asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
+        if asset is None or asset.media_type == "image" or not Path(asset.path).is_file():
+            self.statusBar().showMessage("El clip no tiene una fuente reproducible.", 3500)
+            return
+        if self.player is None:
+            return
+        self._playing_clip_id = clip.clip_id
+        self.preview_stack.setCurrentWidget(self.video_widget)
+        self.player.setSource(QUrl.fromLocalFile(asset.path))
+        self.player.setPosition(int(clip.source_start * 1000))
+        self.player.play()
+        self.play_button.setText("Ⅱ")
+
+    def _on_player_position(self, position_ms: int) -> None:
+        clip = self._selected_playing_clip()
+        if clip is None:
+            return
+        source_time = position_ms / 1000.0
+        self._playhead_seconds = max(
+            0.0,
+            clip.timeline_start + (source_time - clip.source_start) / clip.playback_rate,
+        )
+        self.timeline.set_state(
+            self._editor.document, clip.clip_id, self._playhead_seconds,
+            float(self.zoom_slider.value()),
+        )
+        self.time_label.setText(
+            f"{self._format_time(self._playhead_seconds)}  /  "
+            f"{self._format_time(self._editor.document.duration)}"
+        )
+
+    def _selected_playing_clip(self) -> TimelineClip | None:
+        _track, clip = self._find_clip(self._playing_clip_id)
+        return clip
+
+    def _on_media_status(self, status) -> None:
+        if QMediaPlayer is None or status != QMediaPlayer.MediaStatus.EndOfMedia:
+            return
+        current = self._selected_playing_clip()
+        if current is None:
+            return
+        track, _clip = self._find_clip(current.clip_id)
+        if track is None:
+            return
+        following = sorted(
+            (item for item in track.clips if item.timeline_start >= current.timeline_end - 0.05),
+            key=lambda item: item.timeline_start,
+        )
+        if following:
+            self._play_clip(following[0])
+            return
+        self._playing_clip_id = ""
+        self.play_button.setText("▶")
+        self._playhead_seconds = current.timeline_end
+        self._refresh_timeline()
+
+    def _on_player_error(self, _error) -> None:
+        if self.player is not None:
+            self.statusBar().showMessage(
+                f"No se pudo reproducir el medio: {self.player.errorString()}", 6000,
+            )
+        self.play_button.setText("▶")
+
+    def _open_project(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Abrir proyecto Riluma", str(Path.home() / "Riluma"),
+            "Proyectos Riluma (*.riluma.json);;Todos los archivos (*)",
+        )
+        if not path:
+            return
+        try:
+            loaded = self._project_service.load_document(path, valid_option_keys=set())
+            document = TimelineDocument.from_payload(loaded.timeline)
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.critical(self, "No se pudo abrir el proyecto", str(exc))
+            return
+        self._editor = TimelineEditor(document)
+        self._project_path = Path(path).expanduser().resolve(strict=False)
+        self._selected_clip_id = ""
+        self._selected_asset_id = ""
+        self._playhead_seconds = 0.0
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"Proyecto abierto: {self._project_path.name}", 5000)
+
+    def _save_project(self) -> None:
+        if self._project_path is None:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Guardar proyecto Riluma",
+                str(Path.home() / "Riluma" / f"{self._editor.document.name}.riluma.json"),
+                "Proyectos Riluma (*.riluma.json)",
+            )
+            if not path:
+                return
+            self._project_path = Path(path).expanduser().resolve(strict=False)
+        document = self._editor.document
+        state = {
+            "project_name": document.name,
+            "project_dir": str(self._project_path.parent),
+            "paths": {"clips": [
+                asset.path for asset in document.assets if asset.media_type in ("video", "image")
+            ]},
+            "options": {},
+            "generation": {},
+            "clip_trims": {},
+            "timeline": document,
+        }
+        try:
+            self._project_service.save_document(
+                self._project_path, state, base_dir=self._project_path.parent,
+                relative_paths=True,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.critical(self, "No se pudo guardar el proyecto", str(exc))
+            return
+        self.statusBar().showMessage(f"Proyecto guardado: {self._project_path.name}", 5000)
+
+    def _open_ai_generator(self) -> None:
+        from .main import RilumaWindow
+
+        self._generator_window = RilumaWindow()
+        self._generator_window.show()
+        self._generator_window.raise_()
+        self._generator_window.activateWindow()
+
+    def _export_timeline(self) -> None:
+        QMessageBox.information(
+            self,
+            "Exportación de la línea de tiempo",
+            "La interfaz y las operaciones de edición ya utilizan el nuevo documento multipista. "
+            "El render por composición de esas pistas se conectará en la siguiente etapa. "
+            "Por ahora, usa «Generador IA» para conservar el flujo de exportación actual.",
+        )
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self.player is not None:
+            self.player.stop()
+        self._metadata_service.shutdown()
+        event.accept()
+
+
+__all__ = ["RilumaEditorWindow", "TimelineCanvas"]
