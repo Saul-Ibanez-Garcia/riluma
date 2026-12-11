@@ -1066,10 +1066,8 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
         transition["type"] = "jump_cut"
         transition["ffmpeg_transition"] = spec["filter"]
         transition["intensity"] = min(float(transition.get("intensity", limit)), limit)
-        transition["duration"] = max(
-            float(spec["minimum"]),
-            min(float(transition.get("duration", spec["maximum"])), float(spec["maximum"])),
-        )
+        # Conserva el solapamiento reservado por el planificador para no alterar
+        # la duración final ni desplazar el punto de corte ya calculado.
         transition["reason"] = str(transition.get("reason", "")) + (
             "; corte limpio para preservar la progresión de acción"
         )
