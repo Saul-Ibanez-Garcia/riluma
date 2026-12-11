@@ -299,6 +299,7 @@ class ProjectService:
             )
             if timeline_payload is None:
                 raise ValueError("El documento de línea de tiempo no es válido.")
+            timeline_payload = TimelineDocument.from_payload(timeline_payload).to_payload()
             timeline_assets = timeline_payload.get("assets", [])
             if not isinstance(timeline_assets, list):
                 raise ValueError("La biblioteca de medios de la línea de tiempo no es válida.")
