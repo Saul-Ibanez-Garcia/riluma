@@ -1573,7 +1573,8 @@ class RilumaEditorWindow(QMainWindow):
                 enabled=False,
             )
             self.keyframe_interpolation_combo.setEnabled(False)
-            self.keyframe_count_label.setText("Sin animación")
+            if clip is None:
+                self.keyframe_count_label.setText("Sin animación")
             if not self._preview_mode and self._monitor_source_type:
                 self._reset_monitor_visual_transform()
             return
