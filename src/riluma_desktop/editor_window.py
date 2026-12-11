@@ -296,10 +296,11 @@ class RilumaEditorWindow(QMainWindow):
         self._project_path: Path | None = None
         self._selected_asset_id = ""
         self._selected_clip_id = ""
+        self._playing_clip_id = ""
+        self._active_media_path = ""
         self._playhead_seconds = 0.0
         self._active_filter = "all"
         self._generator_window = None
-        self._metadata_service = MediaMetadataService()
         self._build_ui()
         self._refresh_timeline()
         self.statusBar().showMessage("Listo · importa vídeos, imágenes o audio para comenzar")
