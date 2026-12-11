@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+
+from media_runtime import find_ffmpeg, probe_media
+from riluma_backend.application.timeline_renderer import render_timeline_document
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset,
+    TimelineClip,
+    TimelineDocument,
+    TimelineTrack,
+)
+
+
+@pytest.mark.integration
+def test_ffmpeg_renders_a_real_multipista_project_with_audio_and_alpha_overlay(tmp_path: Path):
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("FFmpeg no está instalado en este entorno de prueba.")
+
+    video_source = tmp_path / "source.mp4"
+    audio_source = tmp_path / "music.wav"
+    overlay_source = tmp_path / "overlay.png"
+    output = tmp_path / "export.mp4"
+
+    subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=128x72:r=12:d=1",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            str(video_source),
+        ],
+        check=True, capture_output=True, text=True,
+    )
+    subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:a", "pcm_s16le", str(audio_source),
+        ],
+        check=True, capture_output=True, text=True,
+    )
+
+    overlay = Image.new("RGBA", (64, 36), (0, 0, 0, 0))
+    ImageDraw.Draw(overlay).rectangle((0, 0, 63, 35), fill=(255, 0, 0, 150))
+    overlay.save(overlay_source)
+
+    video_asset = TimelineAsset("video", str(video_source), "video", 1.0)
+    image_asset = TimelineAsset("overlay", str(overlay_source), "image", 1.0)
+    audio_asset = TimelineAsset("audio", str(audio_source), "audio", 1.0)
+
+    video_track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(TimelineClip("video-clip", "video", "video-1", 0.0, 0.0, 1.0),),
+    )
+    overlay_track = TimelineTrack(
+        "overlay-1", "Superposición 1", "overlay", 1,
+        clips=(TimelineClip("overlay-clip", "overlay", "overlay-1", 0.25, 0.0, 0.5),),
+    )
+    audio_track = TimelineTrack(
+        "audio-1", "Audio 1", "audio", 2,
+        clips=(TimelineClip("audio-clip", "audio", "audio-1", 0.0, 0.0, 1.0),),
+    )
+    document = TimelineDocument(
+        "Proyecto real", width=128, height=72, frame_rate=12.0,
+        assets=(video_asset, image_asset, audio_asset),
+        tracks=(video_track, overlay_track, audio_track),
+    )
+
+    progress: list[tuple[int, str]] = []
+    rendered = render_timeline_document(
+        document,
+        output,
+        progress_callback=lambda value, message: progress.append((value, message)),
+    )
+
+    duration, streams = probe_media(rendered)
+    assert rendered == output.resolve()
+    assert rendered.is_file() and rendered.stat().st_size > 0
+    assert {"video", "audio"} <= streams
+    assert 0.8 <= duration <= 1.3
+    assert progress and progress[-1][0] == 100
