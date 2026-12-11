@@ -27,11 +27,13 @@ def _normalize_transcript_words(words):
         text = str(item.get("word", "")).strip()
         raw_start = _finite_number(item.get("start", 0.0))
         raw_end = _finite_number(item.get("end", raw_start))
-        if not text or raw_start is None or raw_end is None or raw_end < 0.0:
+        if (
+            not text or raw_start is None or raw_end is None
+            or raw_end < raw_start or raw_end < 0.0
+        ):
             continue
         start = max(0.0, raw_start)
-        finish = max(start, raw_end)
-        valid.append({"start": start, "end": finish, "word": text})
+        valid.append({"start": start, "end": raw_end, "word": text})
     valid.sort(key=lambda item: item["start"])
     if not valid:
         raise RuntimeError("No hay transcripción temporizada para el montaje semántico.")
@@ -46,6 +48,22 @@ def _build_transcript_chunks(duration, step):
         chunks.append({"start": cursor, "end": finish, "text": ""})
         cursor = finish
     return chunks
+
+
+def _clip_transcript_words(valid_words, duration):
+    """Descarta palabras externas y recorta intervalos que cruzan el clip."""
+    clipped = []
+    for item in valid_words:
+        start = max(0.0, float(item["start"]))
+        end = min(float(duration), float(item["end"]))
+        if end < start or start >= duration:
+            continue
+        clipped.append({"start": start, "end": end, "word": item["word"]})
+    if not clipped:
+        raise RuntimeError(
+            "La transcripción no contiene palabras dentro de la duración del montaje."
+        )
+    return clipped
 
 
 def _transcript_boundary_events(valid_words, duration):
@@ -183,16 +201,11 @@ def transcript_segments(
 
     duration = max(0.1, duration_value)
     step = max(1.5, min(8.0, step_value))
-    valid_words = _normalize_transcript_words(words)
+    valid_words = _clip_transcript_words(_normalize_transcript_words(words), duration)
     chunks = _build_transcript_chunks(duration, step)
     chunks = _align_chunk_boundaries(chunks, valid_words, duration, step)
     selected_words, midpoint_index = _index_words_by_chunk(valid_words, chunks, duration)
     nearest_index = _build_nearest_word_index(midpoint_index)
-    if not nearest_index[0]:
-        raise RuntimeError(
-            "La transcripción no contiene palabras dentro de la duración del montaje."
-        )
-
     context_text = str(context or "").strip()
     for chunk, words_in_chunk in zip(chunks, selected_words):
         _format_transcript_chunk(
