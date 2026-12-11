@@ -1197,9 +1197,16 @@ class RilumaWindow(QMainWindow):
             if not ffmpeg:
                 self._set_status("No se pudieron previsualizar alternativas; se conservará el montaje original.")
                 return
+            self._set_status("Revisa los planos alternativos antes de continuar con el render…")
             dialog = CoverageReviewDialog(request["payload"], ffmpeg, self)
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 request["selected_proposal_ids"] = list(dialog.selected_proposal_ids)
+                self._set_status(
+                    f"{len(request['selected_proposal_ids'])} alternativa(s) aprobada(s); "
+                    "continuando con el render."
+                )
+            else:
+                self._set_status("Revisión cerrada sin cambios; se conserva el montaje original.")
         except Exception as exc:
             self.logger.exception("Falló la revisión de cobertura cinematográfica")
             self._set_status(f"No se pudo abrir la revisión de cobertura: {exc}")
