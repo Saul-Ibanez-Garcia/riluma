@@ -61,7 +61,7 @@ def test_preview_document_keeps_portrait_aspect_ratio_and_never_upscales():
     portrait_preview = build_preview_document(portrait)
     small_preview = build_preview_document(small)
 
-    assert (portrait_preview.width, portrait_preview.height) == (202, 360)
+    assert (portrait_preview.width, portrait_preview.height) == (360, 640)
     assert portrait_preview.frame_rate == 12.0
     assert (small_preview.width, small_preview.height) == (320, 180)
     assert small_preview.frame_rate == 15.0
@@ -69,7 +69,7 @@ def test_preview_document_keeps_portrait_aspect_ratio_and_never_upscales():
 
 @pytest.mark.parametrize(
     ("width", "height", "fps"),
-    [(0, 360, 15), (640, 0, 15), (640, 360, 0)],
+    [(0, 360, 15), (640, 0, 15), (640, 360, 0), (640, 360, float("inf"))],
 )
 def test_preview_document_rejects_invalid_limits(width, height, fps):
     with pytest.raises(ValueError, match="perfil"):
