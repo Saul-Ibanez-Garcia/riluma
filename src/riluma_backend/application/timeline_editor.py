@@ -289,7 +289,7 @@ class TimelineEditor:
             raise TimelineEditError("El tiempo del fotograma clave no es válido.") from exc
         if (
             not math.isfinite(target_time)
-            or not __import__("math").isfinite(tolerance)
+            or not math.isfinite(tolerance)
             or target_time < 0
             or tolerance < 0
         ):
