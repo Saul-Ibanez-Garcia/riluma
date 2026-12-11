@@ -49,6 +49,7 @@ desktop = ["PySide6-Essentials>=6.7,<7"]
 
 [project.scripts]
 riluma-desktop = "riluma_desktop.main:main"
+riluma-semantic-calibrate = "semantic_calibration:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -64,6 +65,7 @@ py-modules = [
   "render_pipeline_join", "render_pipeline_models", "render_pipeline_montage",
   "render_pipeline_segments", "render_pipeline_sources", "render_pipeline_verification",
   "scene_director", "scene_planning_service", "semantic_montage", "semantic_assignment", "semantic_confidence",
+  "semantic_calibration", "narrative_structure",
   "subject_tracking", "action_story_director", "intelligent_composition",
   "semantic_transcript", "subtitle_editing",
   "subtitle_preview", "subtitle_rendering", "subtitle_sidecar", "subtitle_timing",

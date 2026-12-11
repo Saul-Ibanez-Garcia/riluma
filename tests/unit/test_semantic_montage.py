@@ -305,7 +305,12 @@ def test_score_sources_preserves_public_return_contract_and_mutates_source_items
         items, words, 4.0, "naturaleza", str(model_dir), lambda _message: None,
     )
 
-    assert result == segments
+    assert len(result) == len(segments) == 1
+    assert result[0]["start"] == 0.0
+    assert result[0]["end"] == 4.0
+    assert result[0]["text"] == segments[0]["text"]
+    assert result[0]["story_role"] == "unknown"
+    assert result[0]["story_role_evidence"] == "insufficient_evidence"
     assert items[0]["semantic_scores"] == [0.75]
     assert items[0]["selection_score"] == pytest.approx(0.584)
 

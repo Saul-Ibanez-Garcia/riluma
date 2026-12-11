@@ -58,6 +58,20 @@ def test_editorial_quality_score_penalizes_insufficient_semantic_matches() -> No
     assert any("baja confianza" in item for item in score["recommendations"])
 
 
+def test_editorial_narrative_score_accounts_for_possible_role_order_warnings() -> None:
+    report = _editorial_report()
+    report["narrative"]["narrative_ordering_warning_count"] = 2
+    score_with_warnings = build_editorial_quality_score(report)
+
+    report["narrative"]["narrative_ordering_warning_count"] = 0
+    score_without_warnings = build_editorial_quality_score(report)
+
+    assert (
+        score_with_warnings["components"]["narrative_confidence"]["score"]
+        < score_without_warnings["components"]["narrative_confidence"]["score"]
+    )
+
+
 def test_subtitle_score_uses_warnings_and_skips_manual_unmeasured_subtitles() -> None:
     editorial = _editorial_report()
     editorial["subtitles"] = {

@@ -51,15 +51,20 @@ def _narrative_score(narrative: Mapping[str, Any]) -> dict[str, Any] | None:
     insufficient = _finite(narrative.get("insufficient_semantic_match_count"))
     if insufficient is None:
         insufficient = 0.0
+    ordering_warnings = _finite(narrative.get("narrative_ordering_warning_count"))
+    if ordering_warnings is None:
+        ordering_warnings = 0.0
     confidence = 1.0 - min(1.0, max(0.0, low_confidence) / semantic_count)
     sufficiency = 1.0 - min(1.0, max(0.0, insufficient) / semantic_count)
+    structure_penalty = min(18.0, max(0.0, ordering_warnings) * 6.0)
     score = 100.0 * (
         0.25 * coverage + 0.35 * confidence + 0.40 * sufficiency
-    )
+    ) - structure_penalty
     detail = (
-        "Cobertura semántica, margen relativo y proporción de escenas que superan "
-        "el umbral mínimo CLIP. El umbral es heurístico y no prueba que la historia "
-        "sea correcta."
+        "Cobertura semántica, margen relativo, coincidencias que superan el mínimo CLIP "
+        "y una penalización prudente por posibles anomalías de orden retórico. "
+        "La estructura se basa en señales lingüísticas heurísticas y no presupone "
+        "que todos los relatos deban ser lineales."
     )
     return _component(score, detail)
 

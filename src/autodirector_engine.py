@@ -42,6 +42,7 @@ def score_scene_candidate(
     reuse_count: int = 0,
     adjacent_source: bool = False,
     opening_hook: bool = False,
+    story_role: str = "unknown",
 ) -> dict[str, Any]:
     """Devuelve la puntuación y su desglose; no modifica el candidato original."""
     raw_semantic = _finite(semantic_score, 0.0)
@@ -51,11 +52,20 @@ def score_scene_candidate(
     visual = _clamp(_finite(visual_quality, 0.5))
     technical = _clamp(_finite(technical_quality, 0.5))
     ambiguous = spread < SEMANTIC_SPREAD_AMBIGUOUS
-    weights = (
-        OPENING_AMBIGUOUS_WEIGHTS if ambiguous and opening_hook
-        else AMBIGUOUS_WEIGHTS if ambiguous
-        else DEFAULT_WEIGHTS
-    )
+    story_role_weights = {
+        "hook": OPENING_AMBIGUOUS_WEIGHTS,
+        "context": {"semantic": 0.70, "visual": 0.18, "technical": 0.12},
+        "development": {"semantic": 0.64, "visual": 0.24, "technical": 0.12},
+        "payoff": {"semantic": 0.68, "visual": 0.20, "technical": 0.12},
+        "closing": {"semantic": 0.64, "visual": 0.24, "technical": 0.12},
+        "call_to_action": {"semantic": 0.64, "visual": 0.26, "technical": 0.10},
+    }
+    if ambiguous and story_role in story_role_weights:
+        weights = story_role_weights[story_role]
+    elif ambiguous and opening_hook:
+        weights = OPENING_AMBIGUOUS_WEIGHTS
+    else:
+        weights = AMBIGUOUS_WEIGHTS if ambiguous else DEFAULT_WEIGHTS
     base_score = sum(weights[name] * value for name, value in (
         ("semantic", semantic), ("visual", visual), ("technical", technical),
     ))
@@ -66,10 +76,13 @@ def score_scene_candidate(
     return {
         "score": round(final_score, 6),
         "mode": (
-            "opening_visual_hook_tiebreak" if ambiguous and opening_hook
+            f"{story_role}_role_tiebreak"
+            if ambiguous and story_role in {"hook", "context", "development", "payoff", "closing", "call_to_action"}
+            else "opening_visual_hook_tiebreak" if ambiguous and opening_hook
             else "visual_quality_tiebreak" if ambiguous
             else "semantic_priority"
         ),
+        "story_role": story_role,
         "components": {
             "semantic": round(semantic, 6),
             "visual": round(visual, 6),

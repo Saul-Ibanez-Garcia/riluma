@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from semantic_confidence import classify_semantic_match, minimum_clip_similarity
+from narrative_structure import summarize_narrative_assignments
 
 
 def _check_cancel(cancel_event) -> None:
@@ -137,6 +138,10 @@ def _build_scene_entry(segment_index, source_index, segments, items, score_grid,
         "best_available_score": match["best_available_score"],
         "match_sufficient": match["status"] == "matched",
         "review_recommended": review_recommended,
+        "story_role": str(segment.get("story_role", "unknown")),
+        "story_role_confidence": float(segment.get("story_role_confidence", 0.0)),
+        "story_role_evidence": str(segment.get("story_role_evidence", "insufficient_evidence")),
+        "story_position_hint": str(segment.get("story_position_hint", "unknown")),
         "alternatives": _scene_alternatives(items, ranked_sources, source_index, maximum_alternatives),
     }
 
@@ -299,6 +304,7 @@ def _build_scene_result(audio, model_dir, duration, context, words, items, segme
             "Umbral coseno CLIP heurístico y configurable; no es una probabilidad calibrada. "
             "Las escenas sin coincidencia suficiente se conservan como borradores revisables."
         ),
+        "narrative_arc": summarize_narrative_assignments(plan),
         "rule": "Cada video fuente se recomienda como máximo una vez; las coincidencias son sugerencias para revisión y las débiles quedan marcadas como borrador.",
         "scenes": plan,
     }

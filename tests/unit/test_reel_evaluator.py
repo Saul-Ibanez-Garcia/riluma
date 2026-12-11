@@ -179,6 +179,31 @@ def test_evaluation_without_ffmpeg_is_non_destructive_and_private(tmp_path: Path
     assert any("FFmpeg" in item for item in result["limitations"])
 
 
+def test_narrative_assessment_warns_about_possible_role_ordering_issues() -> None:
+    result = reel_evaluator._narrative_assessment({
+        "_riluma_editorial_plan": {
+            "scene_count": 4,
+            "semantic_scene_count": 4,
+            "narrative_arc": {
+                "status": "measured",
+                "role_counts": {"payoff": 1, "context": 1, "development": 1, "closing": 1},
+                "ordering_warning_count": 1,
+                "ordering_warnings": [{
+                    "code": "narrative_role_order",
+                    "scene": 2,
+                    "previous_scene": 1,
+                    "detail": "context aparece después de payoff.",
+                }],
+                "interpretation": "Perfil retórico heurístico.",
+            },
+        },
+    })
+
+    assert result["status"] == "warning"
+    assert result["narrative_ordering_warning_count"] == 1
+    assert result["narrative_role_counts"]["payoff"] == 1
+
+
 def test_similar_moments_are_reported_without_removal() -> None:
     frames = [
         _metrics(0.0, 120, 40, 20, 1234),

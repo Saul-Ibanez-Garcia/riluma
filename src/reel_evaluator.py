@@ -395,9 +395,14 @@ def _narrative_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     insufficient_count = _safe_nonnegative_count(
         summary.get("insufficient_semantic_match_count", 0)
     )
+    narrative_arc = summary.get("narrative_arc")
+    narrative_arc = narrative_arc if isinstance(narrative_arc, dict) else {}
+    ordering_warning_count = _safe_nonnegative_count(
+        narrative_arc.get("ordering_warning_count", 0)
+    )
     result = {
         "status": (
-            "warning" if semantic_count and insufficient_count
+            "warning" if semantic_count and (insufficient_count or ordering_warning_count)
             else "pass" if semantic_count else "not_checked"
         ),
         "scene_count": scene_count,
@@ -407,20 +412,43 @@ def _narrative_assessment(settings: dict[str, Any]) -> dict[str, Any]:
         "semantic_match_threshold": _finite(summary.get("semantic_match_threshold")),
         "low_confidence_scene_count": int(summary.get("low_confidence_scene_count", 0) or 0),
         "insufficient_semantic_match_count": insufficient_count,
+        "narrative_structure_status": str(narrative_arc.get("status", "not_available")),
+        "narrative_role_counts": (
+            dict(narrative_arc.get("role_counts", {}))
+            if isinstance(narrative_arc.get("role_counts"), dict) else {}
+        ),
+        "narrative_ordering_warning_count": ordering_warning_count,
+        "narrative_ordering_warnings": (
+            list(narrative_arc.get("ordering_warnings", []))[:12]
+            if isinstance(narrative_arc.get("ordering_warnings"), list) else []
+        ),
+        "narrative_structure_interpretation": str(
+            narrative_arc.get("interpretation", "")
+        )[:400],
         "mean_selection_score": summary.get("mean_selection_score"),
         "visual_tiebreak_scene_count": int(summary.get("visual_tiebreak_scene_count", 0) or 0),
         "opening_hook_tiebreak_scene_count": int(summary.get("opening_hook_tiebreak_scene_count", 0) or 0),
+        "narrative_role_tiebreak_scene_count": int(summary.get("narrative_role_tiebreak_scene_count", 0) or 0),
         "reused_source_count": int(summary.get("reused_source_count", 0) or 0),
         "mean_shot_seconds": summary.get("mean_shot_seconds"),
         "detail": (
             (
                 f"{insufficient_count} escena(s) quedaron por debajo del umbral semántico "
                 f"{summary.get('semantic_match_threshold')}; las mejores opciones se conservaron "
-                "como borradores que requieren revisión humana. "
-                "La similitud CLIP es una señal heurística, no una probabilidad calibrada."
+                "como borradores revisables. "
+                + (
+                    f"Se detectaron {ordering_warning_count} posible(s) anomalía(s) de orden "
+                    "narrativo. " if ordering_warning_count else ""
+                )
+                + "Las señales CLIP y de estructura son heurísticas, no una garantía de coherencia."
                 if insufficient_count else
-                "La planificación guardó señales de coincidencia CLIP entre escenas y narración; "
-                "son indicios del modelo, no una garantía de coherencia editorial."
+                (
+                    f"Se detectaron {ordering_warning_count} posible(s) anomalía(s) de orden narrativo. "
+                    "Revisa la progresión; los arcos no lineales pueden ser intencionales."
+                    if ordering_warning_count else
+                    "La planificación guardó señales de coincidencia CLIP entre escenas y narración; "
+                    "son indicios del modelo, no una garantía de coherencia editorial."
+                )
             )
             if semantic_count else
             "El montaje no utilizó puntuaciones semánticas CLIP; la correspondencia narrativa no puede medirse con fiabilidad."
