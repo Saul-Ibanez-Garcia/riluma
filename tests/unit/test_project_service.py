@@ -457,3 +457,59 @@ def test_project_service_preserves_editor_state_in_recovery_checkpoint(tmp_path:
     assert saved["editor_state"]["selected_marker_id"] == "marker-1"
     assert loaded.data["editor_state"]["zoom"] == 45
     assert loaded.timeline["markers"][0]["label"] == "Inicio"
+
+
+
+def test_project_service_persists_inline_title_without_a_source_file(tmp_path: Path):
+    from riluma_backend.domain.timeline_models import (
+        TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    )
+
+    title = TimelineAsset(
+        "title-asset", "", "text", 4.0,
+        text_content="Título guardado",
+        font_family="DejaVu Sans",
+        font_size=82,
+        font_color="#FFCC00",
+        outline_color="#111111",
+        outline_width=4.0,
+        background_color="#000000",
+        alignment="right",
+    )
+    clip = TimelineClip(
+        "title-clip", "title-asset", "overlay-1",
+        1.25, 0.0, 4.0, position_x=18.0, position_y=-110.0,
+    )
+    overlay = TimelineTrack("overlay-1", "Títulos", "overlay", 0, (clip,))
+    video_asset = TimelineAsset("image", str(tmp_path / "background.png"), "image", 6.0)
+    (tmp_path / "background.png").write_bytes(b"image")
+    background = TimelineClip("background-clip", "image", "video-1", 0, 0, 6)
+    video = TimelineTrack("video-1", "Vídeo", "video", 1, (background,))
+    timeline = TimelineDocument(
+        "Proyecto con título",
+        width=1280, height=720,
+        assets=(title, video_asset), tracks=(overlay, video),
+    )
+    service = ProjectService(tmp_path / "projects")
+    destination = tmp_path / "Proyecto.riluma.json"
+
+    service.save_project(
+        destination,
+        {
+            "project_name": timeline.name,
+            "paths": {"clips": [str(tmp_path / "background.png")]},
+            "options": {},
+            "generation": {},
+            "clip_trims": {},
+            "timeline": timeline,
+        },
+    )
+    loaded = service.load_document(destination, set())
+    restored = TimelineDocument.from_payload(loaded.timeline)
+
+    restored_title = next(asset for asset in restored.assets if asset.asset_id == "title-asset")
+    assert restored_title.path == ""
+    assert restored_title.text_content == "Título guardado"
+    assert restored_title.font_size == 82
+    assert restored_title.alignment == "right"
+    assert restored.tracks[0].clips[0].position_y == -110.0
