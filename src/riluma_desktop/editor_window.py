@@ -3,6 +3,7 @@
 """Espacio de edición multipista de Riluma inspirado en editores de vídeo de escritorio."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import tempfile
 from uuid import uuid4
@@ -954,6 +955,16 @@ class RilumaEditorWindow(QMainWindow):
                 "Los clips y la línea de tiempo siguen disponibles."
             )
         viewer_layout.addWidget(self.preview_stack, 1)
+        self.transform_overlay = TransformHandlesOverlay(self.preview_stack)
+        self.transform_overlay.setGeometry(self.preview_stack.rect())
+        self.transform_overlay.transform_committed.connect(
+            self._apply_monitor_transform
+        )
+        self.preview_stack.installEventFilter(self)
+        self.preview_stack.currentChanged.connect(
+            self._raise_transform_overlay
+        )
+        self.transform_overlay.raise_()
         layout.addWidget(viewer_host, 1)
 
         controls = QHBoxLayout()
@@ -1263,6 +1274,13 @@ class RilumaEditorWindow(QMainWindow):
             Path(asset.path).name if can_transform
             else "Selecciona un clip de vídeo o imagen"
         )
+        if not can_transform:
+            self.transform_overlay.set_state(
+                "", None,
+                self._editor.document.width,
+                self._editor.document.height,
+                enabled=False,
+            )
         for spin in self._transform_spins:
             spin.setEnabled(can_transform)
         self.reset_transform_button.setEnabled(can_transform)
@@ -1275,6 +1293,13 @@ class RilumaEditorWindow(QMainWindow):
 
         local_time = self._clip_local_time(clip)
         transform = clip.transform_at(local_time)
+        self.transform_overlay.set_state(
+            clip.clip_id,
+            transform,
+            self._editor.document.width,
+            self._editor.document.height,
+            enabled=can_transform,
+        )
         values = (
             transform.position_x,
             transform.position_y,
@@ -1425,6 +1450,72 @@ class RilumaEditorWindow(QMainWindow):
                 "Transformación actualizada. Se aplicará al monitor compuesto y al exportar.",
                 5000,
             )
+
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if (
+            watched is getattr(self, "preview_stack", None)
+            and event.type() == QEvent.Type.Resize
+            and hasattr(self, "transform_overlay")
+        ):
+            self.transform_overlay.setGeometry(self.preview_stack.rect())
+            self.transform_overlay.raise_()
+        return super().eventFilter(watched, event)
+
+    def _raise_transform_overlay(self, _index: int) -> None:
+        if hasattr(self, "transform_overlay"):
+            self.transform_overlay.setGeometry(self.preview_stack.rect())
+            self.transform_overlay.raise_()
+
+    def _apply_monitor_transform(
+        self,
+        clip_id: str,
+        position_x: float,
+        position_y: float,
+        scale_x: float,
+        scale_y: float,
+        rotation_degrees: float,
+    ) -> None:
+        track, clip = self._find_clip(clip_id)
+        if (
+            clip is None or track is None or track.locked
+            or track.kind not in ("video", "overlay")
+        ):
+            self._refresh_transform_inspector()
+            return
+        local_time = self._clip_local_time(clip)
+        current = clip.transform_at(local_time)
+        values = {
+            "position_x": position_x,
+            "position_y": position_y,
+            "scale_x": scale_x,
+            "scale_y": scale_y,
+            "rotation_degrees": rotation_degrees,
+            "opacity": current.opacity,
+        }
+        try:
+            if clip.keyframes:
+                self._editor.set_clip_keyframe(
+                    clip_id, local_time, **values,
+                )
+            else:
+                self._editor.set_clip_transform(clip_id, **values)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo transformar el clip desde el monitor: {exc}",
+                5000,
+            )
+            self._refresh_timeline()
+            return
+
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            "Transformación aplicada. Actualizando el monitor compuesto…",
+            5000,
+        )
+        if self.player is not None and self.video_widget is not None:
+            self._prepare_timeline_preview()
 
     def _reset_selected_clip_transform(self) -> None:
         if self._selected_clip() is None:
