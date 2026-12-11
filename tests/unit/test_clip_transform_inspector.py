@@ -470,6 +470,7 @@ def test_live_monitor_evaluates_keyframes_at_the_current_playhead(qapp):
         assert window._monitor_asset_id == selected.asset_id
         assert window.preview_stack.currentWidget() is window.video_widget
         assert window._active_monitor_item() is window.image_item
+        assert not window.transform_overlay.is_dragging
 
         window._refresh_transform_inspector()
 
