@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 from pathlib import Path
 from typing import Callable
 
@@ -14,13 +15,20 @@ def build_preview_document(
     document: TimelineDocument,
     *,
     max_width: int = 640,
-    max_height: int = 360,
+    max_height: int = 640,
     max_frame_rate: float = 15.0,
 ) -> TimelineDocument:
     """Reduce resolución y FPS sin alterar tiempos, pistas ni referencias."""
     if not isinstance(document, TimelineDocument):
         raise TypeError("Se esperaba un documento de línea de tiempo válido.")
-    if max_width < 2 or max_height < 2 or max_frame_rate <= 0:
+    if (
+        type(max_width) is not int
+        or type(max_height) is not int
+        or max_width < 2
+        or max_height < 2
+        or not math.isfinite(float(max_frame_rate))
+        or max_frame_rate <= 0
+    ):
         raise ValueError("El perfil de previsualización no es válido.")
 
     scale = min(
