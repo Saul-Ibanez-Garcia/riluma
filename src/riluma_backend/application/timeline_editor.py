@@ -6,7 +6,8 @@ import math
 from uuid import uuid4
 
 from ..domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack, TransformKeyframe,
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
+    TransformKeyframe,
 )
 
 
@@ -416,6 +417,75 @@ class TimelineEditor:
             track, clips=tuple(item for item in track.clips if item.clip_id != clip_id),
         )
         self._replace_track(updated_track)
+
+    def add_marker(
+        self,
+        time_seconds: float,
+        label: str = "Marcador",
+        *,
+        marker_id: str | None = None,
+    ) -> TimelineMarker:
+        """Añade un marcador temporal dentro de la duración del montaje."""
+        try:
+            marker = TimelineMarker(
+                marker_id=marker_id or str(uuid4()),
+                time_seconds=time_seconds,
+                label=label,
+            )
+            if marker.time_seconds > self._document.duration + 1e-6:
+                raise ValueError("El marcador no puede superar la duración de la línea de tiempo.")
+            self._commit(replace(
+                self._document,
+                markers=(*self._document.markers, marker),
+            ))
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return marker
+
+    def update_marker(
+        self,
+        marker_id: str,
+        *,
+        time_seconds: float | None = None,
+        label: str | None = None,
+    ) -> TimelineMarker:
+        """Actualiza el tiempo o nombre de un marcador con historial reversible."""
+        current = next(
+            (item for item in self._document.markers if item.marker_id == marker_id),
+            None,
+        )
+        if current is None:
+            raise TimelineEditError(f"No existe el marcador '{marker_id}'.")
+        try:
+            updated = TimelineMarker(
+                marker_id=current.marker_id,
+                time_seconds=current.time_seconds if time_seconds is None else time_seconds,
+                label=current.label if label is None else label,
+            )
+            if updated.time_seconds > self._document.duration + 1e-6:
+                raise ValueError("El marcador no puede superar la duración de la línea de tiempo.")
+            self._commit(replace(
+                self._document,
+                markers=tuple(
+                    updated if item.marker_id == marker_id else item
+                    for item in self._document.markers
+                ),
+            ))
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+    def remove_marker(self, marker_id: str) -> None:
+        """Elimina un marcador temporal mediante una operación reversible."""
+        if not any(item.marker_id == marker_id for item in self._document.markers):
+            raise TimelineEditError(f"No existe el marcador '{marker_id}'.")
+        self._commit(replace(
+            self._document,
+            markers=tuple(
+                item for item in self._document.markers
+                if item.marker_id != marker_id
+            ),
+        ))
 
     def undo(self) -> bool:
         if not self.can_undo:
