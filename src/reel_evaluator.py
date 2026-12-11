@@ -428,6 +428,7 @@ def _narrative_assessment(settings: dict[str, Any]) -> dict[str, Any]:
         "mean_selection_score": summary.get("mean_selection_score"),
         "visual_tiebreak_scene_count": int(summary.get("visual_tiebreak_scene_count", 0) or 0),
         "opening_hook_tiebreak_scene_count": int(summary.get("opening_hook_tiebreak_scene_count", 0) or 0),
+        "narrative_role_tiebreak_scene_count": int(summary.get("narrative_role_tiebreak_scene_count", 0) or 0),
         "reused_source_count": int(summary.get("reused_source_count", 0) or 0),
         "mean_shot_seconds": summary.get("mean_shot_seconds"),
         "detail": (
