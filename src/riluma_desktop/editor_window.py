@@ -1440,7 +1440,7 @@ class RilumaEditorWindow(QMainWindow):
             self._stop_live_timeline_monitor()
         self._preview_mode = False
         if hasattr(self, "preview_button"):
-            self.preview_button.setText("Previsualizar montaje")
+            self.preview_button.setText("Monitor multipista en vivo")
         if asset.media_type == "image":
             if self.player is not None:
                 self.player.stop()
@@ -2321,6 +2321,8 @@ class RilumaEditorWindow(QMainWindow):
         self._active_media_path = ""
         self._image_playback_timer.stop()
         self._playing_clip_id = ""
+        if self._preview_mode:
+            self._clear_preview_cache()
         self._preview_mode = False
         self._live_compositor_mode = True
         if self.image_item is not None:
