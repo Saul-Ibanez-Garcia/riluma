@@ -379,7 +379,8 @@ def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path)
 
     assert "eval=frame" in graph
     assert "rotate=a=" in graph
-    assert "geq=alpha=" in graph
+    assert "geq=lum=" in graph
+    assert "a='alpha(X,Y)*(" in graph
     assert "overlay=x='" in graph
     assert "if(lt((t-" in graph
     assert "if(lt((T-" in graph
