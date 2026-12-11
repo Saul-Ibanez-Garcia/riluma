@@ -291,6 +291,14 @@ def render_timeline_document(
         )
         if not temporary.is_file() or temporary.stat().st_size <= 0:
             raise TimelineRenderError("FFmpeg terminó sin generar un archivo MP4 válido.")
+        rendered_duration, rendered_streams = probe_media(temporary, "video")
+        if "video" not in rendered_streams:
+            raise TimelineRenderError("El archivo temporal no contiene una pista de vídeo.")
+        if "-an" not in command and "audio" not in rendered_streams:
+            raise TimelineRenderError("El archivo temporal no contiene la pista de audio esperada.")
+        tolerance = max(0.1, 2.0 / document.frame_rate)
+        if rendered_duration < document.duration - tolerance:
+            raise TimelineRenderError("El vídeo exportado terminó antes de la duración de la línea de tiempo.")
         os.replace(temporary, destination)
         if progress_callback is not None:
             progress_callback(100, "Exportación terminada.")
