@@ -287,7 +287,7 @@ def test_sequence_analysis_links_returning_subject_across_intercut_scenes() -> N
     assert annotations[2]["subject_match_status"] == "matched"
     assert annotations[2]["perspective_transition"] == "progressive_tightening"
     assert annotations[2]["sequence_action_progression"] == "action_continues"
-    assert annotations[4]["perspective_guidance"] == "vary_subject_scale_if_coverage_allows"
+    assert annotations[5]["perspective_guidance"] == "vary_subject_scale_if_coverage_allows"
     assert result["recurring_subject_candidate_count"] == 1
     assert result["subject_reappearance_count"] == 1
     assert result["same_appearance_candidate_boundary_count"] == 3
