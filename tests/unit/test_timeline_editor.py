@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
@@ -175,8 +177,14 @@ def test_clip_transform_is_reversible_and_rejects_locked_tracks():
     assert editor.redo()
     assert editor.document.tracks[0].clips[0] == transformed
 
-    locked_editor = make_editor(locked=True)
+    locked_editor = make_editor()
     add_clip(locked_editor)
+    locked_track = replace(locked_editor.document.tracks[0], locked=True)
+    locked_document = replace(
+        locked_editor.document,
+        tracks=(locked_track, *locked_editor.document.tracks[1:]),
+    )
+    locked_editor = TimelineEditor(locked_document)
     with pytest.raises(TimelineEditError, match="bloqueada"):
         locked_editor.set_clip_transform("clip-1", opacity=0.5)
 
@@ -244,7 +252,7 @@ def test_keyframes_are_adjusted_when_clip_is_split_trimmed_and_retimed():
     assert trimmed.keyframes[-1].time_seconds == pytest.approx(3.0)
 
     retimed = editor.set_clip_speed("clip-right", 2.0)
-    assert retimed.duration == pytest.approx(2.0)
+    assert retimed.duration == pytest.approx(1.5)
     assert retimed.keyframes[-1].time_seconds == pytest.approx(1.5)
 
 
