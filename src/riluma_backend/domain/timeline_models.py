@@ -55,6 +55,7 @@ class TimelineAsset:
     outline_color: str = "#000000"
     outline_width: float = 3.0
     background_color: str = ""
+    alignment: str = "center"
 
     def __post_init__(self) -> None:
         asset_id = _identifier(self.asset_id, "medio")
@@ -83,6 +84,9 @@ class TimelineAsset:
         font_color = str(self.font_color or "").strip()
         outline_color = str(self.outline_color or "").strip()
         background_color = str(self.background_color or "").strip()
+        alignment = str(self.alignment or "center").strip().lower()
+        if alignment not in {"left", "center", "right"}:
+            raise ValueError("La alineación del texto debe ser left, center o right.")
         color_pattern = re.compile(r"^#[0-9A-Fa-f]{6}$")
         if not color_pattern.fullmatch(font_color) or not color_pattern.fullmatch(outline_color):
             raise ValueError("Los colores de texto deben usar el formato hexadecimal #RRGGBB.")
@@ -109,6 +113,7 @@ class TimelineAsset:
         object.__setattr__(self, "outline_color", outline_color.upper())
         object.__setattr__(self, "outline_width", outline_width)
         object.__setattr__(self, "background_color", background_color.upper())
+        object.__setattr__(self, "alignment", alignment)
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineAsset":
@@ -127,6 +132,7 @@ class TimelineAsset:
             outline_color=value.get("outline_color", "#000000"),
             outline_width=value.get("outline_width", 3.0),
             background_color=value.get("background_color", ""),
+            alignment=value.get("alignment", "center"),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -145,6 +151,7 @@ class TimelineAsset:
             "outline_color": self.outline_color,
             "outline_width": self.outline_width,
             "background_color": self.background_color,
+            "alignment": self.alignment,
         }
 
 
