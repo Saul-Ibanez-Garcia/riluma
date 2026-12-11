@@ -101,13 +101,29 @@ def classify_narrative_segment(
     """Clasifica una escena sin ocultar si la decisión procede solo de posición."""
     normalized = _normalize_text(text)
     evidence = _role_evidence(normalized)
-    cue_role, cue_count = max(evidence.items(), key=lambda item: item[1])
+    priority = {
+        "call_to_action": 6,
+        "closing": 5,
+        "payoff": 4,
+        "development": 3,
+        "context": 2,
+        "hook": 1,
+    }
+    cue_role, cue_count = max(
+        evidence.items(),
+        key=lambda item: (item[1], priority[item[0]]),
+    )
     has_cue = cue_count > 0
+    question_hook = "?" in normalized and not any(
+        evidence[role] > 0 for role in ("call_to_action", "closing", "payoff")
+    )
 
     if has_cue:
         role = cue_role
         confidence = min(0.95, 0.58 + 0.12 * (cue_count - 1))
         evidence_kind = "linguistic_cue"
+    elif question_hook:
+        role, confidence, evidence_kind = "hook", 0.42, "question_cue"
     elif total > 1 and index == 0:
         role, confidence, evidence_kind = "hook", 0.30, "position_only"
     elif total > 2 and index == total - 1:
@@ -184,9 +200,14 @@ def analyze_narrative_arc(
     cues = sum(item["role_evidence"] == "linguistic_cue" for item in classifications)
     coverage = len([item for item in classifications if item["role"] != "unknown"])
     warnings = _ordering_warnings(classifications)
+    evidence_roles = {
+        item["role"] for item in classifications
+        if item["role_evidence"] == "linguistic_cue"
+        and item["role_confidence"] >= 0.55
+    }
     missing_roles = [
         role for role in CORE_ROLES
-        if role not in counts and total >= 4
+        if role not in evidence_roles and total >= 4
     ]
     confidence_values = [
         item["role_confidence"] for item in classifications
