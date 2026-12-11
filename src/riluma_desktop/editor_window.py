@@ -820,8 +820,7 @@ class RilumaEditorWindow(QMainWindow):
                     self.play_button.setText("▶")
                     self._show_asset_preview(asset)
                 if self.player is not None:
-                    if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-                        self._playing_clip_id = clip.clip_id
+                    self._playing_clip_id = clip.clip_id
                     source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
