@@ -1,0 +1,243 @@
+"""Operaciones de edición no destructiva para documentos de línea de tiempo."""
+from __future__ import annotations
+
+from dataclasses import replace
+from uuid import uuid4
+
+from ..domain.timeline_models import (
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+)
+
+
+class TimelineEditError(ValueError):
+    """Operación de edición no válida para el estado actual de la línea de tiempo."""
+
+
+class TimelineEditor:
+    """Edita el documento mediante reemplazos inmutables y un historial acotado."""
+
+    def __init__(self, document: TimelineDocument, history_limit: int = 100) -> None:
+        if not isinstance(document, TimelineDocument):
+            raise TypeError("TimelineEditor requiere un TimelineDocument.")
+        self._document = document
+        self._history_limit = max(2, int(history_limit))
+        self._history = [document]
+        self._history_index = 0
+
+    @property
+    def document(self) -> TimelineDocument:
+        return self._document
+
+    @property
+    def can_undo(self) -> bool:
+        return self._history_index > 0
+
+    @property
+    def can_redo(self) -> bool:
+        return self._history_index < len(self._history) - 1
+
+    def add_asset(self, asset: TimelineAsset) -> None:
+        if any(item.asset_id == asset.asset_id for item in self._document.assets):
+            raise TimelineEditError(f"Ya existe el medio '{asset.asset_id}'.")
+        self._commit(replace(self._document, assets=(*self._document.assets, asset)))
+
+    def add_track(
+        self, name: str, kind: str, *, track_id: str | None = None,
+    ) -> TimelineTrack:
+        track = TimelineTrack(
+            track_id=track_id or str(uuid4()),
+            name=name,
+            kind=kind,
+            order=max((item.order for item in self._document.tracks), default=-1) + 1,
+        )
+        self._commit(replace(self._document, tracks=(*self._document.tracks, track)))
+        return track
+
+    def insert_clip(
+        self,
+        track_id: str,
+        asset_id: str,
+        timeline_start: float,
+        source_start: float,
+        source_end: float,
+        *,
+        playback_rate: float = 1.0,
+        clip_id: str | None = None,
+        label: str = "",
+    ) -> TimelineClip:
+        track = self._track(track_id)
+        self._require_unlocked(track)
+        asset = self._asset(asset_id)
+        if asset.duration_seconds is not None and float(source_end) > asset.duration_seconds + 1e-6:
+            raise TimelineEditError("El clip supera la duración del medio.")
+        clip = TimelineClip(
+            clip_id=clip_id or str(uuid4()),
+            asset_id=asset_id,
+            track_id=track_id,
+            timeline_start=timeline_start,
+            source_start=source_start,
+            source_end=source_end,
+            playback_rate=playback_rate,
+            label=label,
+        )
+        updated_track = replace(track, clips=(*track.clips, clip))
+        self._replace_track(updated_track)
+        return clip
+
+    def split_clip(self, clip_id: str, timeline_position: float, *, right_clip_id: str | None = None) -> TimelineClip:
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        position = float(timeline_position)
+        tolerance = 1e-6
+        if not clip.timeline_start + tolerance < position < clip.timeline_end - tolerance:
+            raise TimelineEditError("El corte debe quedar dentro del clip, no en sus extremos.")
+        source_position = clip.source_start + (position - clip.timeline_start) * clip.playback_rate
+        right_id = right_clip_id or str(uuid4())
+        if any(existing.clip_id == right_id for item in self._document.tracks for existing in item.clips):
+            raise TimelineEditError(f"Ya existe el clip '{right_id}'.")
+        left_clip = replace(clip, source_end=source_position)
+        right_clip = replace(
+            clip, clip_id=right_id, timeline_start=position, source_start=source_position,
+        )
+        updated_clips: list[TimelineClip] = []
+        for item in track.clips:
+            if item.clip_id == clip_id:
+                updated_clips.extend((left_clip, right_clip))
+            else:
+                updated_clips.append(item)
+        self._replace_track(replace(track, clips=tuple(updated_clips)))
+        return right_clip
+
+    def trim_clip(self, clip_id: str, source_start: float, source_end: float) -> TimelineClip:
+        """Ajusta los límites de fuente y desplaza el inicio según los fotogramas retirados."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            new_start, new_end = float(source_start), float(source_end)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("Los límites del recorte no son numéricos.") from exc
+        if new_start < 0 or new_end <= new_start:
+            raise TimelineEditError("Los límites del recorte no son válidos.")
+        asset = self._asset(clip.asset_id)
+        if asset.duration_seconds is not None and new_end > asset.duration_seconds + 1e-6:
+            raise TimelineEditError("El recorte supera la duración del medio.")
+        new_timeline_start = clip.timeline_start + (new_start - clip.source_start) / clip.playback_rate
+        try:
+            updated_clip = replace(
+                clip, timeline_start=new_timeline_start,
+                source_start=new_start, source_end=new_end,
+            )
+            self._replace_clip(track, updated_clip)
+        except ValueError as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated_clip
+
+    def move_clip(
+        self, clip_id: str, timeline_start: float, *, target_track_id: str | None = None,
+    ) -> TimelineClip:
+        source_track, clip = self._find_clip(clip_id)
+        self._require_unlocked(source_track)
+        destination = self._track(target_track_id or source_track.track_id)
+        self._require_unlocked(destination)
+        updated_clip = replace(
+            clip, track_id=destination.track_id, timeline_start=timeline_start,
+        )
+        if destination.track_id == source_track.track_id:
+            updated_track = replace(
+                source_track,
+                clips=tuple(updated_clip if item.clip_id == clip_id else item for item in source_track.clips),
+            )
+            self._replace_track(updated_track)
+        else:
+            source_updated = replace(
+                source_track, clips=tuple(item for item in source_track.clips if item.clip_id != clip_id),
+            )
+            destination_updated = replace(destination, clips=(*destination.clips, updated_clip))
+            tracks = tuple(
+                source_updated if item.track_id == source_track.track_id
+                else destination_updated if item.track_id == destination.track_id
+                else item
+                for item in self._document.tracks
+            )
+            self._commit(replace(self._document, tracks=tracks))
+        return updated_clip
+
+    def set_clip_speed(self, clip_id: str, playback_rate: float) -> TimelineClip:
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        updated_clip = replace(clip, playback_rate=playback_rate)
+        self._replace_clip(track, updated_clip)
+        return updated_clip
+
+    def remove_clip(self, clip_id: str) -> None:
+        track, _clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        updated_track = replace(
+            track, clips=tuple(item for item in track.clips if item.clip_id != clip_id),
+        )
+        self._replace_track(updated_track)
+
+    def undo(self) -> bool:
+        if not self.can_undo:
+            return False
+        self._history_index -= 1
+        self._document = self._history[self._history_index]
+        return True
+
+    def redo(self) -> bool:
+        if not self.can_redo:
+            return False
+        self._history_index += 1
+        self._document = self._history[self._history_index]
+        return True
+
+    def _asset(self, asset_id: str) -> TimelineAsset:
+        for asset in self._document.assets:
+            if asset.asset_id == asset_id:
+                return asset
+        raise TimelineEditError(f"No existe el medio '{asset_id}'.")
+
+    def _track(self, track_id: str) -> TimelineTrack:
+        for track in self._document.tracks:
+            if track.track_id == track_id:
+                return track
+        raise TimelineEditError(f"No existe la pista '{track_id}'.")
+
+    def _find_clip(self, clip_id: str) -> tuple[TimelineTrack, TimelineClip]:
+        for track in self._document.tracks:
+            for clip in track.clips:
+                if clip.clip_id == clip_id:
+                    return track, clip
+        raise TimelineEditError(f"No existe el clip '{clip_id}'.")
+
+    @staticmethod
+    def _require_unlocked(track: TimelineTrack) -> None:
+        if track.locked:
+            raise TimelineEditError(f"La pista '{track.name}' está bloqueada.")
+
+    def _replace_clip(self, track: TimelineTrack, updated_clip: TimelineClip) -> None:
+        updated_track = replace(
+            track,
+            clips=tuple(updated_clip if item.clip_id == updated_clip.clip_id else item for item in track.clips),
+        )
+        self._replace_track(updated_track)
+
+    def _replace_track(self, updated_track: TimelineTrack) -> None:
+        tracks = tuple(
+            updated_track if item.track_id == updated_track.track_id else item
+            for item in self._document.tracks
+        )
+        self._commit(replace(self._document, tracks=tracks))
+
+    def _commit(self, document: TimelineDocument) -> None:
+        if document == self._document:
+            return
+        del self._history[self._history_index + 1:]
+        self._history.append(document)
+        if len(self._history) > self._history_limit:
+            del self._history[:len(self._history) - self._history_limit]
+        self._history_index = len(self._history) - 1
+        self._document = document
+
+
+__all__ = ["TimelineEditError", "TimelineEditor"]

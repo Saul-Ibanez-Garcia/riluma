@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import pytest
+
+from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+)
+
+
+def make_editor(*, locked: bool = False) -> TimelineEditor:
+    asset = TimelineAsset(
+        asset_id="asset-1", path="/media/clip.mp4", media_type="video",
+        duration_seconds=20.0, width=1920, height=1080, frame_rate=30.0,
+    )
+    video = TimelineTrack("video-1", "Vídeo 1", "video", 0, locked=locked)
+    audio = TimelineTrack("audio-1", "Audio 1", "audio", 1)
+    document = TimelineDocument(
+        name="Proyecto de prueba", assets=(asset,), tracks=(video, audio),
+    )
+    return TimelineEditor(document)
+
+
+def add_clip(editor: TimelineEditor, *, speed: float = 1.0) -> TimelineClip:
+    return editor.insert_clip(
+        "video-1", "asset-1", 5.0, 2.0, 10.0,
+        playback_rate=speed, clip_id="clip-1",
+    )
+
+
+def test_insert_split_preserves_source_and_timeline_continuity():
+    editor = make_editor()
+    original = add_clip(editor, speed=2.0)
+
+    right = editor.split_clip("clip-1", 7.0, right_clip_id="clip-2")
+
+    clips = editor.document.tracks[0].clips
+    left = clips[0]
+    assert original.duration == 4.0
+    assert left.source_start == 2.0
+    assert left.source_end == 6.0
+    assert left.timeline_start == 5.0
+    assert right.source_start == 6.0
+    assert right.source_end == 10.0
+    assert right.timeline_start == 7.0
+    assert left.timeline_end == right.timeline_start
+    assert editor.document.duration == 9.0
+
+
+def test_split_rejects_boundaries_and_duplicate_ids():
+    editor = make_editor()
+    add_clip(editor)
+
+    with pytest.raises(TimelineEditError, match="dentro del clip"):
+        editor.split_clip("clip-1", 5.0)
+    with pytest.raises(TimelineEditError, match="dentro del clip"):
+        editor.split_clip("clip-1", 13.0)
+    with pytest.raises(TimelineEditError, match="Ya existe"):
+        editor.split_clip("clip-1", 7.0, right_clip_id="clip-1")
+
+
+def test_trim_updates_timeline_position_and_keeps_playback_rate():
+    editor = make_editor()
+    add_clip(editor, speed=2.0)
+
+    trimmed = editor.trim_clip("clip-1", 4.0, 8.0)
+
+    assert trimmed.source_start == 4.0
+    assert trimmed.source_end == 8.0
+    assert trimmed.timeline_start == 6.0
+    assert trimmed.duration == 2.0
+    assert trimmed.playback_rate == 2.0
+
+
+def test_trim_rejects_ranges_beyond_source_duration():
+    editor = make_editor()
+    add_clip(editor)
+
+    with pytest.raises(TimelineEditError, match="supera la duración"):
+        editor.trim_clip("clip-1", 2.0, 22.0)
+
+
+def test_move_clip_can_retarget_track_without_changing_source_range():
+    editor = make_editor()
+    original = add_clip(editor)
+    target = editor.add_track("Vídeo superior", "video", track_id="video-2")
+
+    moved = editor.move_clip("clip-1", 12.0, target_track_id=target.track_id)
+
+    assert editor.document.tracks[0].clips == ()
+    assert editor.document.tracks[2].clips == (moved,)
+    assert moved.timeline_start == 12.0
+    assert moved.source_start == original.source_start
+    assert moved.source_end == original.source_end
+    assert moved.track_id == "video-2"
+
+
+def test_speed_change_and_remove_are_reversible():
+    editor = make_editor()
+    add_clip(editor)
+
+    changed = editor.set_clip_speed("clip-1", 2.0)
+    assert changed.duration == 4.0
+    assert editor.remove_clip("clip-1") is None
+    assert editor.document.duration == 0.0
+    assert editor.can_undo
+
+    assert editor.undo()
+    assert editor.document.duration == 9.0
+    assert editor.document.tracks[0].clips[0].playback_rate == 2.0
+    assert editor.undo()
+    assert editor.document.duration == 13.0
+    assert editor.document.tracks[0].clips[0].playback_rate == 1.0
+    assert editor.redo()
+    assert editor.document.duration == 9.0
+    assert editor.document.tracks[0].clips[0].playback_rate == 2.0
+
+
+def test_locked_track_rejects_changes():
+    editor = make_editor(locked=True)
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.insert_clip("video-1", "asset-1", 0.0, 0.0, 2.0)
+
+
+def test_history_discards_redo_branch_after_new_edit():
+    editor = make_editor()
+    add_clip(editor)
+    editor.move_clip("clip-1", 8.0)
+    assert editor.undo()
+    assert editor.document.tracks[0].clips[0].timeline_start == 5.0
+
+    editor.move_clip("clip-1", 11.0)
+
+    assert editor.can_redo is False
+    assert editor.document.tracks[0].clips[0].timeline_start == 11.0
+
+
+def test_missing_asset_and_track_are_rejected():
+    editor = make_editor()
+    with pytest.raises(TimelineEditError, match="No existe el medio"):
+        editor.insert_clip("video-1", "missing", 0.0, 0.0, 2.0)
+    with pytest.raises(TimelineEditError, match="No existe la pista"):
+        editor.insert_clip("missing", "asset-1", 0.0, 0.0, 2.0)

@@ -354,3 +354,63 @@ def test_project_settings_preserve_every_registered_subtitle_style(style: str) -
         bool_parser,
     )
     assert normalized["subtitle_style"] == style
+
+
+
+def test_project_service_persists_timeline_with_relative_media_paths(tmp_path: Path) -> None:
+    from riluma_backend.domain.timeline_models import (
+        TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    )
+
+    project_dir = tmp_path / "Demo"
+    project_dir.mkdir()
+    media_path = project_dir / "Recursos" / "Videos" / "clip.mp4"
+    asset = TimelineAsset(
+        "asset-1", str(media_path), "video", 12.0, 1920, 1080, 30.0,
+    )
+    clip = TimelineClip("clip-1", "asset-1", "video-1", 3.0, 1.0, 6.0)
+    timeline = TimelineDocument(
+        "Demo",
+        assets=(asset,),
+        tracks=(
+            TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,)),
+            TimelineTrack("audio-1", "Audio 1", "audio", 1),
+        ),
+    )
+    document_path = project_dir / "Proyecto.riluma.json"
+    service = ProjectService(tmp_path / "projects")
+
+    service.save_document(
+        document_path,
+        {
+            "project_name": "Demo",
+            "paths": {"clips": [str(media_path)]},
+            "options": {},
+            "timeline": timeline,
+        },
+        base_dir=project_dir,
+    )
+
+    saved = json.loads(document_path.read_text(encoding="utf-8"))
+    loaded = service.load_document(document_path, set())
+
+    assert saved["timeline"]["assets"][0]["path"] == "Recursos/Videos/clip.mp4"
+    assert loaded.timeline["assets"][0]["path"] == str(media_path.resolve())
+    assert loaded.timeline["tracks"][0]["clips"][0]["timeline_start"] == 3.0
+
+
+def test_legacy_project_loads_with_an_empty_editable_timeline(tmp_path: Path) -> None:
+    source = tmp_path / "Legacy.riluma.json"
+    source.write_text(json.dumps({
+        "format": "riluma-project",
+        "schema_version": 1,
+        "project_name": "Legacy",
+        "paths": {"clips": []},
+        "options": {},
+    }), encoding="utf-8")
+
+    loaded = ProjectService(tmp_path / "projects").load_document(source, set())
+
+    assert loaded.timeline["format"] == "riluma-timeline"
+    assert loaded.timeline["name"] == "Legacy"
+    assert [track["kind"] for track in loaded.timeline["tracks"]] == ["video", "audio"]

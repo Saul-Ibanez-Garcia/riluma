@@ -87,3 +87,15 @@ Cuando el render produce alternativas de cobertura verificadas, la aplicación Q
 La extracción de miniaturas se ejecuta en trabajadores `QThread` con timeout acotado. El hilo de render solicita la decisión mediante una señal Qt y espera un evento; la interfaz no bloquea su propio event loop. El callback de revisión es temporal y se elimina de los ajustes antes de generar el informe y el paquete de entrega.
 
 Al aprobar una alternativa, el plan sustituye únicamente la ruta y el punto de entrada de ese fragmento; mantiene la duración original y las posiciones de corte. La aplicación vuelve a validar la existencia de la fuente, los límites de recorte y los solapamientos con otros usos de ese mismo archivo. También actualiza el encuadre y las trayectorias del sujeto con el tracking de la alternativa. Una selección inválida se rechaza y conserva el original. Las decisiones aceptadas, rechazadas o descartadas se resumen en el informe de calidad sin almacenar rutas ni payloads privados de comparación.
+
+
+
+## Núcleo de edición no destructiva
+
+`riluma_backend.domain.timeline_models` define los documentos de montaje, la biblioteca de medios, las pistas y los clips sin depender de Qt ni de FFmpeg. Cada clip referencia un medio fuente mediante identificadores estables y conserva por separado sus tiempos de entrada/salida de origen y su posición en el proyecto. La duración del clip se deriva de esos valores y de la velocidad de reproducción.
+
+`riluma_backend.application.timeline_editor` ofrece operaciones reversibles para insertar, dividir, recortar, mover, acelerar y eliminar clips. Los cambios crean nuevos documentos inmutables y se registran en un historial limitado con undo/redo. Las pistas bloqueadas y las referencias inválidas impiden operaciones; las fuentes originales permanecen intactas.
+
+El documento de línea de tiempo se guarda como un bloque versionado dentro del proyecto Riluma existente. Sus rutas de medios se serializan relativas al proyecto cuando es posible y se resuelven al cargarlo. Los proyectos anteriores que no contienen una línea de tiempo reciben una estructura vacía compatible, sin modificar sus archivos fuente durante la carga.
+
+Este núcleo es la base de la interfaz multipista, el monitor de previsualización y el render por composición. La interfaz todavía no expone todas estas operaciones: su integración visual se desarrolla en la siguiente etapa descrita en [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md).

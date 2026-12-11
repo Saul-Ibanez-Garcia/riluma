@@ -11,6 +11,7 @@ Crea videos verticales para Instagram, Facebook y YouTube con análisis audiovis
   <a href="https://github.com/Saul-Ibanez-Garcia/riluma/releases"><strong>Versiones</strong></a> ·
   <a href="docs/INSTALLATION.md">Instalación</a> ·
   <a href="docs/ARCHITECTURE.md">Arquitectura</a> ·
+  <a href="docs/EDITOR_ROADMAP.md">Editor de vídeo con IA</a> ·
   <a href="CONTRIBUTING.md">Contribuir</a> ·
   <a href="https://github.com/Saul-Ibanez-Garcia/riluma/issues">Reportar un problema</a>
 </p>

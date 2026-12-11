@@ -1,0 +1,355 @@
+"""Modelos de dominio para proyectos de edición no destructiva."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+
+ASSET_TYPES = frozenset({"video", "audio", "image", "text"})
+TRACK_TYPES = frozenset({"video", "audio", "overlay", "subtitle"})
+TRACK_MEDIA_TYPES = {
+    "video": frozenset({"video", "image"}),
+    "audio": frozenset({"audio", "video"}),
+    "overlay": frozenset({"video", "image", "text"}),
+    "subtitle": frozenset({"text"}),
+}
+
+
+def _identifier(value: Any, label: str) -> str:
+    result = str(value or "").strip()
+    if not result:
+        raise ValueError(f"El identificador de {label} no puede estar vacío.")
+    return result
+
+
+def _finite_number(value: Any, label: str, *, minimum: float | None = None) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"El valor de {label} no es numérico.") from exc
+    if not math.isfinite(result) or (minimum is not None and result < minimum):
+        raise ValueError(f"El valor de {label} no es válido.")
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineAsset:
+    """Referencia a un medio fuente; el archivo original nunca se modifica."""
+
+    asset_id: str
+    path: str
+    media_type: str
+    duration_seconds: float | None = None
+    width: int = 0
+    height: int = 0
+    frame_rate: float = 0.0
+
+    def __post_init__(self) -> None:
+        asset_id = _identifier(self.asset_id, "medio")
+        path = str(self.path or "").strip()
+        media_type = str(self.media_type or "").strip().lower()
+        if not path:
+            raise ValueError("La ruta del medio no puede estar vacía.")
+        if media_type not in ASSET_TYPES:
+            raise ValueError(f"Tipo de medio no admitido: {media_type}.")
+        duration = self.duration_seconds
+        if duration is not None:
+            duration = _finite_number(duration, "duración del medio", minimum=0.0)
+            if duration == 0.0:
+                raise ValueError("La duración conocida del medio debe ser mayor que cero.")
+        width, height = int(self.width), int(self.height)
+        if width < 0 or height < 0:
+            raise ValueError("Las dimensiones del medio no pueden ser negativas.")
+        frame_rate = _finite_number(self.frame_rate, "frecuencia del medio", minimum=0.0)
+        object.__setattr__(self, "asset_id", asset_id)
+        object.__setattr__(self, "path", path)
+        object.__setattr__(self, "media_type", media_type)
+        object.__setattr__(self, "duration_seconds", duration)
+        object.__setattr__(self, "width", width)
+        object.__setattr__(self, "height", height)
+        object.__setattr__(self, "frame_rate", frame_rate)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineAsset":
+        return cls(
+            asset_id=value.get("asset_id", ""),
+            path=value.get("path", ""),
+            media_type=value.get("media_type", "video"),
+            duration_seconds=value.get("duration_seconds"),
+            width=value.get("width", 0),
+            height=value.get("height", 0),
+            frame_rate=value.get("frame_rate", 0.0),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "asset_id": self.asset_id,
+            "path": self.path,
+            "media_type": self.media_type,
+            "duration_seconds": self.duration_seconds,
+            "width": self.width,
+            "height": self.height,
+            "frame_rate": self.frame_rate,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineClip:
+    """Instancia editable de un medio dentro de una pista."""
+
+    clip_id: str
+    asset_id: str
+    track_id: str
+    timeline_start: float
+    source_start: float
+    source_end: float
+    playback_rate: float = 1.0
+    enabled: bool = True
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        clip_id = _identifier(self.clip_id, "clip")
+        asset_id = _identifier(self.asset_id, "medio del clip")
+        track_id = _identifier(self.track_id, "pista del clip")
+        timeline_start = _finite_number(self.timeline_start, "posición en la línea de tiempo", minimum=0.0)
+        source_start = _finite_number(self.source_start, "entrada de fuente", minimum=0.0)
+        source_end = _finite_number(self.source_end, "salida de fuente", minimum=0.0)
+        playback_rate = _finite_number(self.playback_rate, "velocidad", minimum=0.0)
+        if source_end <= source_start:
+            raise ValueError("La salida de fuente debe ser posterior a la entrada.")
+        if not 0.1 <= playback_rate <= 16.0:
+            raise ValueError("La velocidad del clip debe estar entre 0.1x y 16x.")
+        object.__setattr__(self, "clip_id", clip_id)
+        object.__setattr__(self, "asset_id", asset_id)
+        object.__setattr__(self, "track_id", track_id)
+        object.__setattr__(self, "timeline_start", timeline_start)
+        object.__setattr__(self, "source_start", source_start)
+        object.__setattr__(self, "source_end", source_end)
+        object.__setattr__(self, "playback_rate", playback_rate)
+        object.__setattr__(self, "enabled", bool(self.enabled))
+        object.__setattr__(self, "label", str(self.label or "").strip())
+
+    @property
+    def duration(self) -> float:
+        return (self.source_end - self.source_start) / self.playback_rate
+
+    @property
+    def timeline_end(self) -> float:
+        return self.timeline_start + self.duration
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineClip":
+        return cls(
+            clip_id=value.get("clip_id", ""),
+            asset_id=value.get("asset_id", ""),
+            track_id=value.get("track_id", ""),
+            timeline_start=value.get("timeline_start", 0.0),
+            source_start=value.get("source_start", 0.0),
+            source_end=value.get("source_end", 0.0),
+            playback_rate=value.get("playback_rate", 1.0),
+            enabled=value.get("enabled", True),
+            label=value.get("label", ""),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "clip_id": self.clip_id,
+            "asset_id": self.asset_id,
+            "track_id": self.track_id,
+            "timeline_start": self.timeline_start,
+            "source_start": self.source_start,
+            "source_end": self.source_end,
+            "playback_rate": self.playback_rate,
+            "enabled": self.enabled,
+            "label": self.label,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineTrack:
+    """Pista independiente de vídeo, audio, superposición o subtítulos."""
+
+    track_id: str
+    name: str
+    kind: str
+    order: int
+    clips: tuple[TimelineClip, ...] = field(default_factory=tuple)
+    muted: bool = False
+    hidden: bool = False
+    locked: bool = False
+
+    def __post_init__(self) -> None:
+        track_id = _identifier(self.track_id, "pista")
+        name = str(self.name or "").strip()
+        kind = str(self.kind or "").strip().lower()
+        if not name:
+            raise ValueError("La pista debe tener un nombre.")
+        if kind not in TRACK_TYPES:
+            raise ValueError(f"Tipo de pista no admitido: {kind}.")
+        clips = tuple(self.clips)
+        if any(not isinstance(clip, TimelineClip) for clip in clips):
+            raise ValueError("La pista contiene un clip no válido.")
+        if any(clip.track_id != track_id for clip in clips):
+            raise ValueError("Cada clip debe referenciar la pista que lo contiene.")
+        clip_ids = [clip.clip_id for clip in clips]
+        if len(clip_ids) != len(set(clip_ids)):
+            raise ValueError("Una pista no puede contener identificadores de clip duplicados.")
+        object.__setattr__(self, "track_id", track_id)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "order", int(self.order))
+        object.__setattr__(self, "clips", clips)
+        object.__setattr__(self, "muted", bool(self.muted))
+        object.__setattr__(self, "hidden", bool(self.hidden))
+        object.__setattr__(self, "locked", bool(self.locked))
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineTrack":
+        raw_clips = value.get("clips", [])
+        if not isinstance(raw_clips, (list, tuple)) or any(not isinstance(item, Mapping) for item in raw_clips):
+            raise ValueError("La lista de clips de una pista no es válida.")
+        return cls(
+            track_id=value.get("track_id", ""),
+            name=value.get("name", ""),
+            kind=value.get("kind", "video"),
+            order=value.get("order", 0),
+            clips=tuple(TimelineClip.from_mapping(item) for item in raw_clips),
+            muted=value.get("muted", False),
+            hidden=value.get("hidden", False),
+            locked=value.get("locked", False),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "track_id": self.track_id,
+            "name": self.name,
+            "kind": self.kind,
+            "order": self.order,
+            "clips": [clip.to_mapping() for clip in self.clips],
+            "muted": self.muted,
+            "hidden": self.hidden,
+            "locked": self.locked,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineDocument:
+    """Documento de montaje con referencias a fuentes y operaciones reversibles."""
+
+    name: str
+    width: int = 1920
+    height: int = 1080
+    frame_rate: float = 30.0
+    assets: tuple[TimelineAsset, ...] = field(default_factory=tuple)
+    tracks: tuple[TimelineTrack, ...] = field(default_factory=tuple)
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        name = str(self.name or "").strip()
+        if not name:
+            raise ValueError("La línea de tiempo debe tener un nombre.")
+        width, height = int(self.width), int(self.height)
+        if width <= 0 or height <= 0:
+            raise ValueError("La resolución de la línea de tiempo debe ser positiva.")
+        frame_rate = _finite_number(self.frame_rate, "frecuencia de fotogramas", minimum=0.0)
+        if not 1.0 <= frame_rate <= 240.0:
+            raise ValueError("La frecuencia de fotogramas debe estar entre 1 y 240 FPS.")
+        assets, tracks = tuple(self.assets), tuple(self.tracks)
+        if any(not isinstance(asset, TimelineAsset) for asset in assets):
+            raise ValueError("La biblioteca contiene un medio no válido.")
+        if any(not isinstance(track, TimelineTrack) for track in tracks):
+            raise ValueError("La línea de tiempo contiene una pista no válida.")
+        asset_ids = [asset.asset_id for asset in assets]
+        track_ids = [track.track_id for track in tracks]
+        clip_ids = [clip.clip_id for track in tracks for clip in track.clips]
+        if len(asset_ids) != len(set(asset_ids)):
+            raise ValueError("La biblioteca no puede contener identificadores de medio duplicados.")
+        if len(track_ids) != len(set(track_ids)):
+            raise ValueError("La línea de tiempo no puede contener pistas duplicadas.")
+        if len(clip_ids) != len(set(clip_ids)):
+            raise ValueError("La línea de tiempo no puede contener identificadores de clip duplicados.")
+        assets_by_id = {asset.asset_id: asset for asset in assets}
+        for track in tracks:
+            for clip in track.clips:
+                asset = assets_by_id.get(clip.asset_id)
+                if asset is None:
+                    raise ValueError(f"El clip '{clip.clip_id}' referencia un medio inexistente.")
+                if asset.media_type not in TRACK_MEDIA_TYPES[track.kind]:
+                    raise ValueError(
+                        f"El medio '{asset.asset_id}' no es compatible con la pista '{track.name}'."
+                    )
+                if asset.duration_seconds is not None and clip.source_end > asset.duration_seconds + 1e-6:
+                    raise ValueError(f"El clip '{clip.clip_id}' excede la duración de su medio.")
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError("La versión de línea de tiempo no es compatible.")
+        version = self.schema_version
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "width", width)
+        object.__setattr__(self, "height", height)
+        object.__setattr__(self, "frame_rate", frame_rate)
+        object.__setattr__(self, "assets", assets)
+        object.__setattr__(self, "tracks", tracks)
+        object.__setattr__(self, "schema_version", version)
+
+    @property
+    def duration(self) -> float:
+        return max(
+            (clip.timeline_end for track in self.tracks for clip in track.clips if clip.enabled),
+            default=0.0,
+        )
+
+    @classmethod
+    def empty(
+        cls, name: str = "Proyecto", *, width: int = 1920,
+        height: int = 1080, frame_rate: float = 30.0,
+    ) -> "TimelineDocument":
+        return cls(
+            name=name, width=width, height=height, frame_rate=frame_rate,
+            tracks=(
+                TimelineTrack("video-1", "Vídeo 1", "video", 0),
+                TimelineTrack("audio-1", "Audio 1", "audio", 1),
+            ),
+        )
+
+    @classmethod
+    def from_payload(cls, value: Mapping[str, Any]) -> "TimelineDocument":
+        if not isinstance(value, Mapping):
+            raise ValueError("El documento de línea de tiempo no es válido.")
+        if value.get("format") != "riluma-timeline":
+            raise ValueError("El archivo no tiene el formato de línea de tiempo de Riluma.")
+        raw_assets, raw_tracks = value.get("assets", []), value.get("tracks", [])
+        if (
+            not isinstance(raw_assets, (list, tuple))
+            or not isinstance(raw_tracks, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_assets)
+            or any(not isinstance(item, Mapping) for item in raw_tracks)
+        ):
+            raise ValueError("La biblioteca o las pistas de la línea de tiempo no son válidas.")
+        return cls(
+            name=value.get("name", "Proyecto"),
+            width=value.get("width", 1920),
+            height=value.get("height", 1080),
+            frame_rate=value.get("frame_rate", 30.0),
+            assets=tuple(TimelineAsset.from_mapping(item) for item in raw_assets),
+            tracks=tuple(TimelineTrack.from_mapping(item) for item in raw_tracks),
+            schema_version=value.get("schema_version", 1),
+        )
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "format": "riluma-timeline",
+            "schema_version": self.schema_version,
+            "name": self.name,
+            "width": self.width,
+            "height": self.height,
+            "frame_rate": self.frame_rate,
+            "assets": [asset.to_mapping() for asset in self.assets],
+            "tracks": [track.to_mapping() for track in self.tracks],
+        }
+
+
+__all__ = [
+    "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset", "TimelineClip",
+    "TimelineDocument", "TimelineTrack",
+]
