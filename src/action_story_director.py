@@ -371,7 +371,9 @@ def analyze_action_story_sequence(
             previous_scene_index = int(matched_entity["last_scene_index"])
             gap = scene_index - previous_scene_index
             subject_appearance_index = int(matched_entity["scene_count"]) + 1
-            if gap > 1:
+            if matched_entity["scene_count"] == 0:
+                perspective_guidance = "establish_subject_perspective"
+            elif gap > 1:
                 matched_entity["reappearance_count"] += 1
                 reappearance_count += 1
                 perspective_guidance = "reestablish_returning_subject"
@@ -395,9 +397,6 @@ def analyze_action_story_sequence(
                 perspective_guidance = "vary_subject_scale_if_coverage_allows"
                 repeated_scale_warning_count += 1
                 sequence_review_count += 1
-            if lead_room_status == "opposed":
-                perspective_guidance = "review_lead_room_alignment"
-                sequence_review_count += 1
             sequence_action = _sequence_progression(matched_entity.get("last_action"), action)
             progression_status = str(sequence_action.get("status", "not_measurable"))
             if progression_status != "not_measurable":
@@ -416,6 +415,10 @@ def analyze_action_story_sequence(
                 matched_entity["last_scale"] = shot_scale
         elif eligible and match_status == "ambiguous":
             perspective_guidance = "avoid_unverified_subject_link"
+
+        if lead_room_status == "opposed":
+            perspective_guidance = "review_lead_room_alignment"
+            sequence_review_count += 1
 
         annotations.append({
             "scene_index": scene_index,
@@ -442,7 +445,7 @@ def analyze_action_story_sequence(
         left_id = left.get("sequence_subject_id")
         right_id = right.get("sequence_subject_id")
         if left_id and right_id:
-            relation = "same_subject" if left_id == right_id else "different_subject"
+            relation = "same_appearance_candidate" if left_id == right_id else "different_appearance_candidate"
         else:
             relation = "not_measurable"
         relation_counts[relation] = relation_counts.get(relation, 0) + 1
@@ -465,14 +468,14 @@ def analyze_action_story_sequence(
         "scene_count": scene_count,
         "tracked_scene_count": tracked_scene_count,
         "appearance_signature_scene_count": signature_scene_count,
-        "sequence_subject_count": len(entities),
-        "recurring_subject_count": recurring_subject_count,
+        "sequence_subject_candidate_count": len(entities),
+        "recurring_subject_candidate_count": recurring_subject_count,
         "subject_reappearance_count": reappearance_count,
-        "same_subject_boundary_count": relation_counts.get("same_subject", 0),
-        "different_subject_boundary_count": relation_counts.get("different_subject", 0),
+        "same_appearance_candidate_boundary_count": relation_counts.get("same_appearance_candidate", 0),
+        "different_appearance_candidate_boundary_count": relation_counts.get("different_appearance_candidate", 0),
         "unmeasurable_subject_boundary_count": relation_counts.get("not_measurable", 0),
         "subject_match_coverage_ratio": round(
-            (relation_counts.get("same_subject", 0) + relation_counts.get("different_subject", 0))
+            (relation_counts.get("same_appearance_candidate", 0) + relation_counts.get("different_appearance_candidate", 0))
             / max(1, len(boundaries)), 3,
         ) if boundaries else 0.0,
         "perspective_measured_scene_count": perspective_measured_count,
