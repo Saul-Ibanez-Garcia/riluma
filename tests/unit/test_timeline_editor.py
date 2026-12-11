@@ -275,6 +275,20 @@ def test_keyframe_interpolation_is_editable_and_reversible():
         editor.set_clip_keyframe_interpolation("clip-1", 0.0, "bounce")
 
 
+def test_inserting_keyframe_inside_eased_segment_keeps_its_curve():
+    editor = make_editor()
+    add_clip(editor)
+    editor.set_clip_keyframe("clip-1", 0.0, position_x=0.0)
+    editor.set_clip_keyframe("clip-1", 4.0, position_x=100.0)
+    editor.set_clip_keyframe_interpolation("clip-1", 0.0, "ease_out")
+
+    inserted = editor.set_clip_keyframe(
+        "clip-1", 2.0, position_x=75.0,
+    )
+
+    assert inserted.keyframes[1].interpolation == "ease_out"
+
+
 def test_reset_transform_clears_clip_keyframes():
     editor = make_editor()
     add_clip(editor)
