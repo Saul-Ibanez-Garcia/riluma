@@ -214,6 +214,8 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
         )
         montage_plan = decisions["montage_plan"]
         automatic_plan["clips"] = decisions["clip_effects"]
+        if decisions["accepted_count"]:
+            settings["_riluma_editorial_plan"] = _summarize_editorial_plan(montage_plan)
         accepted_ids = set(decisions["accepted_proposal_ids"])
         rejected_ids = set(decisions["rejected_proposal_ids"])
         for proposal in coverage_summary.get("proposals", []):
