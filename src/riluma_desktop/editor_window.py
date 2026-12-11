@@ -311,8 +311,8 @@ class TransformHandlesOverlay(QWidget):
     transform_committed = Signal(str, float, float, float, float, float)
 
     HANDLE_RADIUS = 9.0
-    ROTATION_OFFSET = 28.0
-    CANVAS_MARGIN = 22.0
+    ROTATION_OFFSET = 18.0
+    CANVAS_MARGIN = 30.0
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
