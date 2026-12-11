@@ -463,8 +463,17 @@ def test_live_monitor_evaluates_keyframes_at_the_current_playhead(qapp):
         )
         window._playhead_seconds = 2.0
 
+        selected = window._selected_clip()
+        assert selected is not None
+        assert selected.transform_at(2.0).position_x == pytest.approx(60.0)
+        assert window._monitor_source_type == "image"
+        assert window._monitor_asset_id == selected.asset_id
+        assert window.preview_stack.currentWidget() is window.video_widget
+        assert window._active_monitor_item() is window.image_item
+
         window._refresh_transform_inspector()
 
+        assert window.position_x_spin.value() == pytest.approx(60.0)
         assert window.image_item.pos().x() == pytest.approx(
             window.timeline_document.width / 2.0 + 60.0,
         )
