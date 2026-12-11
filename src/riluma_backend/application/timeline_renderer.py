@@ -199,12 +199,12 @@ def build_timeline_render_command(
             f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
             f"{_number(clip.timeline_start)}/TB,"
             f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
-            f"setsar=1,fps={frame_rate},format=yuv420p[{layer_label}]"
+            f"setsar=1,fps={frame_rate},format=yuva420p[{layer_label}]"
         )
         graph.append(
             f"[{current_base}][{layer_label}]"
-            f"overlay=x=0:y=0:eof_action=pass:shortest=0:repeatlast=0:format=auto"
+            f"overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:"
+            f"shortest=0:repeatlast=0:format=auto"
             f"[{next_base}]"
         )
         current_base = next_base
