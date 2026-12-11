@@ -205,6 +205,22 @@ def test_transform_keyframe_rejects_unknown_interpolation_curve():
         TransformKeyframe(0.0, interpolation="bounce")
 
 
+def test_transform_at_keeps_the_active_curve_metadata():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    clip = TimelineClip(
+        "clip", "asset-1", "video-1", 0.0, 0.0, 4.0,
+        keyframes=(
+            TransformKeyframe(0.0, interpolation="ease_in"),
+            TransformKeyframe(2.0, interpolation="ease_out"),
+            TransformKeyframe(4.0),
+        ),
+    )
+
+    assert clip.transform_at(1.0).interpolation == "ease_in"
+    assert clip.transform_at(2.0).interpolation == "ease_out"
+
+
 def test_transform_keyframes_hold_base_before_first_and_last_after_end():
     from riluma_backend.domain.timeline_models import TransformKeyframe
 
