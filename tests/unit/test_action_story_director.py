@@ -185,3 +185,23 @@ def test_action_story_progression_refuses_low_confidence_tracks() -> None:
     assert result["status"] == "not_measurable"
     assert result["score"] is None
     assert result["visual_continuation"] == "neutral_transition"
+
+
+
+def test_action_summary_counts_subject_changes_without_inventing_a_continuity_score() -> None:
+    from action_story_director import summarize_action_continuity
+
+    summary = summarize_action_continuity([{
+        "action_continuity": "not_measurable",
+        "action_continuity_score": None,
+        "action_progression": "subject_change",
+        "action_progression_score": None,
+        "visual_continuation": "establish_new_subject",
+    }])
+
+    assert summary["status"] == "measured"
+    assert summary["measured_boundary_count"] == 1
+    assert summary["action_progression_count"] == 1
+    assert summary["mean_action_progression_score"] is None
+    assert summary["action_progression_counts"]["subject_change"] == 1
+    assert summary["mean_continuity_score"] is None
