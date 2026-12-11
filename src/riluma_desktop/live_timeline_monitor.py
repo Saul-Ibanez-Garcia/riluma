@@ -168,8 +168,9 @@ class LiveTimelineCompositor(QObject):
             player.setAudioOutput(audio_output)
             if isinstance(item, QGraphicsVideoItem):
                 player.setVideoOutput(item)
-            player.setSource(QUrl.fromLocalFile(asset.path))
-            player.setPlaybackRate(clip.playback_rate)
+            if asset.media_type != "image":
+                player.setSource(QUrl.fromLocalFile(asset.path))
+                player.setPlaybackRate(clip.playback_rate)
             player.errorOccurred.connect(
                 lambda _error, _message, name=Path(asset.path).name:
                 self.media_error.emit(f"No se pudo reproducir '{name}'.")
@@ -256,6 +257,9 @@ class LiveTimelineCompositor(QObject):
 
             if layer.item is not None:
                 self._apply_visual_transform(layer, position)
+            if layer.spec.asset.media_type == "image":
+                layer.active = True
+                continue
             source_time = self._clip_source_time(clip, position)
             expected_ms = max(0, round(source_time * 1000))
             actual_seconds = layer.player.position() / 1000.0
@@ -368,11 +372,13 @@ class LiveTimelineCompositor(QObject):
             layer.player.setSource(QUrl())
             if layer.item is not None:
                 self._scene.removeItem(layer.item)
-                layer.item.deleteLater()
+                if isinstance(layer.item, QGraphicsVideoItem):
+                    layer.item.deleteLater()
             layer.player.deleteLater()
             layer.audio_output.deleteLater()
         self._layers.clear()
         self._preview_transforms.clear()
+        self._document = TimelineDocument.empty("Monitor en vivo")
 
     def stop(self) -> None:
         self.pause()
