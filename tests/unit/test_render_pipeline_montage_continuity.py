@@ -59,3 +59,31 @@ def test_editorial_plan_summary_counts_semantic_matches_below_threshold() -> Non
     assert summary["insufficient_semantic_match_count"] == 1
     assert summary["semantic_match_threshold"] == 0.25
     assert summary["mean_best_available_semantic_match"] == 0.30
+
+
+
+def test_editorial_summary_counts_narrative_role_tie_breaks() -> None:
+    summary = _summarize_editorial_plan([
+        {
+            "path": Path("opening.mp4"), "take": 2.0,
+            "semantic_match_score": 0.40, "semantic_match_margin": 0.004,
+            "semantic_match_sufficient": True,
+            "semantic_selection_mode": "hook_role_tiebreak",
+            "story_role": "hook",
+            "story_role_confidence": 0.8,
+            "story_role_evidence": "linguistic_cue",
+        },
+        {
+            "path": Path("development.mp4"), "take": 2.0,
+            "semantic_match_score": 0.52, "semantic_match_margin": 0.12,
+            "semantic_match_sufficient": True,
+            "semantic_selection_mode": "semantic_priority",
+            "story_role": "development",
+            "story_role_confidence": 0.7,
+            "story_role_evidence": "linguistic_cue",
+        },
+    ])
+
+    assert summary["narrative_role_tiebreak_scene_count"] == 1
+    assert summary["narrative_arc"]["role_counts"]["hook"] == 1
+    assert summary["narrative_arc"]["linguistic_cue_scene_count"] == 2
