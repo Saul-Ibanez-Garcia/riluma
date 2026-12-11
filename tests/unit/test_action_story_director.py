@@ -374,3 +374,21 @@ def test_sequence_summary_does_not_expose_signatures_paths_or_narration() -> Non
     assert "private narration" not in serialized
     assert "appearance_signature" not in result
     assert all("appearance_signature" not in item for item in result["scene_annotations"])
+
+
+def test_sequence_analysis_keeps_medium_similarity_as_unmeasurable() -> None:
+    from action_story_director import analyze_action_story_sequence
+
+    result = analyze_action_story_sequence(
+        [
+            _sequence_track(_sequence_signature((1.0, 0.0))),
+            _sequence_track(_sequence_signature((0.5, 0.5))),
+        ],
+        [{}, {}],
+    )
+
+    assert result["scene_annotations"][1]["subject_match_status"] == "ambiguous"
+    assert result["scene_annotations"][1]["sequence_subject_id"] is None
+    assert result["same_appearance_candidate_boundary_count"] == 0
+    assert result["different_appearance_candidate_boundary_count"] == 0
+    assert result["unmeasurable_subject_boundary_count"] == 1
