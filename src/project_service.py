@@ -319,6 +319,9 @@ class ProjectService:
                 serialized_assets.append(asset)
             timeline_payload["assets"] = serialized_assets
             payload["timeline"] = timeline_payload
+        editor_state = state.get("editor_state")
+        if isinstance(editor_state, Mapping):
+            payload["editor_state"] = dict(editor_state)
         for metadata_key in ("project_id", "document_revision", "created_at", "updated_at"):
             if metadata_key in state:
                 payload[metadata_key] = state[metadata_key]
