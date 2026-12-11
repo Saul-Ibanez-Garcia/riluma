@@ -138,7 +138,10 @@ class TimelineCanvas(QWidget):
         track_count = max(2, len(document.tracks))
         duration = max(45.0, document.duration + 12.0)
         width = self.LABEL_WIDTH + int(duration * self._pixels_per_second)
-        self.setMinimumSize(min(160000, max(900, width)), self.RULER_HEIGHT + track_count * self.TRACK_HEIGHT + 8)
+        canvas_width = min(160000, max(900, width))
+        canvas_height = self.RULER_HEIGHT + track_count * self.TRACK_HEIGHT + 8
+        self.setMinimumSize(canvas_width, canvas_height)
+        self.resize(canvas_width, canvas_height)
         self.updateGeometry()
         self.update()
 
@@ -662,6 +665,9 @@ class RilumaEditorWindow(QMainWindow):
 
     def _show_asset_preview(self, asset: TimelineAsset) -> None:
         if asset.media_type == "image":
+            if self.player is not None:
+                self.player.stop()
+            self._active_media_path = ""
             pixmap = QPixmap(asset.path)
             if pixmap.isNull():
                 self.preview_placeholder.setText("No se pudo cargar la imagen.")
@@ -676,8 +682,10 @@ class RilumaEditorWindow(QMainWindow):
                 )
                 self.preview_stack.setCurrentWidget(self.image_preview)
         elif self.player is not None:
-            self.player.stop()
-            self.player.setSource(QUrl.fromLocalFile(asset.path))
+            if self._active_media_path != asset.path:
+                self.player.stop()
+                self.player.setSource(QUrl.fromLocalFile(asset.path))
+                self._active_media_path = asset.path
             self.player.setPosition(0)
             self.preview_stack.setCurrentWidget(self.video_widget)
         else:
@@ -765,6 +773,8 @@ class RilumaEditorWindow(QMainWindow):
                 self._show_asset_preview(asset)
                 if self.player is not None:
                     source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
+                    if self._active_media_path != asset.path:
+                        self._show_asset_preview(asset)
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
 
@@ -867,7 +877,9 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._playing_clip_id = clip.clip_id
         self.preview_stack.setCurrentWidget(self.video_widget)
-        self.player.setSource(QUrl.fromLocalFile(asset.path))
+        if self._active_media_path != asset.path:
+            self.player.setSource(QUrl.fromLocalFile(asset.path))
+            self._active_media_path = asset.path
         self.player.setPosition(int(clip.source_start * 1000))
         self.player.play()
         self.play_button.setText("Ⅱ")
@@ -877,6 +889,9 @@ class RilumaEditorWindow(QMainWindow):
         if clip is None:
             return
         source_time = position_ms / 1000.0
+        if source_time >= clip.source_end - 0.025:
+            self._advance_playback(clip)
+            return
         self._playhead_seconds = max(
             0.0,
             clip.timeline_start + (source_time - clip.source_start) / clip.playback_rate,
@@ -894,26 +909,31 @@ class RilumaEditorWindow(QMainWindow):
         _track, clip = self._find_clip(self._playing_clip_id)
         return clip
 
+    def _advance_playback(self, current: TimelineClip) -> None:
+        if self._playing_clip_id != current.clip_id:
+            return
+        self._playing_clip_id = ""
+        track, _clip = self._find_clip(current.clip_id)
+        following = sorted(
+            (item for item in track.clips if item.timeline_start >= current.timeline_end - 0.05),
+            key=lambda item: item.timeline_start,
+        ) if track is not None else []
+        if following:
+            self._playhead_seconds = following[0].timeline_start
+            self._play_clip(following[0])
+            return
+        if self.player is not None:
+            self.player.pause()
+        self.play_button.setText("▶")
+        self._playhead_seconds = current.timeline_end
+        self._refresh_timeline()
+
     def _on_media_status(self, status) -> None:
         if QMediaPlayer is None or status != QMediaPlayer.MediaStatus.EndOfMedia:
             return
         current = self._selected_playing_clip()
-        if current is None:
-            return
-        track, _clip = self._find_clip(current.clip_id)
-        if track is None:
-            return
-        following = sorted(
-            (item for item in track.clips if item.timeline_start >= current.timeline_end - 0.05),
-            key=lambda item: item.timeline_start,
-        )
-        if following:
-            self._play_clip(following[0])
-            return
-        self._playing_clip_id = ""
-        self.play_button.setText("▶")
-        self._playhead_seconds = current.timeline_end
-        self._refresh_timeline()
+        if current is not None:
+            self._advance_playback(current)
 
     def _on_player_error(self, _error) -> None:
         if self.player is not None:
