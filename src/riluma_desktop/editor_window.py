@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QPoint, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+    QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
@@ -22,8 +22,7 @@ except ImportError:  # La instalación mínima todavía puede abrir el editor.
     QMediaPlayer = None
     QVideoWidget = None
 
-from media_metadata_service import MediaMetadataService
-from media_runtime import find_ffmpeg, probe_media
+from media_runtime import probe_media
 from project_service import ProjectService
 from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
@@ -549,14 +548,13 @@ class RilumaEditorWindow(QMainWindow):
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("Archivo")
-        for label, callback, shortcut in (
-            ("Nuevo proyecto", self._new_project, "Ctrl+N"),
-            ("Abrir proyecto…", self._open_project, "Ctrl+O"),
-            ("Guardar proyecto", self._save_project, "Ctrl+S"),
-            ("Importar medios…", self._import_media_dialog, "Ctrl+I"),
+        for label, callback in (
+            ("Nuevo proyecto", self._new_project),
+            ("Abrir proyecto…", self._open_project),
+            ("Guardar proyecto", self._save_project),
+            ("Importar medios…", self._import_media_dialog),
         ):
             action = QAction(label, self)
-            action.setShortcut(QKeySequence(shortcut))
             action.triggered.connect(callback)
             file_menu.addAction(action)
 
