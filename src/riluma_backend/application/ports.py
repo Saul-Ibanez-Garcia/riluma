@@ -75,7 +75,7 @@ class TimelineRenderRuntimePort(Protocol):
     def run(
         self, command: Sequence[str], on_log: LogCallback,
         cancel_event: Event | None = None,
-        progress: ProgressCallback | None = None,
+        progress_callback: ProgressCallback | None = None,
         progress_duration: float | None = None,
         progress_start: float = 0.0,
         progress_end: float = 100.0,
