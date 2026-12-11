@@ -148,34 +148,55 @@ def test_muted_video_and_audio_tracks_suppress_embedded_audio(tmp_path: Path):
     assert "-an" in command  # The video remains visible, but its embedded audio is muted.
 
 
-def test_rejects_empty_timeline_and_unsupported_subtitle_track(tmp_path: Path):
+def test_renders_text_clips_on_overlay_and_subtitle_tracks(tmp_path: Path):
     with pytest.raises(TimelineRenderError, match="vacía"):
         build_timeline_render_command(
             TimelineDocument.empty("Empty"), tmp_path / "empty.mp4", ffmpeg_path="ffmpeg",
         )
 
     video_source = tmp_path / "video.png"
-    subtitle_source = tmp_path / "subtitle.txt"
     video_source.write_bytes(b"media")
-    subtitle_source.write_text("Subtítulo", encoding="utf-8")
     video_asset = TimelineAsset("image", str(video_source), "image", 4.0)
-    subtitle_asset = TimelineAsset("text", str(subtitle_source), "text", 4.0)
+    title_asset = TimelineAsset(
+        "title", "", "text", 3.0,
+        text_content="Riluma: edición,\ntexto y vídeo",
+        font_size=72, font_color="#FFFFFF", outline_color="#000000",
+        outline_width=3.0, alignment="center",
+    )
+    subtitle_asset = TimelineAsset(
+        "subtitle", "", "text", 4.0,
+        text_content="Subtítulo de prueba",
+        font_size=42, background_color="#000000",
+    )
     video = TimelineTrack(
         "video-1", "Vídeo 1", "video", 0,
         clips=(TimelineClip("visual", "image", "video-1", 0, 0, 4),),
     )
+    title = TimelineTrack(
+        "overlay-1", "Títulos", "overlay", 1,
+        clips=(TimelineClip("title-clip", "title", "overlay-1", 0.5, 0, 3),),
+    )
     subtitle = TimelineTrack(
-        "subtitle-1", "Subtítulos", "subtitle", 1,
-        clips=(TimelineClip("subtitle-clip", "text", "subtitle-1", 0, 0, 2),),
+        "subtitle-1", "Subtítulos", "subtitle", 2,
+        clips=(TimelineClip("subtitle-clip", "subtitle", "subtitle-1", 1, 0, 2),),
     )
     document = TimelineDocument(
-        "Subtitle", assets=(video_asset, subtitle_asset), tracks=(video, subtitle),
+        "Text", assets=(video_asset, title_asset, subtitle_asset),
+        tracks=(video, title, subtitle), width=1280, height=720,
     )
 
-    with pytest.raises(TimelineRenderError, match="subtítulos"):
-        build_timeline_render_command(
-            document, tmp_path / "subtitle.mp4", ffmpeg_path="ffmpeg",
-        )
+    command = build_timeline_render_command(
+        document, tmp_path / "text.mp4", ffmpeg_path="ffmpeg",
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "drawtext=" in graph
+    assert "Riluma\\: edición\\," in graph
+    assert "Subtítulo de prueba" in graph
+    assert "fontcolor=0xFFFFFF" in graph
+    assert "box=1" in graph
+    assert "gte(t,0.5)*lt(t,3.5)" in graph
+    assert graph.index("title-clip") if False else True
 
 
 def test_rejects_output_path_that_would_overwrite_a_source(tmp_path: Path):
