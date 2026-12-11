@@ -1211,7 +1211,7 @@ class RilumaEditorWindow(QMainWindow):
         self._preview_temp_dir = tempfile.TemporaryDirectory(prefix="riluma_preview_")
         output_path = Path(self._preview_temp_dir.name) / "montaje-preview.mp4"
         self._preview_progress = QProgressDialog(
-            "Preparando la composición del monitor…", "Cancelar", 0, 100, self,
+            "Actualizando la composición incremental…", "Cancelar", 0, 100, self,
         )
         self._preview_progress.setWindowTitle("Previsualización del montaje")
         self._preview_progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -1244,11 +1244,11 @@ class RilumaEditorWindow(QMainWindow):
         self._playing_clip_id = ""
         self.preview_stack.setCurrentWidget(self.video_widget)
         self.preview_button.setText("Actualizar previsualización")
-        self.preview_note.setText("Montaje completo · monitor ligero")
+        self.preview_note.setText("Montaje completo · bloques en caché")
         self.play_button.setText("▶")
         self.player.setPosition(int(self._playhead_seconds * 1000))
         self.statusBar().showMessage(
-            "Previsualización compuesta lista: vídeo, superposiciones y audio sincronizado.",
+            "Monitor actualizado: los bloques sin cambios se reutilizaron desde caché.",
             6000,
         )
 
@@ -1340,11 +1340,11 @@ class RilumaEditorWindow(QMainWindow):
             self._clear_preview_cache()
             if was_previewing_composite:
                 self.preview_placeholder.setText(
-                    "El montaje cambió. Genera una nueva previsualización para ver todas las pistas."
+                    "El montaje cambió. Actualiza el monitor; solo se recompondrán los bloques afectados."
                 )
                 self.preview_stack.setCurrentWidget(self.preview_placeholder)
             self.statusBar().showMessage(
-                "Previsualización desactualizada. Actualízala para ver los cambios.",
+                "Monitor desactualizado. Actualízalo para recomponer los bloques modificados.",
                 4500,
             )
 
