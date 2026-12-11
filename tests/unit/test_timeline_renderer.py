@@ -307,3 +307,40 @@ def test_render_rejects_missing_audio_stream_before_publishing(tmp_path: Path):
 
     assert not output.exists()
     assert not list(tmp_path.glob(".result.*.tmp.mp4"))
+
+
+def test_clip_transform_is_applied_to_the_visual_render_graph(tmp_path: Path):
+    from dataclasses import replace
+
+    document = make_document(tmp_path)
+    track = document.tracks[0]
+    transformed_clip = replace(
+        track.clips[0],
+        position_x=125,
+        position_y=-40,
+        scale_x=1.5,
+        scale_y=0.75,
+        rotation_degrees=30,
+        opacity=0.6,
+    )
+    transformed_track = replace(
+        track, clips=(transformed_clip, *track.clips[1:]),
+    )
+    transformed_document = replace(
+        document,
+        tracks=(transformed_track, *document.tracks[1:]),
+    )
+
+    command = build_timeline_render_command(
+        transformed_document,
+        tmp_path / "transformed.mp4",
+        ffmpeg_path="ffmpeg",
+        audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "trunc(iw*1.5/2)*2" in graph
+    assert "trunc(ih*0.75/2)*2" in graph
+    assert "rotate=0.523598776" in graph
+    assert "colorchannelmixer=aa=0.6" in graph
+    assert "overlay=x=(W-w)/2+125:y=(H-h)/2-40" in graph

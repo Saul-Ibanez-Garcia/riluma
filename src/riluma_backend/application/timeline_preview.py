@@ -41,7 +41,7 @@ def build_preview_document(
     max_height: int = 640,
     max_frame_rate: float = 15.0,
 ) -> TimelineDocument:
-    """Reduce resolución y FPS sin alterar tiempos, pistas ni referencias."""
+    """Reduce resolución/FPS y adapta desplazamientos al espacio del proxy."""
     if not isinstance(document, TimelineDocument):
         raise TypeError("Se esperaba un documento de línea de tiempo válido.")
     if (
@@ -62,11 +62,26 @@ def build_preview_document(
     width = max(2, int(document.width * scale) // 2 * 2)
     height = max(2, int(document.height * scale) // 2 * 2)
     frame_rate = min(document.frame_rate, float(max_frame_rate))
+    scaled_tracks = tuple(
+        replace(
+            track,
+            clips=tuple(
+                replace(
+                    clip,
+                    position_x=clip.position_x * scale,
+                    position_y=clip.position_y * scale,
+                )
+                for clip in track.clips
+            ),
+        )
+        for track in document.tracks
+    )
     return replace(
         document,
         width=width,
         height=height,
         frame_rate=frame_rate,
+        tracks=scaled_tracks,
     )
 
 

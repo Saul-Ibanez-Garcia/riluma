@@ -81,3 +81,63 @@ def test_audio_media_can_be_placed_on_audio_track_but_not_video_track():
     video_track = TimelineTrack("video-track", "Vídeo", "video", 0, (video_clip,))
     with pytest.raises(ValueError, match="no es compatible"):
         TimelineDocument("Demo", assets=(audio_asset,), tracks=(video_track,))
+
+
+def test_clip_transform_fields_round_trip_and_default_for_legacy_projects():
+    document = make_document()
+    clip = document.tracks[0].clips[0]
+    transformed = TimelineClip(
+        clip.clip_id, clip.asset_id, clip.track_id,
+        clip.timeline_start, clip.source_start, clip.source_end,
+        position_x=125.5, position_y=-48.0,
+        scale_x=1.25, scale_y=0.8,
+        rotation_degrees=17.5, opacity=0.65,
+    )
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (transformed,))
+    project = TimelineDocument("Demo", assets=document.assets, tracks=(track,))
+
+    restored = TimelineDocument.from_payload(project.to_payload())
+    legacy_payload = project.to_payload()
+    legacy_clip = legacy_payload["tracks"][0]["clips"][0]
+    for key in (
+        "position_x", "position_y", "scale_x", "scale_y",
+        "rotation_degrees", "opacity",
+    ):
+        legacy_clip.pop(key)
+
+    legacy_restored = TimelineDocument.from_payload(legacy_payload)
+    restored_clip = restored.tracks[0].clips[0]
+    legacy_clip_restored = legacy_restored.tracks[0].clips[0]
+
+    assert restored_clip.position_x == 125.5
+    assert restored_clip.position_y == -48.0
+    assert restored_clip.scale_x == 1.25
+    assert restored_clip.scale_y == 0.8
+    assert restored_clip.rotation_degrees == 17.5
+    assert restored_clip.opacity == 0.65
+    assert (
+        legacy_clip_restored.position_x,
+        legacy_clip_restored.position_y,
+        legacy_clip_restored.scale_x,
+        legacy_clip_restored.scale_y,
+        legacy_clip_restored.rotation_degrees,
+        legacy_clip_restored.opacity,
+    ) == (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+
+
+def test_clip_transform_rejects_values_outside_supported_ranges():
+    asset = TimelineAsset("asset", "/media/clip.mp4", "video", 10.0)
+    invalid_transforms = (
+        {"scale_x": 0},
+        {"scale_y": 11},
+        {"position_x": 20001},
+        {"rotation_degrees": 3601},
+        {"opacity": 1.1},
+        {"opacity": -0.1},
+    )
+    for values in invalid_transforms:
+        with pytest.raises(ValueError):
+            TimelineClip(
+                "clip", "asset", "video-1", 0.0, 0.0, 5.0,
+                **values,
+            )

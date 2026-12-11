@@ -107,6 +107,12 @@ class TimelineClip:
     playback_rate: float = 1.0
     enabled: bool = True
     label: str = ""
+    position_x: float = 0.0
+    position_y: float = 0.0
+    scale_x: float = 1.0
+    scale_y: float = 1.0
+    rotation_degrees: float = 0.0
+    opacity: float = 1.0
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -116,6 +122,20 @@ class TimelineClip:
         source_start = _finite_number(self.source_start, "entrada de fuente", minimum=0.0)
         source_end = _finite_number(self.source_end, "salida de fuente", minimum=0.0)
         playback_rate = _finite_number(self.playback_rate, "velocidad", minimum=0.0)
+        position_x = _finite_number(self.position_x, "posición horizontal")
+        position_y = _finite_number(self.position_y, "posición vertical")
+        scale_x = _finite_number(self.scale_x, "escala horizontal", minimum=0.01)
+        scale_y = _finite_number(self.scale_y, "escala vertical", minimum=0.01)
+        rotation_degrees = _finite_number(self.rotation_degrees, "rotación")
+        opacity = _finite_number(self.opacity, "opacidad", minimum=0.0)
+        if abs(position_x) > 20000 or abs(position_y) > 20000:
+            raise ValueError("La posición del clip debe estar entre -20000 y 20000 píxeles.")
+        if scale_x > 10 or scale_y > 10:
+            raise ValueError("La escala del clip debe estar entre 1 % y 1000 %.")
+        if abs(rotation_degrees) > 3600:
+            raise ValueError("La rotación del clip debe estar entre -3600° y 3600°.")
+        if opacity > 1:
+            raise ValueError("La opacidad debe estar entre 0 y 1.")
         if source_end <= source_start:
             raise ValueError("La salida de fuente debe ser posterior a la entrada.")
         if not 0.1 <= playback_rate <= 16.0:
@@ -127,6 +147,12 @@ class TimelineClip:
         object.__setattr__(self, "source_start", source_start)
         object.__setattr__(self, "source_end", source_end)
         object.__setattr__(self, "playback_rate", playback_rate)
+        object.__setattr__(self, "position_x", position_x)
+        object.__setattr__(self, "position_y", position_y)
+        object.__setattr__(self, "scale_x", scale_x)
+        object.__setattr__(self, "scale_y", scale_y)
+        object.__setattr__(self, "rotation_degrees", rotation_degrees)
+        object.__setattr__(self, "opacity", opacity)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
 
@@ -150,6 +176,12 @@ class TimelineClip:
             playback_rate=value.get("playback_rate", 1.0),
             enabled=value.get("enabled", True),
             label=value.get("label", ""),
+            position_x=value.get("position_x", 0.0),
+            position_y=value.get("position_y", 0.0),
+            scale_x=value.get("scale_x", 1.0),
+            scale_y=value.get("scale_y", 1.0),
+            rotation_degrees=value.get("rotation_degrees", 0.0),
+            opacity=value.get("opacity", 1.0),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -163,6 +195,12 @@ class TimelineClip:
             "playback_rate": self.playback_rate,
             "enabled": self.enabled,
             "label": self.label,
+            "position_x": self.position_x,
+            "position_y": self.position_y,
+            "scale_x": self.scale_x,
+            "scale_y": self.scale_y,
+            "rotation_degrees": self.rotation_degrees,
+            "opacity": self.opacity,
         }
 
 

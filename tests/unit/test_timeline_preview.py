@@ -102,3 +102,42 @@ def test_preview_renderer_uses_fast_local_monitor_profile(tmp_path: Path, monkey
     assert options["video_preset"] == "ultrafast"
     assert options["video_crf"] == 30
     assert options["audio_bitrate_kbps"] == 96
+
+
+def test_preview_document_scales_clip_offsets_to_the_proxy_dimensions():
+    original = make_document()
+    original_clip = original.tracks[0].clips[0]
+    transformed_clip = TimelineClip(
+        original_clip.clip_id,
+        original_clip.asset_id,
+        original_clip.track_id,
+        original_clip.timeline_start,
+        original_clip.source_start,
+        original_clip.source_end,
+        position_x=300,
+        position_y=-150,
+        scale_x=1.5,
+        scale_y=0.75,
+    )
+    transformed_track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0, (transformed_clip,),
+    )
+    transformed = TimelineDocument(
+        "Preview",
+        width=original.width,
+        height=original.height,
+        frame_rate=original.frame_rate,
+        assets=original.assets,
+        tracks=(transformed_track,),
+    )
+
+    preview = build_preview_document(transformed)
+    preview_clip = preview.tracks[0].clips[0]
+
+    assert preview.width == 640
+    assert preview_clip.position_x == pytest.approx(100.0)
+    assert preview_clip.position_y == pytest.approx(-50.0)
+    assert preview_clip.scale_x == 1.5
+    assert preview_clip.scale_y == 0.75
+    assert preview_clip.timeline_start == transformed_clip.timeline_start
+    assert preview_clip.source_start == transformed_clip.source_start
