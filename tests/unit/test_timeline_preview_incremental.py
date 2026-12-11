@@ -24,7 +24,13 @@ class FakeTimelineRuntime:
         return "ffmpeg"
 
     def probe_media(self, path, preferred_stream=None):
-        duration = float(Path(path).read_text(encoding="utf-8"))
+        source = Path(path)
+        try:
+            duration = float(source.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            if source.suffix.lower() == ".mp4":
+                return 4.0, {"video", "audio"}
+            return 1.0, {"video"}
         return duration, {"video", "audio"}
 
     def run(
