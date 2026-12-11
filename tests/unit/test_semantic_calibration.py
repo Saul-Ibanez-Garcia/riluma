@@ -70,6 +70,15 @@ def test_calibration_rejects_unbalanced_or_small_class() -> None:
         calibrate_semantic_threshold(samples, minimum_per_class=10)
 
 
+def test_calibration_requires_source_groups_to_prevent_validation_leakage() -> None:
+    samples = _labeled_video_scores()
+    for sample in samples:
+        sample.pop("group_id")
+
+    with pytest.raises(ValueError, match="group_id"):
+        calibrate_semantic_threshold(samples)
+
+
 def test_calibration_rejects_non_finite_similarity() -> None:
     samples = _labeled_video_scores()
     samples[0]["score"] = float("nan")
