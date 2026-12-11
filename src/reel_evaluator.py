@@ -557,6 +557,7 @@ def _cinematic_coverage_assessment(settings: dict[str, Any]) -> dict[str, Any]:
             "rank_score": max(0.0, min(1.0, _finite(proposal.get("rank_score")))),
             "review_required": True,
             "automatic_replacement": False,
+            "decision": str(proposal.get("decision", "pending"))[:16],
             "explanation": str(proposal.get("explanation", ""))[:300],
         })
     result["reviewable_proposals"] = safe_proposals
