@@ -192,3 +192,71 @@ def test_clip_transform_rejects_invalid_values_without_changing_history():
 
     assert editor.document == document_before
     assert editor.can_undo == can_undo_before
+
+def test_keyframe_insert_update_remove_and_history():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    editor = make_editor()
+    add_clip(editor)
+    first = editor.set_clip_keyframe("clip-1", 0.0, position_x=0.0)
+    second = editor.set_clip_keyframe(
+        "clip-1", 4.0, position_x=200.0, opacity=0.5,
+    )
+
+    assert len(second.keyframes) == 2
+    assert second.transform_at(2.0).position_x == 100.0
+
+    updated = editor.set_clip_keyframe("clip-1", 4.0, position_x=300.0)
+    assert len(updated.keyframes) == 2
+    assert updated.keyframes[-1].position_x == 300.0
+    assert updated.keyframes[-1].opacity == 0.5
+
+    removed = editor.remove_clip_keyframe("clip-1", 4.0, tolerance_seconds=0.01)
+    assert len(removed.keyframes) == 1
+    assert removed.keyframes[0].time_seconds == 0.0
+
+    assert editor.undo()
+    assert len(editor.document.tracks[0].clips[0].keyframes) == 2
+    assert editor.redo()
+    assert len(editor.document.tracks[0].clips[0].keyframes) == 1
+
+
+def test_keyframes_are_adjusted_when_clip_is_split_trimmed_and_retimed():
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    editor = make_editor()
+    add_clip(editor)
+    editor.set_clip_keyframe("clip-1", 0.0, position_x=0)
+    editor.set_clip_keyframe("clip-1", 4.0, position_x=200)
+    editor.set_clip_keyframe("clip-1", 8.0, position_x=400)
+
+    right = editor.split_clip("clip-1", 9.0, right_clip_id="clip-right")
+    left = editor.document.tracks[0].clips[0]
+    assert left.keyframes[-1].time_seconds == pytest.approx(4.0)
+    assert left.transform_at(left.duration).position_x == pytest.approx(200)
+    assert right.keyframes[0].time_seconds == 0.0
+    assert right.transform_at(0.0).position_x == pytest.approx(200)
+    assert right.transform_at(right.duration).position_x == pytest.approx(400)
+
+    trimmed = editor.trim_clip("clip-right", 6.0, 10.0)
+    assert trimmed.keyframes[0].time_seconds == 0.0
+    assert trimmed.transform_at(0.0).position_x == pytest.approx(250)
+    assert trimmed.keyframes[-1].time_seconds == pytest.approx(3.0)
+
+    retimed = editor.set_clip_speed("clip-right", 2.0)
+    assert retimed.duration == pytest.approx(2.0)
+    assert retimed.keyframes[-1].time_seconds == pytest.approx(1.5)
+
+
+def test_reset_transform_clears_clip_keyframes():
+    editor = make_editor()
+    add_clip(editor)
+    editor.set_clip_keyframe("clip-1", 0.0, position_x=100)
+
+    reset = editor.reset_clip_transform("clip-1")
+
+    assert reset.keyframes == ()
+    assert (
+        reset.position_x, reset.position_y, reset.scale_x, reset.scale_y,
+        reset.rotation_degrees, reset.opacity,
+    ) == (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
