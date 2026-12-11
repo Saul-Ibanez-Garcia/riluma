@@ -129,12 +129,126 @@ class TimelineCanvas(QWidget):
         self._drag_clip: TimelineClip | None = None
         self._drag_mode = ""
         self._drag_origin = QPoint()
+        self._drag_delta_seconds = 0.0
+        self._drag_target_track_id = ""
+        self._snap_enabled = True
+        self._snap_tolerance_pixels = 9.0
+        self._snap_guide_seconds: float | None = None
         self.setMouseTracking(True)
         self.setMinimumHeight(self.RULER_HEIGHT + 2 * self.TRACK_HEIGHT)
 
     @property
     def pixels_per_second(self) -> float:
         return self._pixels_per_second
+
+    def set_snap_enabled(self, enabled: bool) -> None:
+        """Activa o desactiva el ajuste magnético de clips y recortes."""
+        self._snap_enabled = bool(enabled)
+        if not self._snap_enabled:
+            self._snap_guide_seconds = None
+        self.update()
+
+    def _snap_candidates(self, clip_id: str) -> tuple[float, ...]:
+        """Puntos de referencia: cero, cabezal y extremos de otros clips."""
+        candidates = {0.0, self._playhead_seconds}
+        for track in self._document.tracks:
+            for clip in track.clips:
+                if clip.clip_id == clip_id:
+                    continue
+                candidates.add(clip.timeline_start)
+                candidates.add(clip.timeline_end)
+        return tuple(sorted(value for value in candidates if value >= 0.0))
+
+    def _snap_delta(
+        self,
+        clip: TimelineClip,
+        delta: float,
+        mode: str,
+    ) -> tuple[float, float | None]:
+        if not self._snap_enabled:
+            return delta, None
+
+        if mode == "move":
+            anchors = (clip.timeline_start, clip.timeline_end)
+        elif mode == "trim_left":
+            anchors = (clip.timeline_start,)
+        else:
+            anchors = (clip.timeline_end,)
+
+        candidates = self._snap_candidates(clip.clip_id)
+        best_correction = 0.0
+        best_target = None
+        best_distance = self._snap_tolerance_pixels + 1.0
+        for anchor in anchors:
+            proposed = anchor + delta
+            for target in candidates:
+                correction = target - proposed
+                distance = abs(correction) * self._pixels_per_second
+                if distance <= self._snap_tolerance_pixels and distance < best_distance:
+                    best_correction = correction
+                    best_target = target
+                    best_distance = distance
+        return delta + best_correction, best_target
+
+    def _update_drag_preview(self, point: QPoint) -> None:
+        clip = self._drag_clip
+        if clip is None:
+            self._snap_guide_seconds = None
+            return
+
+        raw_delta = (point.x() - self._drag_origin.x()) / self._pixels_per_second
+        if self._drag_mode == "move":
+            raw_delta = max(-clip.timeline_start, raw_delta)
+        elif self._drag_mode == "trim_left":
+            minimum = max(
+                -clip.timeline_start,
+                -clip.source_start / clip.playback_rate,
+            )
+            raw_delta = min(clip.duration - 0.05, max(minimum, raw_delta))
+        elif self._drag_mode == "trim_right":
+            minimum = -clip.duration + 0.05
+            maximum = float("inf")
+            asset = next(
+                (item for item in self._document.assets if item.asset_id == clip.asset_id),
+                None,
+            )
+            if asset is not None and asset.duration_seconds is not None:
+                maximum = (
+                    asset.duration_seconds - clip.source_end
+                ) / clip.playback_rate
+            raw_delta = min(maximum, max(minimum, raw_delta))
+
+        snapped_delta, guide = self._snap_delta(clip, raw_delta, self._drag_mode)
+        if self._drag_mode == "move":
+            snapped_delta = max(-clip.timeline_start, snapped_delta)
+        elif self._drag_mode == "trim_left":
+            minimum = max(
+                -clip.timeline_start,
+                -clip.source_start / clip.playback_rate,
+            )
+            snapped_delta = min(clip.duration - 0.05, max(minimum, snapped_delta))
+        elif self._drag_mode == "trim_right":
+            minimum = -clip.duration + 0.05
+            maximum = float("inf")
+            asset = next(
+                (item for item in self._document.assets if item.asset_id == clip.asset_id),
+                None,
+            )
+            if asset is not None and asset.duration_seconds is not None:
+                maximum = (
+                    asset.duration_seconds - clip.source_end
+                ) / clip.playback_rate
+            snapped_delta = min(maximum, max(minimum, snapped_delta))
+
+        self._drag_delta_seconds = snapped_delta
+        self._snap_guide_seconds = (
+            guide if guide is not None and self._snap_enabled else None
+        )
+        target_track = self._track_at(point.y())
+        self._drag_target_track_id = (
+            target_track.track_id if target_track is not None else clip.track_id
+        )
+        self.update()
 
     def set_state(
         self,
@@ -237,6 +351,42 @@ class TimelineCanvas(QWidget):
                             QPointF(marker_x - 5, marker_y),
                         ]))
 
+        if self._drag_clip is not None:
+            original = self._clip_rects.get(self._drag_clip.clip_id)
+            if original is not None:
+                rectangle, _clip = original
+                track_rows = {
+                    track.track_id: row
+                    for row, track in enumerate(tracks)
+                }
+                row = track_rows.get(
+                    self._drag_target_track_id,
+                    track_rows.get(self._drag_clip.track_id, 0),
+                )
+                top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT + 7
+                delta_pixels = self._drag_delta_seconds * self._pixels_per_second
+                preview = QRectF(rectangle)
+                if self._drag_mode == "move":
+                    preview.translate(delta_pixels, top - preview.top())
+                elif self._drag_mode == "trim_left":
+                    preview.setLeft(preview.left() + delta_pixels)
+                    preview.setTop(top)
+                    preview.setWidth(max(5.0, preview.width() - delta_pixels))
+                elif self._drag_mode == "trim_right":
+                    preview.setTop(top)
+                    preview.setWidth(max(5.0, preview.width() + delta_pixels))
+                painter.setBrush(QColor(20, 174, 188, 35))
+                painter.setPen(QPen(QColor("#0b9eaa"), 2, Qt.PenStyle.DashLine))
+                painter.drawRoundedRect(preview, 6, 6)
+
+        if self._snap_guide_seconds is not None:
+            guide_x = (
+                self.LABEL_WIDTH
+                + self._snap_guide_seconds * self._pixels_per_second
+            )
+            painter.setPen(QPen(QColor("#d97706"), 1, Qt.PenStyle.DashLine))
+            painter.drawLine(int(guide_x), self.RULER_HEIGHT, int(guide_x), self.height())
+
         playhead_x = self.LABEL_WIDTH + self._playhead_seconds * self._pixels_per_second
         painter.setPen(QPen(QColor("#111518"), 2))
         painter.drawLine(int(playhead_x), 0, int(playhead_x), self.height())
@@ -267,6 +417,9 @@ class TimelineCanvas(QWidget):
             else "trim_right" if rectangle.right() - point.x() <= edge_size
             else "move"
         )
+        self._drag_delta_seconds = 0.0
+        self._drag_target_track_id = clip.track_id
+        self._snap_guide_seconds = None
         self.clip_selected.emit(clip.clip_id)
         self.update()
         self.transform_preview_changed.emit(
@@ -281,17 +434,26 @@ class TimelineCanvas(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self._drag_clip is None:
             return
         clip = self._drag_clip
-        delta = (event.position().x() - self._drag_origin.x()) / self._pixels_per_second
+        self._update_drag_preview(event.position().toPoint())
+        delta = self._drag_delta_seconds
         target_track = self._track_at(int(event.position().y()))
         mode = self._drag_mode
+        preview_track_id = self._drag_target_track_id
         self._drag_clip = None
         self._drag_mode = ""
+        self._snap_guide_seconds = None
+        self._drag_delta_seconds = 0.0
+        self._drag_target_track_id = ""
         if abs(delta) < 0.025 and mode == "move":
+            self.update()
             event.accept()
             return
         if mode == "move":
             start = max(0.0, clip.timeline_start + delta)
-            track_id = target_track.track_id if target_track else clip.track_id
+            track_id = (
+                target_track.track_id if target_track
+                else preview_track_id or clip.track_id
+            )
             self.clip_move_requested.emit(clip.clip_id, start, track_id)
         elif mode == "trim_left":
             source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
@@ -303,7 +465,9 @@ class TimelineCanvas(QWidget):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._drag_clip is not None:
+            self._update_drag_preview(event.position().toPoint())
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
             return
         found = self._clip_at(event.position().toPoint())
         if found is None:
@@ -1122,6 +1286,14 @@ class RilumaEditorWindow(QMainWindow):
         title.setObjectName("sectionTitle")
         toolbar.addWidget(title)
         toolbar.addSpacing(12)
+        self.snap_button = QToolButton()
+        self.snap_button.setText("Imán")
+        self.snap_button.setCheckable(True)
+        self.snap_button.setChecked(True)
+        self.snap_button.setToolTip(
+            "Ajustar bordes de clips al inicio, final y cabezal de reproducción"
+        )
+        toolbar.addWidget(self.snap_button)
         self.split_button = QPushButton("✂  Dividir")
         self.split_button.clicked.connect(self._split_selected_clip)
         toolbar.addWidget(self.split_button)
@@ -1145,6 +1317,8 @@ class RilumaEditorWindow(QMainWindow):
         layout.addLayout(toolbar)
 
         self.timeline = TimelineCanvas()
+        self.timeline.set_snap_enabled(self.snap_button.isChecked())
+        self.snap_button.toggled.connect(self.timeline.set_snap_enabled)
         self.timeline.clip_selected.connect(self._select_clip)
         self.timeline.playhead_changed.connect(self._seek_timeline)
         self.timeline.clip_move_requested.connect(self._move_clip)
