@@ -414,3 +414,46 @@ def test_legacy_project_loads_with_an_empty_editable_timeline(tmp_path: Path) ->
     assert loaded.timeline["format"] == "riluma-timeline"
     assert loaded.timeline["name"] == "Legacy"
     assert [track["kind"] for track in loaded.timeline["tracks"]] == ["video", "audio"]
+
+
+def test_project_service_preserves_editor_state_in_recovery_checkpoint(tmp_path: Path):
+    from riluma_backend.domain.timeline_models import TimelineDocument, TimelineMarker
+
+    marker = TimelineMarker("marker-1", 0.0, "Inicio")
+    timeline = TimelineDocument.empty("Proyecto recuperable")
+    timeline = TimelineDocument(
+        timeline.name,
+        width=timeline.width,
+        height=timeline.height,
+        frame_rate=timeline.frame_rate,
+        tracks=timeline.tracks,
+        markers=(marker,),
+    )
+    autosave_path = tmp_path / "session_autosave.json"
+    service = ProjectService(tmp_path / "projects")
+    state = {
+        "project_name": timeline.name,
+        "project_dir": str(tmp_path),
+        "paths": {"clips": []},
+        "options": {},
+        "timeline": timeline,
+        "editor_state": {
+            "playhead_seconds": 0.0,
+            "selected_marker_id": "marker-1",
+            "zoom": 45,
+        },
+    }
+    service.save_document(
+        autosave_path,
+        state,
+        base_dir=tmp_path,
+        relative_paths=False,
+        autosave=True,
+    )
+
+    saved = json.loads(autosave_path.read_text(encoding="utf-8"))
+    loaded = service.load_document(autosave_path, set())
+
+    assert saved["editor_state"]["selected_marker_id"] == "marker-1"
+    assert loaded.data["editor_state"]["zoom"] == 45
+    assert loaded.timeline["markers"][0]["label"] == "Inicio"
