@@ -296,7 +296,10 @@ def build_timeline_render_command(
         opacity_animated = _property_is_animated(clip, "opacity")
         if opacity_animated:
             opacity = _keyframe_expression(clip, "opacity", time_variable="T")
-            filters.append(f"geq=alpha='alpha(X,Y)*({opacity})'")
+            filters.append(
+                "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                f"a='alpha(X,Y)*({opacity})'"
+            )
         elif clip.opacity < 1.0:
             filters.append(f"colorchannelmixer=aa={_number(clip.opacity)}")
 
