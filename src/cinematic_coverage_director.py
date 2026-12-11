@@ -224,15 +224,37 @@ def _candidate_proposal(
     source_path = candidate_entry.get("path")
     if source_path is None:
         return None
+    candidate_track_payload = {
+        "label": candidate_track.get("label", selected_category),
+        "confidence": _finite(candidate_track.get("confidence")),
+        "track_id": str(candidate_track.get("track_id", "")),
+        "start": list(candidate_track.get("start", (0.5, 0.5))),
+        "end": list(candidate_track.get("end", (0.5, 0.5))),
+        "keyframes": [
+            dict(point) for point in candidate_track.get("keyframes", [])
+            if isinstance(point, Mapping)
+        ],
+        "composition": dict(candidate_track.get("composition", {}))
+        if isinstance(candidate_track.get("composition"), Mapping) else {},
+        "action_story": dict(candidate_track.get("action_story", {}))
+        if isinstance(candidate_track.get("action_story"), Mapping) else {},
+    }
+    candidate_start = round(_finite(candidate_entry.get("start")), 4)
+    candidate_take = round(max(0.0, _finite(candidate_entry.get("take"))), 4)
+    proposal_rank = int(candidate_entry.get("_coverage_candidate_rank", 1) or 1)
     return {
+        "proposal_id": f"coverage-{scene_index}-{proposal_rank}",
         "scene_index": scene_index,
         "story_role": role,
         "subject_category": selected_category,
         "current_scale": current_scale,
         "proposed_scale": candidate_scale,
+        "selected_path": str(Path(str(selected_entry.get("path", ""))).expanduser()),
+        "selected_start": round(_finite(selected_entry.get("start")), 4),
+        "selected_take": round(max(0.0, _finite(selected_entry.get("take"))), 4),
         "candidate_path": str(Path(str(source_path)).expanduser()),
-        "candidate_start": round(_finite(candidate_entry.get("start")), 4),
-        "candidate_take": round(max(0.0, _finite(candidate_entry.get("take"))), 4),
+        "candidate_start": candidate_start,
+        "candidate_take": candidate_take,
         "semantic_match_score": round(semantic_score, 4),
         "visual_quality": round(visual_quality, 4),
         "appearance_similarity": round(appearance_similarity, 4),
@@ -244,6 +266,14 @@ def _candidate_proposal(
             f"coincide semánticamente con la escena y conserva una similitud visual "
             f"de {appearance_similarity:.2f} para la categoría {selected_category}."
         ),
+        "_application": {
+            "path": str(Path(str(source_path)).expanduser()),
+            "start": candidate_start,
+            "take": candidate_take,
+            "semantic_focus": dict(candidate_entry.get("semantic_focus", {}))
+            if isinstance(candidate_entry.get("semantic_focus"), Mapping) else {},
+            "subject_track": candidate_track_payload,
+        },
     }
 
 
@@ -348,3 +378,150 @@ def attach_coverage_proposals(
     for index, clip in enumerate(clip_effects):
         if isinstance(clip, dict):
             clip["coverage_suggestions"] = grouped.get(index, [])
+
+
+def _candidate_overlaps_plan(
+    scene_index: int,
+    candidate_path: str,
+    candidate_start: float,
+    candidate_take: float,
+    montage_plan: Sequence[Mapping[str, Any]],
+    margin: float = 0.10,
+) -> bool:
+    candidate_key = str(Path(candidate_path).expanduser().resolve(strict=False))
+    candidate_end = candidate_start + candidate_take
+    for index, scene in enumerate(montage_plan):
+        if index == scene_index or not isinstance(scene, Mapping):
+            continue
+        try:
+            other_path = str(Path(str(scene.get("path", ""))).expanduser().resolve(strict=False))
+            other_start = float(scene.get("start", 0.0))
+            other_end = other_start + float(scene.get("take", 0.0))
+        except (TypeError, ValueError, OSError, OverflowError):
+            continue
+        if other_path != candidate_key:
+            continue
+        if candidate_start < other_end + margin and candidate_end > other_start - margin:
+            return True
+    return False
+
+
+def apply_cinematic_coverage_decisions(
+    montage_plan: Sequence[Mapping[str, Any]],
+    clip_effects: Sequence[Mapping[str, Any]],
+    coverage_report: Mapping[str, Any],
+    selected_proposal_ids: Sequence[str] | None,
+    *,
+    fps: int = 30,
+) -> dict[str, Any]:
+    """Aplica únicamente alternativas aprobadas, preservando duración y tiempos de corte."""
+    from copy import deepcopy
+
+    updated_plan = [deepcopy(dict(item)) for item in montage_plan]
+    updated_effects = [deepcopy(dict(item)) for item in clip_effects]
+    selected_ids = {str(value) for value in (selected_proposal_ids or []) if str(value)}
+    raw_proposals = coverage_report.get("proposals", [])
+    proposals = [
+        item for item in raw_proposals
+        if isinstance(item, Mapping) and str(item.get("proposal_id", "")) in selected_ids
+    ] if isinstance(raw_proposals, list) else []
+    proposals.sort(
+        key=lambda item: (_finite(item.get("rank_score")), _finite(item.get("semantic_match_score"))),
+        reverse=True,
+    )
+    accepted_ids: list[str] = []
+    accepted_scenes: list[int] = []
+    rejected_ids: list[str] = []
+    frame_tolerance = 1.0 / max(1, int(fps)) + 1e-6
+
+    for proposal in proposals:
+        proposal_id = str(proposal.get("proposal_id", ""))
+        scene_index = int(proposal.get("scene_index", -1))
+        application = proposal.get("_application")
+        if not isinstance(application, Mapping) or not 0 <= scene_index < len(updated_plan):
+            rejected_ids.append(proposal_id)
+            continue
+        current_entry = updated_plan[scene_index]
+        current_effect = updated_effects[scene_index] if scene_index < len(updated_effects) else {}
+        try:
+            candidate_path = Path(str(application.get("path", ""))).expanduser().resolve(strict=False)
+            candidate_start = max(0.0, float(application.get("start")))
+            candidate_take = float(application.get("take"))
+            current_take = float(current_entry.get("take", 0.0))
+        except (TypeError, ValueError, OSError, OverflowError):
+            rejected_ids.append(proposal_id)
+            continue
+        if (
+            not candidate_path.is_file()
+            or candidate_take <= 0.0
+            or current_take <= 0.0
+            or abs(candidate_take - current_take) > frame_tolerance
+            or _candidate_overlaps_plan(
+                scene_index, str(candidate_path), candidate_start, current_take, updated_plan,
+            )
+        ):
+            rejected_ids.append(proposal_id)
+            continue
+
+        current_entry["path"] = candidate_path
+        current_entry["start"] = candidate_start
+        current_entry["take"] = current_take
+        focus = application.get("semantic_focus")
+        if isinstance(focus, Mapping) and focus:
+            current_entry["semantic_focus"] = dict(focus)
+        current_entry["coverage_decision"] = "accepted"
+        subject_track = application.get("subject_track")
+        if isinstance(current_effect, dict) and isinstance(subject_track, Mapping):
+            start = subject_track.get("start", (0.5, 0.5))
+            end = subject_track.get("end", start)
+            try:
+                start_x, start_y = float(start[0]), float(start[1])
+                end_x, end_y = float(end[0]), float(end[1])
+            except (TypeError, ValueError, IndexError, OverflowError):
+                start_x = start_y = end_x = end_y = 0.5
+            current_effect.update({
+                "focus_x": max(0.0, min(1.0, start_x)),
+                "focus_y": max(0.0, min(1.0, start_y)),
+                "focus_x_end": max(0.0, min(1.0, end_x)),
+                "focus_y_end": max(0.0, min(1.0, end_y)),
+                "focus_source": f"yolos:{subject_track.get('label', 'object')}",
+                "tracked_subject": str(subject_track.get("label", "")),
+                "subject_confidence": round(_finite(subject_track.get("confidence")), 3),
+                "subject_track_id": str(subject_track.get("track_id", "")),
+                "composition": dict(subject_track.get("composition", {}))
+                if isinstance(subject_track.get("composition"), Mapping) else {},
+                "action_story": dict(subject_track.get("action_story", {}))
+                if isinstance(subject_track.get("action_story"), Mapping) else {},
+                "focus_keyframes": [
+                    dict(point) for point in subject_track.get("keyframes", [])
+                    if isinstance(point, Mapping) and {"time", "x", "y"}.issubset(point)
+                ],
+            })
+            current_effect.pop("color_grade", None)
+
+        if isinstance(current_effect, dict):
+            for suggestion in current_effect.get("coverage_suggestions", []):
+                if isinstance(suggestion, dict) and suggestion.get("proposal_id") == proposal_id:
+                    suggestion["decision"] = "accepted"
+            current_effect["coverage_decision"] = "accepted"
+            current_effect["coverage_selected_proposal_id"] = proposal_id
+        accepted_ids.append(proposal_id)
+        accepted_scenes.append(scene_index)
+
+    for effect in updated_effects:
+        for suggestion in effect.get("coverage_suggestions", []):
+            if isinstance(suggestion, dict) and not suggestion.get("decision"):
+                suggestion["decision"] = (
+                    "rejected" if str(suggestion.get("proposal_id", "")) in selected_ids
+                    else "dismissed"
+                )
+
+    return {
+        "montage_plan": updated_plan,
+        "clip_effects": updated_effects,
+        "accepted_proposal_ids": accepted_ids,
+        "rejected_proposal_ids": rejected_ids,
+        "accepted_scene_indices": accepted_scenes,
+        "accepted_count": len(accepted_ids),
+        "decision_status": "applied" if selected_ids else "dismissed",
+    }
