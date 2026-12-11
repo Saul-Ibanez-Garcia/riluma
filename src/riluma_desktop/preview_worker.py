@@ -7,7 +7,10 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from media_runtime import GenerationCancelled
-from riluma_backend.application.timeline_preview import render_timeline_preview_incremental as render_timeline_preview
+from riluma_backend.application.timeline_preview import (
+    TimelinePreviewCancelled,
+    render_timeline_preview_incremental as render_timeline_preview,
+  )
 from riluma_backend.domain.timeline_models import TimelineDocument
 from riluma_backend.infrastructure.ffmpeg_timeline_runtime import FfmpegTimelineRenderRuntime
 
@@ -44,7 +47,7 @@ class TimelinePreviewWorker(QThread):
                 cancel_event=self._cancel_event,
                 log=lambda message: self.progress.emit(-1, message),
             )
-        except GenerationCancelled:
+        except (GenerationCancelled, TimelinePreviewCancelled):
             self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
