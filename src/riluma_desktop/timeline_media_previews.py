@@ -197,6 +197,7 @@ def prepare_asset_preview(
     waveform = paths.waveform_path
     errors: list[str] = []
     video_has_audio = asset.media_type == "audio"
+    thumbnail_generated = False
 
     if thumbnail and not _valid_cached_file(thumbnail):
         target = Path(thumbnail)
@@ -219,10 +220,15 @@ def prepare_asset_preview(
 
                 _atomic_image_write(target, render)
                 video_has_audio = detected_audio
+                thumbnail_generated = True
         except Exception as exc:
             errors.append(f"Miniatura: {exc}")
 
-    if asset.media_type == "video" and _valid_cached_file(thumbnail):
+    if (
+        asset.media_type == "video"
+        and _valid_cached_file(thumbnail)
+        and not thumbnail_generated
+    ):
         try:
             with av.open(str(source)) as container:
                 video_has_audio = bool(list(container.streams.audio))
