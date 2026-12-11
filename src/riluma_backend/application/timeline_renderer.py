@@ -277,7 +277,6 @@ def render_timeline_document(
     progress_callback: Callable[[int, str], None] | None = None,
     cancel_event=None,
     log: Callable[[str], None] | None = None,
-    ffmpeg_path: str | None = None,
 ) -> Path:
     """Renderiza a un temporal y publica el MP4 solo cuando FFmpeg termina bien."""
     destination = Path(output_path).expanduser().resolve(strict=False)
