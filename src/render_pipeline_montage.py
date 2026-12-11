@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from montage_planner import plan_unique_montage
+from narrative_structure import summarize_narrative_assignments
 from render_pipeline_models import ExportProfile, MontagePreparation, SourceAnalysis
 from transition_engine import (
     align_montage_cuts_to_audio, analyze_narration, plan_automatic_transitions, recommend_shot_duration,
@@ -99,6 +100,7 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
         "opening_hook_tiebreak_scene_count": opening_hook_tiebreak_count,
         "reused_source_count": sum(1 for count in source_counts.values() if count > 1),
         "mean_shot_seconds": round(statistics.fmean(takes), 3) if takes else None,
+        "narrative_arc": summarize_narrative_assignments(items),
     }
 
 
