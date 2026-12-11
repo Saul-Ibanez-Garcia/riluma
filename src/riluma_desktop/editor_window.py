@@ -12,7 +12,8 @@ from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QFormLayout, QProgressDialog, QSlider, QSplitter,
+    QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 try:
@@ -296,7 +297,7 @@ class RilumaEditorWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} · Editor")
         self.resize(1540, 940)
-        self.setMinimumSize(1120, 720)
+        self.setMinimumSize(1320, 720)
         self.setStyleSheet(EDITOR_STYLESHEET)
         self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
         self._project_service = ProjectService(Path.home() / "Riluma")
@@ -388,9 +389,115 @@ class RilumaEditorWindow(QMainWindow):
         workspace.setStretchFactor(1, 2)
         workspace.setSizes([580, 310])
         body.addWidget(workspace, 1)
+        body.addWidget(self._build_inspector_panel())
 
         self.setCentralWidget(central)
         self._create_shortcuts()
+
+    def _build_inspector_panel(self) -> QWidget:
+        panel = QFrame()
+        panel.setObjectName("inspectorPanel")
+        panel.setFixedWidth(276)
+        panel.setStyleSheet(
+            "QFrame#inspectorPanel { background:#ffffff; "
+            "border-left:1px solid #e3e8eb; }"
+        )
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+
+        heading = QLabel("Propiedades")
+        heading.setObjectName("sectionTitle")
+        layout.addWidget(heading)
+        self.transform_clip_label = QLabel(
+            "Selecciona un clip de vídeo o imagen"
+        )
+        self.transform_clip_label.setObjectName("muted")
+        self.transform_clip_label.setWordWrap(True)
+        layout.addWidget(self.transform_clip_label)
+
+        transform_heading = QLabel("Transformar")
+        transform_heading.setStyleSheet("font-weight:700; color:#353c43;")
+        layout.addWidget(transform_heading)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(10)
+
+        self.position_x_spin = self._make_transform_spin(
+            -20000.0, 20000.0, 0.0, 1.0, " px",
+        )
+        self.position_y_spin = self._make_transform_spin(
+            -20000.0, 20000.0, 0.0, 1.0, " px",
+        )
+        self.scale_x_spin = self._make_transform_spin(
+            1.0, 1000.0, 100.0, 1.0, " %",
+        )
+        self.scale_y_spin = self._make_transform_spin(
+            1.0, 1000.0, 100.0, 1.0, " %",
+        )
+        self.rotation_spin = self._make_transform_spin(
+            -3600.0, 3600.0, 0.0, 1.0, "°",
+        )
+        self.opacity_spin = self._make_transform_spin(
+            0.0, 100.0, 100.0, 1.0, " %",
+        )
+
+        form.addRow("Posición X", self.position_x_spin)
+        form.addRow("Posición Y", self.position_y_spin)
+        form.addRow("Escala X", self.scale_x_spin)
+        form.addRow("Escala Y", self.scale_y_spin)
+        form.addRow("Rotación", self.rotation_spin)
+        form.addRow("Opacidad", self.opacity_spin)
+        layout.addLayout(form)
+
+        self.reset_transform_button = QPushButton("Restablecer transformación")
+        self.reset_transform_button.clicked.connect(
+            self._reset_selected_clip_transform
+        )
+        layout.addWidget(self.reset_transform_button)
+
+        help_text = QLabel(
+            "Los ajustes son no destructivos y se conservan en el proyecto. "
+            "Se aplican al monitor compuesto y a la exportación."
+        )
+        help_text.setObjectName("muted")
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
+        layout.addStretch(1)
+
+        self._transform_spins = (
+            self.position_x_spin,
+            self.position_y_spin,
+            self.scale_x_spin,
+            self.scale_y_spin,
+            self.rotation_spin,
+            self.opacity_spin,
+        )
+        for spin in self._transform_spins:
+            spin.editingFinished.connect(self._apply_clip_transform)
+            spin.setEnabled(False)
+        self.reset_transform_button.setEnabled(False)
+        return panel
+
+    @staticmethod
+    def _make_transform_spin(
+        minimum: float,
+        maximum: float,
+        value: float,
+        step: float,
+        suffix: str,
+    ) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setRange(minimum, maximum)
+        spin.setDecimals(1)
+        spin.setSingleStep(step)
+        spin.setValue(value)
+        spin.setSuffix(suffix)
+        spin.setKeyboardTracking(False)
+        spin.setAccelerated(True)
+        return spin
 
     def _build_tool_rail(self) -> QWidget:
         rail = QFrame()
@@ -803,6 +910,85 @@ class RilumaEditorWindow(QMainWindow):
             self.preview_note.setText(Path(asset.path).name)
         self._refresh_timeline()
 
+    def _refresh_transform_inspector(self) -> None:
+        if not hasattr(self, "transform_clip_label"):
+            return
+        track, clip = self._find_clip(self._selected_clip_id)
+        asset = None
+        if clip is not None:
+            asset = next(
+                (item for item in self._editor.document.assets if item.asset_id == clip.asset_id),
+                None,
+            )
+        can_transform = (
+            clip is not None
+            and track is not None
+            and track.kind in ("video", "overlay")
+            and asset is not None
+            and asset.media_type in ("video", "image")
+        )
+        self.transform_clip_label.setText(
+            Path(asset.path).name if can_transform
+            else "Selecciona un clip de vídeo o imagen"
+        )
+        for spin in self._transform_spins:
+            spin.setEnabled(can_transform)
+        self.reset_transform_button.setEnabled(can_transform)
+        if not can_transform:
+            return
+
+        values = (
+            clip.position_x,
+            clip.position_y,
+            clip.scale_x * 100.0,
+            clip.scale_y * 100.0,
+            clip.rotation_degrees,
+            clip.opacity * 100.0,
+        )
+        for spin, value in zip(self._transform_spins, values):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+
+    def _apply_clip_transform(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        track, _selected = self._find_clip(clip.clip_id)
+        if track is None or track.kind not in ("video", "overlay"):
+            return
+        try:
+            updated = self._editor.set_clip_transform(
+                clip.clip_id,
+                position_x=self.position_x_spin.value(),
+                position_y=self.position_y_spin.value(),
+                scale_x=self.scale_x_spin.value() / 100.0,
+                scale_y=self.scale_y_spin.value() / 100.0,
+                rotation_degrees=self.rotation_spin.value(),
+                opacity=self.opacity_spin.value() / 100.0,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo transformar el clip: {exc}", 5000,
+            )
+            self._refresh_transform_inspector()
+            return
+        if updated != clip:
+            self._invalidate_timeline_preview()
+            self._refresh_timeline()
+            self.statusBar().showMessage(
+                "Transformación actualizada. Se aplicará al monitor compuesto y al exportar.",
+                5000,
+            )
+
+    def _reset_selected_clip_transform(self) -> None:
+        if self._selected_clip() is None:
+            return
+        defaults = (0.0, 0.0, 100.0, 100.0, 0.0, 100.0)
+        for spin, value in zip(self._transform_spins, defaults):
+            spin.setValue(value)
+        self._apply_clip_transform()
+
     def _move_clip(self, clip_id: str, timeline_start: float, target_track_id: str) -> None:
         try:
             self._editor.move_clip(clip_id, timeline_start, target_track_id=target_track_id)
@@ -921,6 +1107,7 @@ class RilumaEditorWindow(QMainWindow):
         self.time_label.setText(f"{self._format_time(self._playhead_seconds)}  /  {self._format_time(duration)}")
         self.project_label.setText(self._editor.document.name)
         self._refresh_asset_list()
+        self._refresh_transform_inspector()
 
     @staticmethod
     def _format_time(seconds: float) -> str:
