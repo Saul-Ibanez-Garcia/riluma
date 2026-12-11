@@ -99,3 +99,31 @@ def test_audio_filter_only_lists_audio_assets(qapp, tmp_path: Path, monkeypatch)
     assert "music.wav" in window.media_list.item(0).text()
 
     window.close()
+
+
+
+def test_still_image_clip_plays_for_its_timeline_duration(qapp, tmp_path: Path):
+    from PIL import Image
+
+    source = tmp_path / "still.png"
+    Image.new("RGB", (48, 32), (30, 120, 150)).save(source)
+    window = RilumaEditorWindow()
+    assert window._register_asset(source) is True
+    window._selected_asset_id = window.timeline_document.assets[0].asset_id
+    window._insert_selected_asset()
+
+    window._toggle_playback()
+
+    assert window._image_playback_timer.isActive()
+    clip = window._selected_clip()
+    assert clip is not None
+    assert window.preview_stack.currentWidget() is window.image_preview
+
+    window._playhead_seconds = clip.timeline_end - 0.01
+    window._advance_image_frame()
+
+    assert not window._image_playback_timer.isActive()
+    assert window._playing_clip_id == ""
+    assert window.play_button.text() == "▶"
+
+    window.close()
