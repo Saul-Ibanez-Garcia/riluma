@@ -1541,7 +1541,9 @@ class RilumaEditorWindow(QMainWindow):
             has_visual_clip
             and not self._preview_mode
             and self._monitor_asset_id == asset.asset_id
-            and isinstance(self.video_widget, FittedGraphicsView)
+        )
+        graphics_monitor_visible = (
+            isinstance(self.video_widget, FittedGraphicsView)
             and self.preview_stack.currentWidget() is self.video_widget
         )
 
@@ -1549,6 +1551,14 @@ class RilumaEditorWindow(QMainWindow):
             Path(asset.path).name if has_visual_clip
             else "Selecciona un clip de vídeo o imagen"
         )
+        if clip is not None:
+            local_time = self._clip_local_time(clip)
+            self.keyframe_count_label.setText(
+                f"{len(clip.keyframes)} fotograma(s) clave · "
+                f"{self._format_time(local_time)}"
+            )
+        else:
+            self.keyframe_count_label.setText("Sin animación")
         for spin in self._transform_spins:
             spin.setEnabled(can_transform)
         self.reset_transform_button.setEnabled(can_transform)
@@ -1586,7 +1596,9 @@ class RilumaEditorWindow(QMainWindow):
             self._editor.document.height,
             asset.width or self._monitor_source_width,
             asset.height or self._monitor_source_height,
-            enabled=bool(can_transform and source_is_visible),
+            enabled=bool(
+                can_transform and source_is_visible and graphics_monitor_visible
+            ),
         )
 
         values = (
