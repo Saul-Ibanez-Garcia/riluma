@@ -510,6 +510,7 @@ def apply_cinematic_coverage_decisions(
             except (TypeError, ValueError, IndexError, OverflowError):
                 start_x = start_y = end_x = end_y = 0.5
             current_effect.update({
+                "camera_motion": "static",
                 "focus_x": max(0.0, min(1.0, start_x)),
                 "focus_y": max(0.0, min(1.0, start_y)),
                 "focus_x_end": max(0.0, min(1.0, end_x)),
@@ -526,6 +527,9 @@ def apply_cinematic_coverage_decisions(
                     dict(point) for point in subject_track.get("keyframes", [])
                     if isinstance(point, Mapping) and {"time", "x", "y"}.issubset(point)
                 ],
+                "motion_strength": 0.0,
+                "motion_energy": 0.0,
+                "speed_ramp": False,
             })
             current_effect.pop("color_grade", None)
 
