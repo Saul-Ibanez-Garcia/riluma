@@ -868,3 +868,67 @@ def test_action_progression_stays_unmeasurable_without_visual_subject_link() -> 
     assert result[0]["action_progression"] == "not_measurable"
     assert result[0]["sequence_appearance_relation"] == "not_measurable"
     assert result[0]["visual_continuation"] == "neutral_transition"
+
+
+def test_automatic_plan_builds_non_destructive_cinematic_coverage_proposal(monkeypatch) -> None:
+    monkeypatch.setattr(transitions, "find_ffmpeg", lambda: "/usr/bin/ffmpeg")
+    signature = [1.0] + [0.0] * 7 + [0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0, 0.0]
+    alternative_signature = [0.92, 0.08] + [0.0] * 6 + [0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0, 0.0]
+    alternative = {
+        "path": "alternative-close-up.mp4",
+        "start": 1.0,
+        "take": 2.0,
+        "semantic_match_score": 0.46,
+        "semantic_visual_quality": 0.9,
+    }
+    plan = [{
+        "path": "selected-wide.mp4",
+        "take": 2.0,
+        "story_role": "payoff",
+        "semantic_match_threshold": 0.25,
+        "semantic_text": "detalle de la acción",
+        "_repair_alternatives": [alternative],
+    }]
+    tracking_calls = []
+
+    def tracker(items, *_args, **_kwargs):
+        entries = list(items)
+        tracking_calls.append(entries)
+        candidate_mode = bool(entries and "_coverage_scene_index" in entries[0])
+        return [
+            {
+                "label": "person",
+                "confidence": 0.9,
+                "appearance_signature": alternative_signature if candidate_mode else signature,
+                "appearance_confidence": 0.9,
+                "action_story": {
+                    "action": "moving_horizontally",
+                    "direction": "right",
+                    "confidence": 0.9,
+                    "subject_category": "person",
+                    "alignment": "supported",
+                },
+                "composition": {
+                    "shot_scale": "close" if candidate_mode else "wide",
+                    "lead_room": "right",
+                    "confidence": 0.9,
+                },
+            }
+            for _entry in entries
+        ]
+
+    result = transitions.plan_automatic_transitions(
+        plan, [], None, 2.0, 30, lambda _message: None,
+        music_beats=[],
+        descriptor_fn=lambda *_args: _descriptor(0.5),
+        subject_tracking=True,
+        subject_tracker_fn=tracker,
+    )
+
+    coverage = result["cinematic_coverage"]
+    assert len(tracking_calls) == 2
+    assert coverage["coverage_proposal_count"] == 1
+    assert coverage["proposals"][0]["proposed_scale"] == "close"
+    assert result["clips"][0]["coverage_suggestions"][0]["automatic_replacement"] is False
+    assert result["clips"][0]["composition"]["shot_scale"] == "wide"
+    assert plan[0]["path"] == "selected-wide.mp4"
