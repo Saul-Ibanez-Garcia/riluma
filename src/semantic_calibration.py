@@ -51,10 +51,11 @@ def _normalize_manifest_sample(raw: Any, root: Path, index: int) -> dict[str, An
     relevant = raw.get("relevant")
     if not isinstance(relevant, bool):
         raise ValueError(f"relevant debe ser true o false en la muestra {index}.")
+    group_source = str(raw.get("group_id", "")).strip() or str(video)
     return {
         "sample_id": str(raw.get("id", f"sample-{index:04d}"))[:80],
         "video_path": video,
-        "group_id": hashlib.sha256(str(video).encode("utf-8")).hexdigest()[:24],
+        "group_id": hashlib.sha256(group_source.encode("utf-8")).hexdigest()[:24],
         "timestamp": timestamp,
         "narration": narration,
         "relevant": relevant,
