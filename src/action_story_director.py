@@ -397,9 +397,6 @@ def analyze_action_story_sequence(
                 perspective_guidance = "vary_subject_scale_if_coverage_allows"
                 repeated_scale_warning_count += 1
                 sequence_review_count += 1
-            if lead_room_status == "opposed":
-                perspective_guidance = "review_lead_room_alignment"
-                sequence_review_count += 1
             sequence_action = _sequence_progression(matched_entity.get("last_action"), action)
             progression_status = str(sequence_action.get("status", "not_measurable"))
             if progression_status != "not_measurable":
@@ -418,6 +415,10 @@ def analyze_action_story_sequence(
                 matched_entity["last_scale"] = shot_scale
         elif eligible and match_status == "ambiguous":
             perspective_guidance = "avoid_unverified_subject_link"
+
+        if lead_room_status == "opposed":
+            perspective_guidance = "review_lead_room_alignment"
+            sequence_review_count += 1
 
         annotations.append({
             "scene_index": scene_index,
