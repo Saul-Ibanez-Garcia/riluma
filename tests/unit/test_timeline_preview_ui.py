@@ -11,6 +11,8 @@ from PySide6.QtCore import QPoint, QUrl, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
+from project_recovery import ProjectRecoveryService
+
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
     TimelineClip,
@@ -335,3 +337,99 @@ def test_timeline_magnetic_snap_applies_to_left_trim(qapp):
         assert trims == [("clip-a", 0.5, 2.0)]
     finally:
         canvas.close()
+
+
+def test_timeline_marker_click_selects_marker_and_moves_playhead(qapp):
+    from riluma_backend.domain.timeline_models import TimelineMarker
+
+    asset = TimelineAsset("video", "/tmp/marker-video.mp4", "video", 12.0)
+    clip = TimelineClip("clip", "video", "video-1", 0.0, 0.0, 12.0)
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,))
+    marker = TimelineMarker("scene-1", 4.0, "Cambio de escena")
+    document = TimelineDocument(
+        "Marcadores",
+        assets=(asset,),
+        tracks=(track,),
+        markers=(marker,),
+    )
+    canvas = TimelineCanvas()
+    canvas.set_state(document, playhead_seconds=0.0, pixels_per_second=20.0)
+    canvas.resize(900, 160)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+    selected = []
+    positions = []
+    canvas.marker_selected.connect(selected.append)
+    canvas.playhead_changed.connect(positions.append)
+    try:
+        marker_point = QPoint(
+            canvas.LABEL_WIDTH + int(marker.time_seconds * canvas.pixels_per_second),
+            8,
+        )
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=marker_point)
+        assert selected == ["scene-1"]
+        assert positions == [pytest.approx(4.0)]
+    finally:
+        canvas.close()
+
+
+def test_editor_window_adds_and_deletes_marker_at_playhead(qapp, tmp_path: Path):
+    window = RilumaEditorWindow(recovery_directory=tmp_path / "recovery")
+    try:
+        window._playhead_seconds = 0.0
+        window._add_timeline_marker()
+
+        assert len(window.timeline_document.markers) == 1
+        marker = window.timeline_document.markers[0]
+        assert marker.time_seconds == pytest.approx(0.0)
+        assert marker.label == "Marcador 1"
+        assert window._selected_marker_id == marker.marker_id
+        assert window.delete_marker_button.isEnabled()
+
+        window._delete_selected_marker()
+        assert window.timeline_document.markers == ()
+        assert window._selected_marker_id == ""
+        assert not window.delete_marker_button.isEnabled()
+    finally:
+        window.close()
+
+
+def test_editor_autosaves_and_restores_unsaved_marker_and_ui_state(
+    qapp, monkeypatch, tmp_path: Path,
+):
+    from PySide6.QtWidgets import QMessageBox
+
+    recovery_directory = tmp_path / "recovery"
+    first = RilumaEditorWindow(recovery_directory=recovery_directory)
+    try:
+        marker = first._editor.add_marker(0.0, "Intro recuperable")
+        first._selected_marker_id = marker.marker_id
+        first._playhead_seconds = 0.0
+        first.zoom_slider.setValue(47)
+        first._autosave_project(force=True)
+        autosave = recovery_directory / "session_autosave.json"
+        assert autosave.is_file()
+        assert ProjectRecoveryService.inspect_recovery(
+            autosave,
+            recovery_directory / "clean_exit.marker",
+        ).available
+    finally:
+        first.close()
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
+    )
+    restored = RilumaEditorWindow(recovery_directory=recovery_directory)
+    try:
+        assert [marker.label for marker in restored.timeline_document.markers] == [
+            "Intro recuperable",
+        ]
+        assert restored._selected_marker_id == marker.marker_id
+        assert restored.zoom_slider.value() == 47
+        assert restored._saved_document_signature == ""
+        assert not (recovery_directory / "clean_exit.marker").exists()
+    finally:
+        restored.close()
