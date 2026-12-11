@@ -330,7 +330,13 @@ class RilumaEditorWindow(QMainWindow):
         top_layout.addWidget(self.project_label)
         top_layout.addStretch(1)
 
-        self.open_button = QPushButton(\"Abrir\")\n        self.open_button.clicked.connect(self._open_project)\n        top_layout.addWidget(self.open_button)\n        self.save_button = QPushButton(\"Guardar\")\n        self.save_button.clicked.connect(self._save_project)\n        top_layout.addWidget(self.save_button)\n\n        self.undo_button = QPushButton("↶  Deshacer")
+        self.open_button = QPushButton("Abrir")
+        self.open_button.clicked.connect(self._open_project)
+        top_layout.addWidget(self.open_button)
+        self.save_button = QPushButton("Guardar")
+        self.save_button.clicked.connect(self._save_project)
+        top_layout.addWidget(self.save_button)
+
         self.undo_button.clicked.connect(self._undo)
         top_layout.addWidget(self.undo_button)
         self.redo_button = QPushButton("↷  Rehacer")
