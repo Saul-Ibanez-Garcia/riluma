@@ -179,6 +179,12 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
     settings["_riluma_action_continuity"] = summarize_action_continuity(
         automatic_plan.get("transitions", [])
     )
+    sequence_summary = automatic_plan.get("action_sequence")
+    settings["_riluma_action_sequence"] = (
+        dict(sequence_summary) if isinstance(sequence_summary, dict) else {
+            "status": "not_available", "scene_count": len(montage_plan),
+        }
+    )
     if isinstance(automatic_plan.get("music_rhythm"), dict):
         rhythm = automatic_plan["music_rhythm"]
         settings["_riluma_music_rhythm"] = {
