@@ -223,6 +223,7 @@ def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) ->
     measured_scores: list[float] = []
     progression_scores: list[float] = []
     measured_boundaries: set[int] = set()
+    progression_observed_count = 0
     progression_counts: dict[str, int] = {}
     guidance_counts: dict[str, int] = {}
     matching_count = 0
@@ -242,15 +243,17 @@ def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) ->
         guidance = str(item.get("visual_continuation", "neutral_transition"))
         progression_counts[progression] = progression_counts.get(progression, 0) + 1
         progression_score = _finite(item.get("action_progression_score"), float("nan"))
-        if progression != "not_measurable" and math.isfinite(progression_score):
-            progression_scores.append(max(0.0, min(1.0, progression_score)))
+        if progression != "not_measurable":
+            progression_observed_count += 1
             measured_boundaries.add(index)
+            if math.isfinite(progression_score):
+                progression_scores.append(max(0.0, min(1.0, progression_score)))
         guidance_counts[guidance] = guidance_counts.get(guidance, 0) + 1
         review_count += int(bool(item.get("action_review_recommended", False)))
 
     direction_count = len(measured_scores)
     measured_count = len(measured_boundaries)
-    progression_count = len(progression_scores)
+    progression_count = progression_observed_count
     total_count = len(items)
     not_measurable_count = max(0, total_count - measured_count)
     return {
