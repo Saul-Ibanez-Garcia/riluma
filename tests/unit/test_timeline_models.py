@@ -68,3 +68,16 @@ def test_document_rejects_duplicate_clip_ids_across_tracks():
 
     with pytest.raises(ValueError, match="identificadores de clip duplicados"):
         TimelineDocument("Demo", assets=(asset,), tracks=tracks)
+
+
+
+def test_audio_media_can_be_placed_on_audio_track_but_not_video_track():
+    audio_asset = TimelineAsset("audio-1", "/media/music.wav", "audio", 30.0)
+    audio_clip = TimelineClip("clip-1", "audio-1", "audio-track", 0.0, 0.0, 10.0)
+    audio_track = TimelineTrack("audio-track", "Audio", "audio", 0, (audio_clip,))
+    assert TimelineDocument("Demo", assets=(audio_asset,), tracks=(audio_track,))
+
+    video_clip = TimelineClip("clip-2", "audio-1", "video-track", 0.0, 0.0, 10.0)
+    video_track = TimelineTrack("video-track", "Vídeo", "video", 0, (video_clip,))
+    with pytest.raises(ValueError, match="no es compatible"):
+        TimelineDocument("Demo", assets=(audio_asset,), tracks=(video_track,))
