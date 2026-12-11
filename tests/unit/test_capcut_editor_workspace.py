@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from riluma_desktop import editor_window
+from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
+from riluma_backend.domain.timeline_models import TimelineAsset, TimelineClip, TimelineDocument
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    application = QApplication.instance() or QApplication([])
+    yield application
+
+
+def test_editor_window_exposes_media_viewer_and_timeline(qapp):
+    window = RilumaEditorWindow()
+
+    assert window.timeline_document.name == "Proyecto sin título"
+    assert {track.kind for track in window.timeline_document.tracks} == {"video", "audio"}
+    assert window.media_list.count() == 0
+    assert window.import_button.isEnabled()
+    assert window.export_button.isEnabled()
+    assert window.timeline.minimumHeight() >= 140
+
+    window.close()
+
+
+def test_media_can_be_inserted_and_split_on_the_editor_timeline(qapp, tmp_path: Path, monkeypatch):
+    source = tmp_path / "shot.mp4"
+    source.write_bytes(b"fake media")
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (12.0, {"video"}))
+    window = RilumaEditorWindow()
+
+    assert window._register_asset(source) is True
+    asset = window.timeline_document.assets[0]
+    window._selected_asset_id = asset.asset_id
+    window._insert_selected_asset()
+
+    assert len(window.timeline_document.tracks[0].clips) == 1
+    first_clip = window.timeline_document.tracks[0].clips[0]
+    assert first_clip.source_end == 12.0
+
+    window._playhead_seconds = 5.0
+    window._split_selected_clip()
+
+    clips = window.timeline_document.tracks[0].clips
+    assert len(clips) == 2
+    assert clips[0].timeline_end == clips[1].timeline_start
+    assert clips[0].source_end == clips[1].source_start
+    assert window._editor.can_undo
+
+    window.close()
+
+
+def test_timeline_canvas_sizes_itself_for_the_project_duration(qapp):
+    asset = TimelineAsset("asset", "/tmp/shot.mp4", "video", 80.0)
+    clip = TimelineClip("clip", "asset", "video-1", 10.0, 0.0, 80.0)
+    document = TimelineDocument.empty("Demo")
+    from dataclasses import replace
+
+    document = replace(
+        document,
+        assets=(asset,),
+        tracks=(
+            replace(document.tracks[0], clips=(clip,)),
+            document.tracks[1],
+        ),
+    )
+    canvas = TimelineCanvas()
+    canvas.set_state(document, "clip", 12.0, 30.0)
+
+    assert canvas.minimumWidth() >= canvas.LABEL_WIDTH + int((document.duration + 12) * 30)
+    assert canvas.minimumHeight() >= canvas.RULER_HEIGHT + 2 * canvas.TRACK_HEIGHT
+    assert canvas.pixels_per_second == 30.0
+
+    canvas.close()
+
+
+def test_audio_filter_only_lists_audio_assets(qapp, tmp_path: Path, monkeypatch):
+    video_path = tmp_path / "shot.mp4"
+    audio_path = tmp_path / "music.wav"
+    video_path.write_bytes(b"video")
+    audio_path.write_bytes(b"audio")
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, stream: (20.0, {stream}))
+    window = RilumaEditorWindow()
+    window._register_asset(video_path)
+    window._register_asset(audio_path)
+
+    window._set_media_filter("audio")
+
+    assert window.media_list.count() == 1
+    assert "music.wav" in window.media_list.item(0).text()
+
+    window.close()
