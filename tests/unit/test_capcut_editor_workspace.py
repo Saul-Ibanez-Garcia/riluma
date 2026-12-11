@@ -127,3 +127,53 @@ def test_still_image_clip_plays_for_its_timeline_duration(qapp, tmp_path: Path):
     assert window.play_button.text() == "▶"
 
     window.close()
+
+
+
+def test_export_button_runs_multipista_renderer_in_background(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"fake video")
+    output = tmp_path / "finished.mp4"
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (4.0, {"video"}))
+    monkeypatch.setattr(
+        editor_window.QFileDialog,
+        "getSaveFileName",
+        lambda *_args, **_kwargs: (str(output), "Vídeo MP4 (*.mp4)"),
+    )
+    monkeypatch.setattr(editor_window.QMessageBox, "information", lambda *_args, **_kwargs: None)
+
+    render_calls = []
+
+    def fake_render(document, destination, **kwargs):
+        render_calls.append((document, Path(destination)))
+        kwargs["progress_callback"](75, "Renderizando prueba…")
+        return Path(destination)
+
+    monkeypatch.setattr(
+        "riluma_desktop.render_worker.render_timeline_document",
+        fake_render,
+    )
+
+    window = RilumaEditorWindow()
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    window._editor.insert_clip(
+        "video-1", asset.asset_id, 0.0, 0.0, 4.0,
+    )
+    window._refresh_timeline()
+
+    window._export_timeline()
+    worker = window._render_worker
+    assert worker is not None
+    assert worker.wait(5000)
+    qapp.processEvents()
+
+    assert len(render_calls) == 1
+    assert render_calls[0][0] == window.timeline_document
+    assert render_calls[0][1] == output
+    assert window._render_worker is None
+    assert window.export_button.isEnabled()
+
+    window.close()
