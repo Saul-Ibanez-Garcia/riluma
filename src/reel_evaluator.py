@@ -525,8 +525,8 @@ def _action_sequence_assessment(settings: dict[str, Any]) -> dict[str, Any]:
         }
     count_fields = (
         "scene_count", "tracked_scene_count", "appearance_signature_scene_count",
-        "sequence_subject_count", "recurring_subject_count", "subject_reappearance_count",
-        "same_subject_boundary_count", "different_subject_boundary_count",
+        "sequence_subject_candidate_count", "recurring_subject_candidate_count", "subject_reappearance_count",
+        "same_appearance_candidate_boundary_count", "different_appearance_candidate_boundary_count",
         "unmeasurable_subject_boundary_count", "perspective_measured_scene_count",
         "perspective_change_count", "repeated_scale_warning_count",
         "lead_room_conflict_count", "sequence_review_recommended_count",
