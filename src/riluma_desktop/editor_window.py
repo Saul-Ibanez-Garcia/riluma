@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import tempfile
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
@@ -29,6 +30,7 @@ from riluma_backend.application.timeline_editor import TimelineEditError, Timeli
 from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
 )
+from .preview_worker import TimelinePreviewWorker
 from .render_worker import TimelineRenderWorker
 
 
@@ -308,7 +310,14 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window = None
         self._render_worker: TimelineRenderWorker | None = None
         self._export_progress: QProgressDialog | None = None
+        self._preview_worker: TimelinePreviewWorker | None = None
+        self._preview_progress: QProgressDialog | None = None
+        self._preview_temp_dir: tempfile.TemporaryDirectory | None = None
+        self._preview_path = ""
+        self._preview_document: TimelineDocument | None = None
+        self._preview_mode = False
         self._closing_after_render = False
+        self._closing_after_preview = False
         self._image_playback_timer = QTimer(self)
         self._image_playback_timer.setInterval(33)
         self._image_playback_timer.timeout.connect(self._advance_image_frame)
@@ -510,6 +519,10 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(viewer_host, 1)
 
         controls = QHBoxLayout()
+        self.preview_button = QPushButton("Previsualizar montaje")
+        self.preview_button.setObjectName("accentButton")
+        self.preview_button.clicked.connect(self._prepare_timeline_preview)
+        controls.addWidget(self.preview_button)
         self.play_button = QPushButton("▶")
         self.play_button.setFixedWidth(48)
         self.play_button.clicked.connect(self._toggle_playback)
