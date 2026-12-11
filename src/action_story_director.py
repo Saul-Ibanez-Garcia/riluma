@@ -371,7 +371,9 @@ def analyze_action_story_sequence(
             previous_scene_index = int(matched_entity["last_scene_index"])
             gap = scene_index - previous_scene_index
             subject_appearance_index = int(matched_entity["scene_count"]) + 1
-            if gap > 1:
+            if matched_entity["scene_count"] == 0:
+                perspective_guidance = "establish_subject_perspective"
+            elif gap > 1:
                 matched_entity["reappearance_count"] += 1
                 reappearance_count += 1
                 perspective_guidance = "reestablish_returning_subject"
