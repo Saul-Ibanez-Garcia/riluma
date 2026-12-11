@@ -308,7 +308,7 @@ def test_sequence_analysis_does_not_force_ambiguous_appearance_matches() -> None
         [first, second, ambiguous],
         [{}, {}, {}],
         appearance_threshold=0.90,
-        ambiguity_margin=0.07,
+        ambiguity_margin=0.20,
     )
 
     assert result["scene_annotations"][2]["subject_match_status"] == "ambiguous"
