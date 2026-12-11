@@ -1053,9 +1053,14 @@ def _apply_visual_continuation_guidance(transition, progression):
     }
     limit = intensity_limits.get(status)
     if limit is not None and effect_type in aggressive:
+        spec = _TRANSITIONS["jump_cut"]
         transition["type"] = "jump_cut"
-        transition["ffmpeg_transition"] = _TRANSITIONS["jump_cut"]["filter"]
+        transition["ffmpeg_transition"] = spec["filter"]
         transition["intensity"] = min(float(transition.get("intensity", limit)), limit)
+        transition["duration"] = max(
+            float(spec["minimum"]),
+            min(float(transition.get("duration", spec["maximum"])), float(spec["maximum"])),
+        )
         transition["reason"] = str(transition.get("reason", "")) + (
             "; corte limpio para preservar la progresión de acción"
         )
