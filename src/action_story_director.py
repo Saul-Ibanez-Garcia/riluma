@@ -12,7 +12,7 @@ import math
 import re
 import statistics
 import unicodedata
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 
 def _finite(value: Any, fallback: float = 0.0) -> float:
@@ -153,13 +153,80 @@ def compare_action_continuity(left: dict[str, Any] | None, right: dict[str, Any]
     return {"status": status, "score": round(score, 3), "same_category": bool(same_category)}
 
 
+_MOVING_ACTIONS = {
+    "approaching", "receding", "moving_horizontally", "moving_vertically", "moving",
+}
+_VALID_DIRECTIONS = {
+    "left", "right", "up", "down", "toward_camera", "away_from_camera",
+}
+
+
+def _is_measurable_action(profile: Mapping[str, Any] | None) -> bool:
+    if not isinstance(profile, Mapping) or profile.get("action") == "unclassified":
+        return False
+    return _finite(profile.get("confidence")) >= 0.28
+
+
+def _progression_result(
+    status: str, score: float | None, guidance: str, review: bool = False,
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "score": round(score, 3) if score is not None else None,
+        "visual_continuation": guidance,
+        "review_recommended": review,
+    }
+
+
+def compare_action_story_progression(
+    previous: Mapping[str, Any] | None,
+    following: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Compara el desarrollo de una acción entre dos planos con tracking fiable."""
+    if not _is_measurable_action(previous) or not _is_measurable_action(following):
+        return _progression_result("not_measurable", None, "neutral_transition")
+    confidence = min(_finite(previous.get("confidence")), _finite(following.get("confidence")))
+    previous_category = str(previous.get("subject_category", "")).casefold()
+    following_category = str(following.get("subject_category", "")).casefold()
+    if not previous_category or previous_category != following_category:
+        return _progression_result("subject_change", None, "establish_new_subject")
+
+    alignments = (previous.get("alignment"), following.get("alignment"))
+    if "not_supported" in alignments and confidence >= 0.55:
+        return _progression_result(
+            "narration_conflict", 0.25, "review_narration_action_alignment", True,
+        )
+
+    previous_action = str(previous.get("action", "unclassified"))
+    following_action = str(following.get("action", "unclassified"))
+    if previous_action in _MOVING_ACTIONS and following_action == "stationary":
+        return _progression_result("action_resolves", 0.78, "hold_on_action_resolution")
+    if previous_action == "stationary" and following_action in _MOVING_ACTIONS:
+        return _progression_result("action_begins", 0.76, "lead_into_action")
+
+    previous_direction = previous.get("direction")
+    following_direction = following.get("direction")
+    both_moving = previous_action in _MOVING_ACTIONS and following_action in _MOVING_ACTIONS
+    if both_moving and previous_direction in _VALID_DIRECTIONS and following_direction in _VALID_DIRECTIONS:
+        if previous_direction == following_direction:
+            return _progression_result("action_continues", 0.86, "carry_motion_direction")
+        return _progression_result("direction_reversal", 0.28, "clean_cut_for_direction_change", True)
+    if previous_action == following_action == "stationary":
+        return _progression_result("action_holds", 0.72, "hold_on_subject")
+    return _progression_result("action_changes", 0.58, "neutral_action_change")
+
+
 def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) -> dict[str, Any]:
     """Resume la continuidad direccional medida sin penalizar datos ausentes."""
     items = [item for item in (transitions or []) if isinstance(item, dict)]
     matching_statuses = {"matching_direction", "direction_continues"}
     measured_scores: list[float] = []
+    progression_scores: list[float] = []
+    progression_counts: dict[str, int] = {}
+    guidance_counts: dict[str, int] = {}
     matching_count = 0
     direction_change_count = 0
+    review_count = 0
     for item in items:
         status = str(item.get("action_continuity", "not_measurable"))
         score = _finite(item.get("action_continuity_score"), float("nan"))
@@ -169,12 +236,22 @@ def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) ->
             direction_change_count += 1
         if math.isfinite(score):
             measured_scores.append(max(0.0, min(1.0, score)))
+        progression = str(item.get("action_progression", "not_measurable"))
+        guidance = str(item.get("visual_continuation", "neutral_transition"))
+        progression_counts[progression] = progression_counts.get(progression, 0) + 1
+        if progression != "not_measurable" and math.isfinite(
+            _finite(item.get("action_progression_score"), float("nan"))
+        ):
+            progression_scores.append(max(0.0, min(1.0, float(item["action_progression_score"]))))
+        guidance_counts[guidance] = guidance_counts.get(guidance, 0) + 1
+        review_count += int(bool(item.get("action_review_recommended", False)))
 
     measured_count = len(measured_scores)
+    progression_count = len(progression_scores)
     total_count = len(items)
     not_measurable_count = max(0, total_count - measured_count)
     return {
-        "status": "measured" if measured_count else "not_available",
+        "status": "measured" if measured_count or progression_count else "not_available",
         "transition_count": total_count,
         "measured_boundary_count": measured_count,
         "matching_direction_count": matching_count,
@@ -183,12 +260,23 @@ def summarize_action_continuity(transitions: Sequence[dict[str, Any]] | None) ->
         "measurement_coverage_ratio": round(measured_count / total_count, 3) if total_count else 0.0,
         "matching_direction_ratio": round(matching_count / measured_count, 3) if measured_count else None,
         "mean_continuity_score": round(statistics.fmean(measured_scores), 3) if measured_scores else None,
+        "action_progression_count": progression_count,
+        "action_progression_counts": progression_counts,
+        "mean_action_progression_score": (
+            round(statistics.fmean(progression_scores), 3) if progression_scores else None
+        ),
+        "visual_continuation_guidance_counts": guidance_counts,
+        "review_recommended_count": review_count,
         "interpretation": (
-            "Señal geométrica de continuidad entre direcciones de movimiento; un cambio de dirección puede ser intencional."
-            if measured_count else
-            "No hubo suficientes trayectorias de sujeto con confianza para medir continuidad entre planos."
+            "La continuidad y progresión se estiman con trayectorias YOLOS por plano; "
+            "las inversiones pueden ser intencionales y los conflictos de narración requieren revisión."
+            if measured_count or progression_count else
+            "No hubo trayectorias suficientes para orientar la progresión de acción entre planos."
         ),
     }
 
 
-__all__ = ["build_action_story_profile", "compare_action_continuity", "summarize_action_continuity"]
+__all__ = [
+    "build_action_story_profile", "compare_action_continuity",
+    "compare_action_story_progression", "summarize_action_continuity",
+]
