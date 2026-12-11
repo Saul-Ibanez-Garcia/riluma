@@ -95,6 +95,66 @@ class TimelineAsset:
 
 
 @dataclass(frozen=True, slots=True)
+class TransformKeyframe:
+    """Instantánea interpolable de las propiedades visuales de un clip."""
+
+    time_seconds: float
+    position_x: float = 0.0
+    position_y: float = 0.0
+    scale_x: float = 1.0
+    scale_y: float = 1.0
+    rotation_degrees: float = 0.0
+    opacity: float = 1.0
+
+    def __post_init__(self) -> None:
+        time_seconds = _finite_number(self.time_seconds, "tiempo del fotograma clave", minimum=0.0)
+        position_x = _finite_number(self.position_x, "posición horizontal")
+        position_y = _finite_number(self.position_y, "posición vertical")
+        scale_x = _finite_number(self.scale_x, "escala horizontal", minimum=0.01)
+        scale_y = _finite_number(self.scale_y, "escala vertical", minimum=0.01)
+        rotation_degrees = _finite_number(self.rotation_degrees, "rotación")
+        opacity = _finite_number(self.opacity, "opacidad", minimum=0.0)
+        if abs(position_x) > 20000 or abs(position_y) > 20000:
+            raise ValueError("La posición del fotograma clave debe estar entre -20000 y 20000 píxeles.")
+        if scale_x > 10 or scale_y > 10:
+            raise ValueError("La escala del fotograma clave debe estar entre 1 % y 1000 %.")
+        if abs(rotation_degrees) > 3600:
+            raise ValueError("La rotación del fotograma clave debe estar entre -3600° y 3600°.")
+        if opacity > 1:
+            raise ValueError("La opacidad del fotograma clave debe estar entre 0 y 1.")
+        object.__setattr__(self, "time_seconds", time_seconds)
+        object.__setattr__(self, "position_x", position_x)
+        object.__setattr__(self, "position_y", position_y)
+        object.__setattr__(self, "scale_x", scale_x)
+        object.__setattr__(self, "scale_y", scale_y)
+        object.__setattr__(self, "rotation_degrees", rotation_degrees)
+        object.__setattr__(self, "opacity", opacity)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TransformKeyframe":
+        return cls(
+            time_seconds=value.get("time_seconds", 0.0),
+            position_x=value.get("position_x", 0.0),
+            position_y=value.get("position_y", 0.0),
+            scale_x=value.get("scale_x", 1.0),
+            scale_y=value.get("scale_y", 1.0),
+            rotation_degrees=value.get("rotation_degrees", 0.0),
+            opacity=value.get("opacity", 1.0),
+        )
+
+    def to_mapping(self) -> dict[str, float]:
+        return {
+            "time_seconds": self.time_seconds,
+            "position_x": self.position_x,
+            "position_y": self.position_y,
+            "scale_x": self.scale_x,
+            "scale_y": self.scale_y,
+            "rotation_degrees": self.rotation_degrees,
+            "opacity": self.opacity,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class TimelineClip:
     """Instancia editable de un medio dentro de una pista."""
 
@@ -113,6 +173,7 @@ class TimelineClip:
     scale_y: float = 1.0
     rotation_degrees: float = 0.0
     opacity: float = 1.0
+    keyframes: tuple[TransformKeyframe, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -152,7 +213,18 @@ class TimelineClip:
         object.__setattr__(self, "scale_x", scale_x)
         object.__setattr__(self, "scale_y", scale_y)
         object.__setattr__(self, "rotation_degrees", rotation_degrees)
+        keyframes = tuple(self.keyframes)
+        if any(not isinstance(frame, TransformKeyframe) for frame in keyframes):
+            raise ValueError("El clip contiene un fotograma clave no válido.")
+        keyframes = tuple(sorted(keyframes, key=lambda frame: frame.time_seconds))
+        clip_duration = (source_end - source_start) / playback_rate
+        for index, frame in enumerate(keyframes):
+            if frame.time_seconds > clip_duration + 1e-6:
+                raise ValueError("Un fotograma clave supera la duración del clip.")
+            if index and frame.time_seconds - keyframes[index - 1].time_seconds <= 1e-6:
+                raise ValueError("Un clip no puede contener dos fotogramas clave en el mismo instante.")
         object.__setattr__(self, "opacity", opacity)
+        object.__setattr__(self, "keyframes", keyframes)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
 
@@ -164,8 +236,49 @@ class TimelineClip:
     def timeline_end(self) -> float:
         return self.timeline_start + self.duration
 
+    def transform_at(self, time_seconds: float) -> TransformKeyframe:
+        """Evalúa la transformación mediante interpolación lineal por clip."""
+        current_time = _finite_number(time_seconds, "tiempo de evaluación", minimum=0.0)
+        current_time = min(current_time, self.duration)
+        base = (
+            self.position_x, self.position_y, self.scale_x,
+            self.scale_y, self.rotation_degrees, self.opacity,
+        )
+        if not self.keyframes:
+            return TransformKeyframe(current_time, *base)
+        if current_time < self.keyframes[0].time_seconds:
+            return TransformKeyframe(current_time, *base)
+
+        properties = (
+            "position_x", "position_y", "scale_x",
+            "scale_y", "rotation_degrees", "opacity",
+        )
+        for left, right in zip(self.keyframes, self.keyframes[1:]):
+            if current_time <= right.time_seconds:
+                span = right.time_seconds - left.time_seconds
+                progress = (current_time - left.time_seconds) / span
+                values = tuple(
+                    getattr(left, name)
+                    + (getattr(right, name) - getattr(left, name)) * progress
+                    for name in properties
+                )
+                return TransformKeyframe(current_time, *values)
+
+        last = self.keyframes[-1]
+        return TransformKeyframe(
+            current_time,
+            last.position_x, last.position_y, last.scale_x,
+            last.scale_y, last.rotation_degrees, last.opacity,
+        )
+
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineClip":
+        raw_keyframes = value.get("keyframes", [])
+        if (
+            not isinstance(raw_keyframes, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_keyframes)
+        ):
+            raise ValueError("La lista de fotogramas clave del clip no es válida.")
         return cls(
             clip_id=value.get("clip_id", ""),
             asset_id=value.get("asset_id", ""),
@@ -182,6 +295,7 @@ class TimelineClip:
             scale_y=value.get("scale_y", 1.0),
             rotation_degrees=value.get("rotation_degrees", 0.0),
             opacity=value.get("opacity", 1.0),
+            keyframes=tuple(TransformKeyframe.from_mapping(item) for item in raw_keyframes),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -201,6 +315,7 @@ class TimelineClip:
             "scale_y": self.scale_y,
             "rotation_degrees": self.rotation_degrees,
             "opacity": self.opacity,
+            "keyframes": [frame.to_mapping() for frame in self.keyframes],
         }
 
 
@@ -388,6 +503,6 @@ class TimelineDocument:
 
 
 __all__ = [
-    "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset", "TimelineClip",
-    "TimelineDocument", "TimelineTrack",
+    "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
+    "TimelineClip", "TimelineDocument", "TimelineTrack", "TransformKeyframe",
 ]
