@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -47,12 +48,20 @@ class TimelineAsset:
     width: int = 0
     height: int = 0
     frame_rate: float = 0.0
+    text_content: str = ""
+    font_family: str = "DejaVu Sans"
+    font_size: int = 64
+    font_color: str = "#FFFFFF"
+    outline_color: str = "#000000"
+    outline_width: float = 3.0
+    background_color: str = ""
 
     def __post_init__(self) -> None:
         asset_id = _identifier(self.asset_id, "medio")
         path = str(self.path or "").strip()
         media_type = str(self.media_type or "").strip().lower()
-        if not path:
+        text_content = str(self.text_content or "")
+        if not path and (media_type != "text" or not text_content.strip()):
             raise ValueError("La ruta del medio no puede estar vacía.")
         if media_type not in ASSET_TYPES:
             raise ValueError(f"Tipo de medio no admitido: {media_type}.")
@@ -65,6 +74,27 @@ class TimelineAsset:
         if width < 0 or height < 0:
             raise ValueError("Las dimensiones del medio no pueden ser negativas.")
         frame_rate = _finite_number(self.frame_rate, "frecuencia del medio", minimum=0.0)
+        font_family = str(self.font_family or "DejaVu Sans").strip()
+        if not re.fullmatch(r"[A-Za-z0-9 _.-]{1,80}", font_family):
+            raise ValueError("La familia tipográfica contiene caracteres no admitidos.")
+        font_size = int(self.font_size)
+        if not 8 <= font_size <= 256:
+            raise ValueError("El tamaño de texto debe estar entre 8 y 256 puntos.")
+        font_color = str(self.font_color or "").strip()
+        outline_color = str(self.outline_color or "").strip()
+        background_color = str(self.background_color or "").strip()
+        color_pattern = re.compile(r"^#[0-9A-Fa-f]{6}$")
+        if not color_pattern.fullmatch(font_color) or not color_pattern.fullmatch(outline_color):
+            raise ValueError("Los colores de texto deben usar el formato hexadecimal #RRGGBB.")
+        if background_color and not color_pattern.fullmatch(background_color):
+            raise ValueError("El fondo debe usar el formato hexadecimal #RRGGBB.")
+        outline_width = _finite_number(self.outline_width, "contorno del texto", minimum=0.0)
+        if outline_width > 20:
+            raise ValueError("El contorno del texto no puede superar 20 píxeles.")
+        if media_type == "text" and len(text_content) > 4000:
+            raise ValueError("El texto de un clip no puede superar 4000 caracteres.")
+        if media_type != "text" and text_content:
+            raise ValueError("Solo los medios de texto pueden contener texto editable.")
         object.__setattr__(self, "asset_id", asset_id)
         object.__setattr__(self, "path", path)
         object.__setattr__(self, "media_type", media_type)
@@ -72,6 +102,13 @@ class TimelineAsset:
         object.__setattr__(self, "width", width)
         object.__setattr__(self, "height", height)
         object.__setattr__(self, "frame_rate", frame_rate)
+        object.__setattr__(self, "text_content", text_content)
+        object.__setattr__(self, "font_family", font_family)
+        object.__setattr__(self, "font_size", font_size)
+        object.__setattr__(self, "font_color", font_color.upper())
+        object.__setattr__(self, "outline_color", outline_color.upper())
+        object.__setattr__(self, "outline_width", outline_width)
+        object.__setattr__(self, "background_color", background_color.upper())
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineAsset":
@@ -83,6 +120,13 @@ class TimelineAsset:
             width=value.get("width", 0),
             height=value.get("height", 0),
             frame_rate=value.get("frame_rate", 0.0),
+            text_content=value.get("text_content", ""),
+            font_family=value.get("font_family", "DejaVu Sans"),
+            font_size=value.get("font_size", 64),
+            font_color=value.get("font_color", "#FFFFFF"),
+            outline_color=value.get("outline_color", "#000000"),
+            outline_width=value.get("outline_width", 3.0),
+            background_color=value.get("background_color", ""),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -94,6 +138,13 @@ class TimelineAsset:
             "width": self.width,
             "height": self.height,
             "frame_rate": self.frame_rate,
+            "text_content": self.text_content,
+            "font_family": self.font_family,
+            "font_size": self.font_size,
+            "font_color": self.font_color,
+            "outline_color": self.outline_color,
+            "outline_width": self.outline_width,
+            "background_color": self.background_color,
         }
 
 
