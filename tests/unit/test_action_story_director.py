@@ -272,10 +272,13 @@ def test_sequence_analysis_links_returning_subject_across_intercut_scenes() -> N
     actor_final = _sequence_track(
         _sequence_signature((0.91, 0.09)), shot_scale="close",
     )
+    actor_last = _sequence_track(
+        _sequence_signature((0.89, 0.11)), shot_scale="close",
+    )
 
     result = analyze_action_story_sequence(
-        [actor_first, cutaway, actor_return, actor_close, actor_final],
-        [{"story_role": "development"}] * 5,
+        [actor_first, cutaway, actor_return, actor_close, actor_final, actor_last],
+        [{"story_role": "development"}] * 6,
     )
     annotations = result["scene_annotations"]
 
@@ -287,7 +290,7 @@ def test_sequence_analysis_links_returning_subject_across_intercut_scenes() -> N
     assert annotations[4]["perspective_guidance"] == "vary_subject_scale_if_coverage_allows"
     assert result["recurring_subject_count"] == 1
     assert result["subject_reappearance_count"] == 1
-    assert result["same_subject_boundary_count"] == 2
+    assert result["same_subject_boundary_count"] == 3
     assert result["different_subject_boundary_count"] == 2
     assert result["perspective_change_count"] == 2
     assert result["repeated_scale_warning_count"] == 1
@@ -343,6 +346,7 @@ def test_sequence_analysis_reports_lead_room_conflicts_without_reordering() -> N
 
     assert result["lead_room_conflict_count"] == 2
     assert result["scene_annotations"][0]["perspective_guidance"] == "review_lead_room_alignment"
+    assert result["scene_annotations"][0]["review_recommended"] is True
     assert result["scene_annotations"][1]["review_recommended"] is True
     assert result["sequence_review_recommended_count"] >= 1
 
