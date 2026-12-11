@@ -196,7 +196,7 @@ def test_renders_text_clips_on_overlay_and_subtitle_tracks(tmp_path: Path):
     assert "fontcolor=0xFFFFFF" in graph
     assert "box=1" in graph
     assert "gte(t,0.5)*lt(t,3.5)" in graph
-    assert graph.index("title-clip") if False else True
+    assert graph.index("drawtext=text='Subtítulo") < graph.index("drawtext=text='Riluma")
 
 
 def test_rejects_output_path_that_would_overwrite_a_source(tmp_path: Path):
