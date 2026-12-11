@@ -217,16 +217,34 @@ def build_timeline_render_command(
         clip = item.clip
         layer_label = f"vlayer{layer_index}"
         next_base = f"vbase{layer_index}"
-        graph.append(
-            f"[{item.input_index}:v:0]"
+        filters = [
             f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
-            f"{_number(clip.timeline_start)}/TB,"
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"setsar=1,fps={frame_rate},format=yuva420p[{layer_label}]"
+            f"{_number(clip.timeline_start)}/TB",
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "setsar=1",
+        ]
+        if clip.scale_x != 1.0 or clip.scale_y != 1.0:
+            filters.append(
+                "scale="
+                f"w='max(2,trunc(iw*{_number(clip.scale_x)}/2)*2)':"
+                f"h='max(2,trunc(ih*{_number(clip.scale_y)}/2)*2)'"
+            )
+        filters.append("fps=" + frame_rate)
+        filters.append("format=yuva420p")
+        if clip.rotation_degrees:
+            rotation = _number(math.radians(clip.rotation_degrees))
+            filters.append(
+                f"rotate={rotation}:ow=rotw(iw):oh=roth(ih):c=none"
+            )
+        if clip.opacity < 1.0:
+            filters.append(f"colorchannelmixer=aa={_number(clip.opacity)}")
+        graph.append(
+            f"[{item.input_index}:v:0]{','.join(filters)}[{layer_label}]"
         )
         graph.append(
             f"[{current_base}][{layer_label}]"
-            f"overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:"
+            f"overlay=x=(W-w)/2+{_number(clip.position_x)}:"
+            f"y=(H-h)/2+{_number(clip.position_y)}:eof_action=pass:"
             f"shortest=0:repeatlast=0:format=auto"
             f"[{next_base}]"
         )
