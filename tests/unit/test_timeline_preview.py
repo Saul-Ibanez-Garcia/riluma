@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from riluma_backend.application import timeline_preview
+from riluma_backend.application.timeline_preview import (
+    build_preview_document,
+    render_timeline_preview,
+)
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset,
+    TimelineClip,
+    TimelineDocument,
+    TimelineTrack,
+)
+
+
+def make_document(
+    *,
+    width: int = 1920,
+    height: int = 1080,
+    frame_rate: float = 30.0,
+) -> TimelineDocument:
+    asset = TimelineAsset(
+        "asset-1", "/tmp/preview-source.mp4", "video", 12.0,
+    )
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0,
+        clips=(TimelineClip("clip-1", "asset-1", "video-1", 3.0, 1.0, 11.0),),
+    )
+    return TimelineDocument(
+        "Preview",
+        width=width,
+        height=height,
+        frame_rate=frame_rate,
+        assets=(asset,),
+        tracks=(track,),
+    )
+
+
+def test_preview_document_limits_resolution_and_frame_rate_without_changing_edit():
+    original = make_document()
+
+    preview = build_preview_document(original)
+
+    assert (preview.width, preview.height) == (640, 360)
+    assert preview.frame_rate == 15.0
+    assert preview.duration == original.duration
+    assert preview.assets == original.assets
+    assert preview.tracks == original.tracks
+    assert original.width == 1920
+    assert original.frame_rate == 30.0
+
+
+def test_preview_document_keeps_portrait_aspect_ratio_and_never_upscales():
+    portrait = make_document(width=1080, height=1920, frame_rate=12.0)
+    small = make_document(width=320, height=180, frame_rate=24.0)
+
+    portrait_preview = build_preview_document(portrait)
+    small_preview = build_preview_document(small)
+
+    assert (portrait_preview.width, portrait_preview.height) == (360, 640)
+    assert portrait_preview.frame_rate == 12.0
+    assert (small_preview.width, small_preview.height) == (320, 180)
+    assert small_preview.frame_rate == 15.0
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "fps"),
+    [(0, 360, 15), (640, 0, 15), (640, 360, 0), (640, 360, float("inf"))],
+)
+def test_preview_document_rejects_invalid_limits(width, height, fps):
+    with pytest.raises(ValueError, match="perfil"):
+        build_preview_document(make_document(), max_width=width, max_height=height, max_frame_rate=fps)
+
+
+def test_preview_renderer_uses_fast_local_monitor_profile(tmp_path: Path, monkeypatch):
+    document = make_document()
+    output = tmp_path / "monitor.mp4"
+    calls = []
+
+    def fake_render(preview_document, destination, **kwargs):
+        calls.append((preview_document, Path(destination), kwargs))
+        return Path(destination)
+
+    monkeypatch.setattr(timeline_preview, "render_timeline_document", fake_render)
+    runtime = object()
+
+    result = render_timeline_preview(document, output, runtime=runtime)
+
+    preview_document, destination, options = calls[0]
+    assert result == output
+    assert destination == output
+    assert preview_document.width == 640
+    assert preview_document.height == 360
+    assert preview_document.frame_rate == 15.0
+    assert preview_document.duration == document.duration
+    assert preview_document.tracks == document.tracks
+    assert options["runtime"] is runtime
+    assert options["video_preset"] == "ultrafast"
+    assert options["video_crf"] == 30
+    assert options["audio_bitrate_kbps"] == 96

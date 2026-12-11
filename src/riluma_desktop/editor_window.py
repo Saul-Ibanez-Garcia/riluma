@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import tempfile
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
@@ -29,6 +30,7 @@ from riluma_backend.application.timeline_editor import TimelineEditError, Timeli
 from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
 )
+from .preview_worker import TimelinePreviewWorker
 from .render_worker import TimelineRenderWorker
 
 
@@ -308,7 +310,14 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window = None
         self._render_worker: TimelineRenderWorker | None = None
         self._export_progress: QProgressDialog | None = None
+        self._preview_worker: TimelinePreviewWorker | None = None
+        self._preview_progress: QProgressDialog | None = None
+        self._preview_temp_dir: tempfile.TemporaryDirectory | None = None
+        self._preview_path = ""
+        self._preview_document: TimelineDocument | None = None
+        self._preview_mode = False
         self._closing_after_render = False
+        self._closing_after_preview = False
         self._image_playback_timer = QTimer(self)
         self._image_playback_timer.setInterval(33)
         self._image_playback_timer.timeout.connect(self._advance_image_frame)
@@ -510,6 +519,10 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(viewer_host, 1)
 
         controls = QHBoxLayout()
+        self.preview_button = QPushButton("Previsualizar montaje")
+        self.preview_button.setObjectName("accentButton")
+        self.preview_button.clicked.connect(self._prepare_timeline_preview)
+        controls.addWidget(self.preview_button)
         self.play_button = QPushButton("▶")
         self.play_button.setFixedWidth(48)
         self.play_button.clicked.connect(self._toggle_playback)
@@ -688,6 +701,9 @@ class RilumaEditorWindow(QMainWindow):
             self._show_asset_preview(asset)
 
     def _show_asset_preview(self, asset: TimelineAsset) -> None:
+        self._preview_mode = False
+        if hasattr(self, "preview_button"):
+            self.preview_button.setText("Previsualizar montaje")
         if asset.media_type == "image":
             if self.player is not None:
                 self.player.stop()
@@ -746,6 +762,7 @@ class RilumaEditorWindow(QMainWindow):
         except (ValueError, TimelineEditError) as exc:
             QMessageBox.warning(self, "No se pudo insertar el medio", str(exc))
             return
+        self._invalidate_timeline_preview()
         self._selected_clip_id = clip.clip_id
         self._playhead_seconds = start
         self._show_asset_preview(asset)
@@ -791,6 +808,8 @@ class RilumaEditorWindow(QMainWindow):
             self._editor.move_clip(clip_id, timeline_start, target_track_id=target_track_id)
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo mover el clip: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
         self._refresh_timeline()
 
     def _trim_clip(self, clip_id: str, source_start: float, source_end: float) -> None:
@@ -798,10 +817,16 @@ class RilumaEditorWindow(QMainWindow):
             self._editor.trim_clip(clip_id, source_start, source_end)
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo recortar el clip: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
         self._refresh_timeline()
 
     def _seek_timeline(self, seconds: float) -> None:
         self._playhead_seconds = max(0.0, float(seconds))
+        if self._preview_mode and self.player is not None:
+            self.player.setPosition(int(self._playhead_seconds * 1000))
+            self._refresh_timeline()
+            return
         _track, clip = self._clip_at_playhead()
         if clip is not None:
             self._selected_clip_id = clip.clip_id
@@ -855,6 +880,7 @@ class RilumaEditorWindow(QMainWindow):
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(str(exc), 4000)
             return
+        self._invalidate_timeline_preview()
         self._refresh_timeline()
 
     def _remove_selected_clip(self) -> None:
@@ -866,16 +892,19 @@ class RilumaEditorWindow(QMainWindow):
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(str(exc), 4000)
             return
+        self._invalidate_timeline_preview()
         self._selected_clip_id = ""
         self._refresh_timeline()
 
     def _undo(self) -> None:
         if self._editor.undo():
+            self._invalidate_timeline_preview()
             self._selected_clip_id = ""
             self._refresh_timeline()
 
     def _redo(self) -> None:
         if self._editor.redo():
+            self._invalidate_timeline_preview()
             self._selected_clip_id = ""
             self._refresh_timeline()
 
@@ -905,6 +934,18 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
 
     def _toggle_playback(self) -> None:
+        if self._preview_mode and self.player is not None:
+            if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                self.player.pause()
+                self.play_button.setText("▶")
+                return
+            if self._playhead_seconds >= self._editor.document.duration:
+                self._playhead_seconds = 0.0
+            self.player.setPosition(int(self._playhead_seconds * 1000))
+            self.preview_stack.setCurrentWidget(self.video_widget)
+            self.player.play()
+            self.play_button.setText("Ⅱ")
+            return
         if self._image_playback_timer.isActive():
             self._image_playback_timer.stop()
             self._playing_clip_id = ""
@@ -929,6 +970,8 @@ class RilumaEditorWindow(QMainWindow):
         self._play_clip(clip)
 
     def _play_clip(self, clip: TimelineClip) -> None:
+        self._preview_mode = False
+        self.preview_button.setText("Previsualizar montaje")
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
         if asset is None or not Path(asset.path).is_file():
             self.statusBar().showMessage("El clip no tiene una fuente reproducible.", 3500)
@@ -958,6 +1001,19 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("Ⅱ")
 
     def _on_player_position(self, position_ms: int) -> None:
+        if self._preview_mode:
+            self._playhead_seconds = min(
+                self._editor.document.duration, max(0.0, position_ms / 1000.0),
+            )
+            self.timeline.set_state(
+                self._editor.document, self._selected_clip_id, self._playhead_seconds,
+                float(self.zoom_slider.value()),
+            )
+            self.time_label.setText(
+                f"{self._format_time(self._playhead_seconds)}  /  "
+                f"{self._format_time(self._editor.document.duration)}"
+            )
+            return
         clip = self._selected_playing_clip()
         if clip is None:
             return
@@ -1027,6 +1083,11 @@ class RilumaEditorWindow(QMainWindow):
     def _on_media_status(self, status) -> None:
         if QMediaPlayer is None or status != QMediaPlayer.MediaStatus.EndOfMedia:
             return
+        if self._preview_mode:
+            self._playhead_seconds = self._editor.document.duration
+            self.play_button.setText("▶")
+            self._refresh_timeline()
+            return
         current = self._selected_playing_clip()
         if current is not None and self.player is not None:
             source_time = self.player.position() / 1000.0
@@ -1041,6 +1102,7 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("▶")
 
     def _new_project(self) -> None:
+        self._invalidate_timeline_preview()
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
@@ -1066,6 +1128,7 @@ class RilumaEditorWindow(QMainWindow):
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo abrir el proyecto", str(exc))
             return
+        self._invalidate_timeline_preview()
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
@@ -1119,7 +1182,176 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.raise_()
         self._generator_window.activateWindow()
 
+    def _prepare_timeline_preview(self) -> None:
+        if self.player is None or self.video_widget is None:
+            self.statusBar().showMessage(
+                "Instala PySide6-Addons para reproducir la previsualización.",
+                6000,
+            )
+            return
+        if self._render_worker is not None and self._render_worker.isRunning():
+            self.statusBar().showMessage("Espera a que termine la exportación.", 4000)
+            return
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self.statusBar().showMessage("La previsualización ya se está preparando.", 4000)
+            return
+        document = self._editor.document
+        if document.duration <= 0:
+            self.statusBar().showMessage("La línea de tiempo está vacía.", 3500)
+            return
+        if (
+            self._preview_path
+            and self._preview_document == document
+            and Path(self._preview_path).is_file()
+        ):
+            self._activate_timeline_preview(self._preview_path)
+            return
+
+        self._clear_preview_cache()
+        self._preview_temp_dir = tempfile.TemporaryDirectory(prefix="riluma_preview_")
+        output_path = Path(self._preview_temp_dir.name) / "montaje-preview.mp4"
+        self._preview_progress = QProgressDialog(
+            "Preparando la composición del monitor…", "Cancelar", 0, 100, self,
+        )
+        self._preview_progress.setWindowTitle("Previsualización del montaje")
+        self._preview_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._preview_progress.setMinimumDuration(0)
+        self._preview_progress.setAutoClose(False)
+        self._preview_progress.setAutoReset(False)
+        self._preview_progress.canceled.connect(self._cancel_timeline_preview)
+
+        worker = TimelinePreviewWorker(document, output_path, self)
+        worker.progress.connect(self._update_preview_progress)
+        worker.completed.connect(self._timeline_preview_completed)
+        worker.failed.connect(self._timeline_preview_failed)
+        worker.cancelled.connect(self._timeline_preview_cancelled)
+        worker.finished.connect(self._timeline_preview_worker_finished)
+        self._preview_worker = worker
+        self.preview_button.setEnabled(False)
+        self.export_button.setEnabled(False)
+        self._preview_progress.show()
+        worker.start()
+
+    def _activate_timeline_preview(self, preview_path: str) -> None:
+        if self.player is None or self.video_widget is None:
+            return
+        self._image_playback_timer.stop()
+        self.player.stop()
+        self.player.setSource(QUrl.fromLocalFile(preview_path))
+        self._active_media_path = preview_path
+        self._preview_path = preview_path
+        self._preview_mode = True
+        self._playing_clip_id = ""
+        self.preview_stack.setCurrentWidget(self.video_widget)
+        self.preview_button.setText("Actualizar previsualización")
+        self.preview_note.setText("Montaje completo · monitor ligero")
+        self.play_button.setText("▶")
+        self.player.setPosition(int(self._playhead_seconds * 1000))
+        self.statusBar().showMessage(
+            "Previsualización compuesta lista: vídeo, superposiciones y audio sincronizado.",
+            6000,
+        )
+
+    def _timeline_preview_completed(self, output_path: str) -> None:
+        worker = self._preview_worker
+        self._close_preview_progress()
+        if worker is None or worker.document != self._editor.document:
+            self.statusBar().showMessage(
+                "El montaje cambió durante la preparación; vuelve a generar la previsualización.",
+                6000,
+            )
+            self._clear_preview_cache()
+            return
+        self._preview_document = worker.document
+        self._preview_path = output_path
+        self._activate_timeline_preview(output_path)
+
+    def _timeline_preview_failed(self, error: str) -> None:
+        self._close_preview_progress()
+        self._clear_preview_cache()
+        self.statusBar().showMessage("No se pudo preparar la previsualización.", 6000)
+        if not self._closing_after_preview:
+            QMessageBox.warning(
+                self, "Error de previsualización",
+                f"No se pudo componer el monitor.\\n\\n{error}",
+            )
+
+    def _timeline_preview_cancelled(self) -> None:
+        self._close_preview_progress()
+        self._clear_preview_cache()
+        self.statusBar().showMessage(
+            "Previsualización cancelada. El proyecto y sus medios no se modificaron.",
+            5000,
+        )
+
+    def _cancel_timeline_preview(self) -> None:
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._preview_worker.cancel()
+            self.statusBar().showMessage("Cancelando previsualización…", 4000)
+
+    def _update_preview_progress(self, value: int, message: str) -> None:
+        if self._preview_progress is None:
+            return
+        self._preview_progress.setLabelText(str(message))
+        if value >= 0:
+            self._preview_progress.setValue(max(0, min(100, int(value))))
+
+    def _close_preview_progress(self) -> None:
+        if self._preview_progress is not None:
+            self._preview_progress.close()
+            self._preview_progress.deleteLater()
+            self._preview_progress = None
+
+    def _timeline_preview_worker_finished(self) -> None:
+        worker = self._preview_worker
+        self._preview_worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self.preview_button.setEnabled(True)
+        self.export_button.setEnabled(True)
+        if self._closing_after_preview:
+            self._closing_after_preview = False
+            self.close()
+
+    def _clear_preview_cache(self) -> None:
+        if self._preview_mode and self.player is not None:
+            self.player.stop()
+            self.player.setSource(QUrl())
+            self._active_media_path = ""
+        self._preview_mode = False
+        self._preview_path = ""
+        self._preview_document = None
+        if self._preview_temp_dir is not None:
+            self._preview_temp_dir.cleanup()
+            self._preview_temp_dir = None
+        if hasattr(self, "preview_button"):
+            self.preview_button.setText("Previsualizar montaje")
+
+    def _invalidate_timeline_preview(self) -> None:
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._preview_worker.cancel()
+            self.statusBar().showMessage(
+                "El montaje cambió; se descartará la previsualización anterior.",
+                4500,
+            )
+            return
+        if self._preview_path or self._preview_mode:
+            was_previewing_composite = self._preview_mode
+            self._clear_preview_cache()
+            if was_previewing_composite:
+                self.preview_placeholder.setText(
+                    "El montaje cambió. Genera una nueva previsualización para ver todas las pistas."
+                )
+                self.preview_stack.setCurrentWidget(self.preview_placeholder)
+            self.statusBar().showMessage(
+                "Previsualización desactualizada. Actualízala para ver los cambios.",
+                4500,
+            )
+
     def _export_timeline(self) -> None:
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self.statusBar().showMessage("Espera a que termine la previsualización.", 4000)
+            return
         if self._render_worker is not None and self._render_worker.isRunning():
             self.statusBar().showMessage("Ya hay una exportación en curso.", 4000)
             return
@@ -1223,9 +1455,18 @@ class RilumaEditorWindow(QMainWindow):
             self._cancel_timeline_export()
             self.statusBar().showMessage("Cerrando después de cancelar la exportación…")
             return
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            event.ignore()
+            self._closing_after_preview = True
+            if self._preview_progress is not None:
+                self._preview_progress.cancel()
+            self._cancel_timeline_preview()
+            self.statusBar().showMessage("Cerrando después de cancelar la previsualización…")
+            return
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
+        self._clear_preview_cache()
         event.accept()
 
 

@@ -30,7 +30,10 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Pistas de vídeo/audio, selección, arrastre, recorte desde los bordes, división, zoom y atajos básicos.
 - [x] Abrir y guardar el documento de línea de tiempo dentro del proyecto Riluma.
 - [ ] Miniaturas de vídeo en los bloques de la línea de tiempo y formas de onda reales.
-- [ ] Reproducción compuesta y sincronizada de todas las pistas.
+- [x] Previsualización local de toda la composición (vídeo, superposiciones y audio sincronizado) en un proxy ligero.
+- [x] Búsqueda desde la línea de tiempo durante la reproducción del montaje compuesto.
+- [x] Invalidación del proxy al mover, recortar, dividir, borrar o deshacer cambios.
+- [ ] Composición incremental/live sin tener que regenerar el proxy después de cada edición.
 - [ ] Snapping, marcadores, autosave y restauración de sesión.
 
 ### Etapa 3 — Render del editor
@@ -42,7 +45,8 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Render a archivo temporal y publicación atómica del destino solo al terminar correctamente.
 - [ ] Transiciones, títulos/subtítulos editables, keyframes y transformaciones por clip.
 - [ ] Control de volumen por clip/pista, automatización y perfiles de exportación configurables.
-- [ ] Cola de exportación y renderizado de previsualización de baja resolución.
+- [x] Previsualización de baja resolución con preset ultrafast, CRF 30 y audio AAC de 96 kbps.
+- [ ] Cola de exportación con múltiples trabajos y perfiles configurables.
 
 ### Etapa 4 — Copiloto de edición con IA
 
@@ -71,6 +75,6 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 
 ## Estado de la interfaz CapCut-inspired
 
-La ventana principal adopta una distribución clara con rail de herramientas, biblioteca multimedia a la izquierda, monitor de previsualización en el área central y línea de tiempo multipista en la parte inferior. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. La reproducción del monitor sigue siendo secuencial por clip; la composición en tiempo real de todas las pistas permanece pendiente.
+La ventana principal adopta una distribución clara con rail de herramientas, biblioteca multimedia a la izquierda, monitor de previsualización en el área central y línea de tiempo multipista en la parte inferior. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. El monitor ofrece dos modos: reproducción de un clip fuente y previsualización del montaje completo. El montaje se compone localmente a un proxy temporal con un lado máximo de 640 píxeles y 15 FPS con las pistas de vídeo, superposiciones y audio sincronizados; Qt lo reproduce y el cursor permite buscar en toda la secuencia. El proxy se invalida al editar la línea de tiempo. No es todavía un compositor live por fotograma: después de una edición hay que generar de nuevo la previsualización.
 
 El botón «Exportar» ya genera MP4 desde el documento multipista. La composición combina las pistas de vídeo y superposición en orden de capa, respeta las posiciones, recortes y velocidades de los clips, y mezcla audio de las pistas dedicadas y audio integrado disponible en los vídeos. El render se ejecuta fuera del hilo de interfaz, informa del progreso, permite cancelación y escribe primero a un archivo temporal. Las pistas de subtítulos y los efectos/transiciones aún no se procesan y se rechazan con un mensaje explícito para evitar una exportación silenciosamente incompleta. El flujo anterior de generación inteligente continúa disponible desde «Generador IA».

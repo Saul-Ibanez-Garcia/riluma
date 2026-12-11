@@ -131,6 +131,9 @@ def build_timeline_render_command(
     ffmpeg_path: str | None = None,
     temporary_output: str | Path | None = None,
     audio_probe: Callable[[str], tuple[float, set[str]]] | None = None,
+    video_preset: str = "medium",
+    video_crf: int = 20,
+    audio_bitrate_kbps: int = 192,
 ) -> tuple[str, ...]:
     """Construye un comando reproducible que compone vídeo, overlays y audio."""
     if not isinstance(document, TimelineDocument):
@@ -140,6 +143,16 @@ def build_timeline_render_command(
     executable = str(ffmpeg_path or "").strip()
     if not executable:
         raise TimelineRenderError("El adaptador multimedia no proporcionó la ruta de FFmpeg.")
+    allowed_presets = {
+        "ultrafast", "superfast", "veryfast", "faster", "fast",
+        "medium", "slow", "slower", "veryslow",
+    }
+    if video_preset not in allowed_presets:
+        raise TimelineRenderError("El preset de codificación de vídeo no es válido.")
+    if type(video_crf) is not int or not 0 <= video_crf <= 51:
+        raise TimelineRenderError("El valor de calidad CRF debe estar entre 0 y 51.")
+    if type(audio_bitrate_kbps) is not int or not 32 <= audio_bitrate_kbps <= 512:
+        raise TimelineRenderError("El bitrate de audio debe estar entre 32 y 512 kbps.")
 
     visual_clips, explicit_audio_clips = _collect_clips(document)
     destination = Path(output_path).expanduser().resolve(strict=False)
@@ -253,13 +266,16 @@ def build_timeline_render_command(
         "-map", "[vout]",
     ]
     if audio_labels:
-        command.extend(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+        command.extend([
+            "-map", "[aout]", "-c:a", "aac",
+            "-b:a", f"{audio_bitrate_kbps}k",
+        ])
     else:
         command.append("-an")
     command.extend([
         "-c:v", "libx264",
-        "-preset", "medium",
-        "-crf", "20",
+        "-preset", video_preset,
+        "-crf", str(video_crf),
         "-pix_fmt", "yuv420p",
         "-r", frame_rate,
         "-t", duration,
@@ -277,6 +293,9 @@ def render_timeline_document(
     progress_callback: Callable[[int, str], None] | None = None,
     cancel_event=None,
     log: Callable[[str], None] | None = None,
+    video_preset: str = "medium",
+    video_crf: int = 20,
+    audio_bitrate_kbps: int = 192,
 ) -> Path:
     """Renderiza a un temporal y publica el MP4 solo cuando FFmpeg termina bien."""
     destination = Path(output_path).expanduser().resolve(strict=False)
@@ -293,6 +312,9 @@ def render_timeline_document(
         ffmpeg_path=ffmpeg_path,
         temporary_output=temporary,
         audio_probe=runtime.probe_media,
+        video_preset=video_preset,
+        video_crf=video_crf,
+        audio_bitrate_kbps=audio_bitrate_kbps,
     )
     report = log or (lambda _message: None)
     try:
