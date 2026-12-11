@@ -288,10 +288,10 @@ def test_sequence_analysis_links_returning_subject_across_intercut_scenes() -> N
     assert annotations[2]["perspective_transition"] == "progressive_tightening"
     assert annotations[2]["sequence_action_progression"] == "action_continues"
     assert annotations[4]["perspective_guidance"] == "vary_subject_scale_if_coverage_allows"
-    assert result["recurring_subject_count"] == 1
+    assert result["recurring_subject_candidate_count"] == 1
     assert result["subject_reappearance_count"] == 1
-    assert result["same_subject_boundary_count"] == 3
-    assert result["different_subject_boundary_count"] == 2
+    assert result["same_appearance_candidate_boundary_count"] == 3
+    assert result["different_appearance_candidate_boundary_count"] == 2
     assert result["perspective_change_count"] == 2
     assert result["repeated_scale_warning_count"] == 1
     assert result["sequence_action_progression_counts"]["action_continues"] >= 1
@@ -313,7 +313,7 @@ def test_sequence_analysis_does_not_force_ambiguous_appearance_matches() -> None
 
     assert result["scene_annotations"][2]["subject_match_status"] == "ambiguous"
     assert result["scene_annotations"][2]["sequence_subject_id"] is None
-    assert result["different_subject_boundary_count"] == 1
+    assert result["different_appearance_candidate_boundary_count"] == 1
     assert result["unmeasurable_subject_boundary_count"] == 1
 
 
@@ -329,8 +329,8 @@ def test_sequence_analysis_requires_visual_signature_before_linking_subjects() -
     )
 
     assert result["status"] == "not_available"
-    assert result["sequence_subject_count"] == 0
-    assert result["same_subject_boundary_count"] == 0
+    assert result["sequence_subject_candidate_count"] == 0
+    assert result["same_appearance_candidate_boundary_count"] == 0
     assert result["unmeasurable_subject_boundary_count"] == 1
 
 
