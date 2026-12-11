@@ -309,3 +309,29 @@ def test_timeline_magnetic_snap_applies_to_right_trim(qapp):
         assert trims == [("clip-a", 0.0, 3.0)]
     finally:
         canvas.close()
+
+
+
+def test_timeline_magnetic_snap_applies_to_left_trim(qapp):
+    canvas = _make_snapping_canvas(qapp, playhead=2.5)
+    trims = []
+    canvas.clip_trim_requested.connect(
+        lambda clip_id, source_start, source_end:
+        trims.append((clip_id, source_start, source_end))
+    )
+    try:
+        left_edge = canvas.LABEL_WIDTH + 2 * 20
+        origin = QPoint(left_edge + 2, canvas.RULER_HEIGHT + 28)
+        target = QPoint(origin.x() + 9, origin.y())
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=origin)
+        QTest.mouseMove(canvas, target)
+        qapp.processEvents()
+
+        assert canvas._drag_mode == "trim_left"
+        assert canvas._snap_guide_seconds == pytest.approx(2.5)
+        assert canvas._drag_delta_seconds == pytest.approx(0.5)
+
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=target)
+        assert trims == [("clip-a", 0.5, 2.0)]
+    finally:
+        canvas.close()
