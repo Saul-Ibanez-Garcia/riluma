@@ -1081,6 +1081,9 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
         transition["reason"] = str(transition.get("reason", "")) + (
             "; cambio direccional conservado con efecto contenido"
         )
+    transition["visual_continuation"] = str(
+        progression.get("visual_continuation", "neutral_transition")
+    )
 
 
 def _annotate_action_continuity(transitions, subject_tracks, log=None, montage_plan=None):
