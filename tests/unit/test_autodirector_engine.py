@@ -104,3 +104,42 @@ def test_opening_hook_does_not_override_a_clear_semantic_match() -> None:
 
     assert result["mode"] == "semantic_priority"
     assert result["weights"] == {"semantic": 0.74, "visual": 0.16, "technical": 0.10}
+
+
+
+def test_story_role_only_guides_ambiguous_semantic_tie_breaks() -> None:
+    payoff = score_scene_candidate(
+        semantic_score=0.205,
+        semantic_center=0.20,
+        semantic_spread=0.01,
+        visual_quality=0.9,
+        technical_quality=0.8,
+        story_role="payoff",
+    )
+    context = score_scene_candidate(
+        semantic_score=0.205,
+        semantic_center=0.20,
+        semantic_spread=0.01,
+        visual_quality=0.9,
+        technical_quality=0.8,
+        story_role="context",
+    )
+
+    assert payoff["mode"] == "payoff_role_tiebreak"
+    assert payoff["weights"] == {"semantic": 0.68, "visual": 0.20, "technical": 0.12}
+    assert context["mode"] == "context_role_tiebreak"
+    assert context["weights"] == {"semantic": 0.70, "visual": 0.18, "technical": 0.12}
+
+
+def test_narrative_role_does_not_override_clear_clip_match() -> None:
+    result = score_scene_candidate(
+        semantic_score=0.30,
+        semantic_center=0.20,
+        semantic_spread=0.08,
+        visual_quality=0.1,
+        technical_quality=0.2,
+        story_role="hook",
+    )
+
+    assert result["mode"] == "semantic_priority"
+    assert result["weights"] == {"semantic": 0.74, "visual": 0.16, "technical": 0.10}
