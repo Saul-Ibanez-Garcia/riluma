@@ -924,6 +924,7 @@ class RilumaEditorWindow(QMainWindow):
             clip is not None
             and track is not None
             and track.kind in ("video", "overlay")
+            and not track.locked
             and asset is not None
             and asset.media_type in ("video", "image")
         )
