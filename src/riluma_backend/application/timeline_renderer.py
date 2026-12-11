@@ -87,7 +87,9 @@ def _keyframe_expression(
 
 def _drawtext_escape(value: str) -> str:
     """Escapa texto para las capas de opciones y filtergraph de FFmpeg."""
-    escaped = str(value).replace("\\", "\\\\")
+    escaped = str(value).replace("\\\\", "\\\\\\\\")
+    escaped = escaped.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    escaped = escaped.replace("\\n", "\\\\n")
     for character in ("'", ":", ",", "[", "]", ";", "%"):
         escaped = escaped.replace(character, "\\" + character)
     return escaped
@@ -118,7 +120,7 @@ def _text_filter(clip: TimelineClip, asset: TimelineAsset) -> str:
     alignment_x = (
         "(w-text_w)/2"
         if asset.alignment == "center"
-        else ("w/2" if asset.alignment == "left" else "w/2-text_w")
+        else ("w*0.05" if asset.alignment == "left" else "w*0.95-text_w")
     )
     options = [
         f"text='{text}'",
