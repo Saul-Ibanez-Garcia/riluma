@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 
 from media_runtime import find_ffmpeg, probe_media
 from riluma_backend.application.timeline_renderer import render_timeline_document
+from riluma_backend.infrastructure.ffmpeg_timeline_runtime import FfmpegTimelineRenderRuntime
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
     TimelineClip,
@@ -75,6 +76,7 @@ def test_ffmpeg_renders_a_real_multipista_project_with_audio_and_alpha_overlay(t
     rendered = render_timeline_document(
         document,
         output,
+        runtime=FfmpegTimelineRenderRuntime(),
         progress_callback=lambda value, message: progress.append((value, message)),
     )
 
