@@ -1286,7 +1286,9 @@ def main() -> int:
         app.setDesktopFileName("riluma")
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLESHEET)
-    window = RilumaWindow()
+    from .editor_window import RilumaEditorWindow
+
+    window = RilumaEditorWindow()
     window.show()
     return app.exec()
 

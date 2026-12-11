@@ -56,3 +56,27 @@ def test_pyinstaller_excludes_unused_qtnetwork_from_linux_bundle() -> None:
     source = (ROOT / "build.py").read_text(encoding="utf-8")
     assert '"--collect-all", "PySide6"' not in source
     assert 'command.extend(["--exclude-module", excluded_module])' in source
+
+
+
+def test_desktop_extra_includes_qt_multimedia_addons():
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'PySide6-Essentials>=6.7,<7' in pyproject
+    assert 'PySide6-Addons>=6.7,<7' in pyproject
+
+
+def test_pyinstaller_collects_the_editor_and_multimedia_modules():
+    root = Path(__file__).resolve().parents[2]
+    build_script = (root / "build.py").read_text(encoding="utf-8")
+    assert '"--hidden-import", "riluma_desktop.editor_window"' in build_script
+    assert '"--hidden-import", "PySide6.QtMultimedia"' in build_script
+    assert '"--hidden-import", "PySide6.QtMultimediaWidgets"' in build_script
+    assert '"--copy-metadata", "PySide6_Addons"' in build_script
+
+
+def test_desktop_entrypoint_launches_the_editor_workspace():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "src" / "riluma_desktop" / "main.py").read_text(encoding="utf-8")
+    assert "from .editor_window import RilumaEditorWindow" in source
+    assert "window = RilumaEditorWindow()" in source

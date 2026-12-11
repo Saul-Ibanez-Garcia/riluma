@@ -4,8 +4,8 @@
 
 <h1 align="center">Riluma</h1>
 
-<p align="center"><strong>Generador inteligente de videos cortos.</strong><br>
-Crea videos verticales para Instagram, Facebook y YouTube con análisis audiovisual y montaje asistido por inteligencia artificial.</p>
+<p align="center"><strong>Editor de vídeo con inteligencia artificial.</strong><br>
+Edita en una línea de tiempo multipista y utiliza IA local para analizar y mejorar tus montajes.</p>
 
 <p align="center">
   <a href="https://github.com/Saul-Ibanez-Garcia/riluma/releases"><strong>Versiones</strong></a> ·
@@ -24,7 +24,7 @@ Crea videos verticales para Instagram, Facebook y YouTube con análisis audiovis
   <img src="https://img.shields.io/badge/Linux-%C2%B7%20macOS-%C2%B7%20Windows-24292f" alt="Linux, macOS y Windows">
 </p>
 
-Riluma es una aplicación de escritorio de código abierto que analiza material audiovisual y ayuda a convertir clips, imágenes, narración y música en videos verticales. Su motor organiza escenas, prepara el montaje, trabaja con audio y subtítulos y utiliza FFmpeg para generar el archivo final.
+Riluma es una aplicación de escritorio de código abierto para editar vídeo con una línea de tiempo multipista no destructiva. Combina edición manual, previsualización multimedia y herramientas de inteligencia artificial local para analizar escenas, organizar tomas, trabajar con audio y subtítulos y preparar exportaciones.
 
 El proyecto prioriza el procesamiento local: una vez instaladas las dependencias y descargados los modelos necesarios, las tareas de análisis e inferencia descritas por el código se ejecutan en el equipo del usuario. La instalación inicial sí necesita conexión para obtener paquetes, herramientas y modelos.
 
