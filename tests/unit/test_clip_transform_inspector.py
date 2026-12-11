@@ -341,8 +341,8 @@ def test_monitor_drag_survives_inspector_refresh(qapp):
             clip.transform_at(0.0),
             window.timeline_document.width,
             window.timeline_document.height,
-            asset_width=clip and 1920,
-            asset_height=1080,
+            media_width=1920,
+            media_height=1080,
             enabled=True,
         )
         target = center + QPoint(24, 12)
