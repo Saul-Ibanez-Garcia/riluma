@@ -227,6 +227,18 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
         else:
             log("Cinematic Coverage Director: no se aplicaron alternativas; se conserva el montaje original.")
     coverage_summary["review_status"] = review_status
+    safe_proposal_fields = {
+        "scene_index", "story_role", "current_scale", "proposed_scale",
+        "rank_score", "review_required", "automatic_replacement", "explanation",
+    }
+    coverage_summary["proposals"] = [
+        {
+            key: value for key, value in proposal.items()
+            if key in safe_proposal_fields
+        }
+        for proposal in coverage_summary.get("proposals", [])
+        if isinstance(proposal, dict)
+    ]
     settings["_riluma_cinematic_coverage"] = coverage_summary
     if isinstance(automatic_plan.get("music_rhythm"), dict):
         rhythm = automatic_plan["music_rhythm"]
