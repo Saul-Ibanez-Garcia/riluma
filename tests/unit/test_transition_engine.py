@@ -714,3 +714,157 @@ def test_action_continuity_settles_visual_effect_for_payoff_scene() -> None:
     assert result[0]["story_role_transition"] == "development_to_payoff"
     assert result[0]["type"] == "jump_cut"
     assert result[0]["intensity"] <= 0.48
+
+
+def test_sequence_subject_relation_overrides_same_category_false_continuity() -> None:
+    transitions_plan = [{
+        "type": "flash_cut", "ffmpeg_transition": "fadewhite",
+        "duration": 0.12, "intensity": 0.9, "reason": "golpe musical",
+    }]
+    same_category_tracks = [
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+    ]
+    sequence = {
+        "boundaries": [{
+            "subject_relation": "different_appearance_candidate",
+            "perspective_transition": "new_subject",
+            "perspective_guidance": "establish_new_subject",
+            "sequence_action_progression": "not_measurable",
+            "review_recommended": False,
+        }],
+    }
+
+    result = transitions._annotate_action_continuity(
+        transitions_plan, same_category_tracks, action_sequence=sequence,
+    )
+
+    assert result[0]["action_continuity"] == "matching_direction"
+    assert result[0]["action_progression"] == "subject_change"
+    assert result[0]["sequence_appearance_relation"] == "different_appearance_candidate"
+    assert result[0]["sequence_perspective_transition"] == "new_subject"
+
+
+def test_sequence_perspective_guidance_reaches_clip_effects() -> None:
+    plan = [
+        {"path": "first.mp4", "story_role": "development"},
+        {"path": "second.mp4", "story_role": "payoff"},
+    ]
+    descriptors = [_descriptor(0.5), _descriptor(0.5)]
+    tracks = [
+        {"action_story": {"action": "moving_horizontally", "direction": "right"}},
+        {"action_story": {"action": "moving_horizontally", "direction": "right"}},
+    ]
+    transitions_plan = [{
+        "type": "jump_cut", "intensity": 0.3,
+        "action_progression": "action_continues",
+        "visual_continuation": "settle_for_story_payoff",
+        "action_review_recommended": False,
+    }]
+    sequence = {
+        "scene_annotations": [
+            {
+                "sequence_subject_id": "sequence-subject-1",
+                "subject_match_status": "new_subject",
+                "subject_appearance_index": 1,
+                "perspective_transition": "not_measurable",
+                "perspective_guidance": "establish_subject_perspective",
+                "sequence_action_progression": "not_measurable",
+            },
+            {
+                "sequence_subject_id": "sequence-subject-1",
+                "subject_match_status": "matched",
+                "subject_appearance_index": 2,
+                "perspective_transition": "progressive_tightening",
+                "perspective_guidance": "vary_subject_scale_if_coverage_allows",
+                "sequence_action_progression": "action_continues",
+                "sequence_visual_guidance": "carry_motion_direction",
+                "review_recommended": True,
+            },
+        ],
+    }
+
+    clips = transitions._build_clip_effects(
+        plan, descriptors, transitions_plan, tracks, sequence,
+    )
+
+    assert clips[0]["sequence_subject_id"] == "sequence-subject-1"
+    assert clips[1]["subject_match_status"] == "matched"
+    assert clips[1]["perspective_transition"] == "progressive_tightening"
+    assert clips[1]["perspective_guidance"] == "vary_subject_scale_if_coverage_allows"
+    assert clips[1]["sequence_review_recommended"] is True
+
+
+def test_automatic_transition_plan_returns_sequence_wide_analysis(monkeypatch) -> None:
+    monkeypatch.setattr(transitions, "find_ffmpeg", lambda: "/usr/bin/ffmpeg")
+    signature = [1.0] + [0.0] * 7 + [0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0, 0.0]
+    plan = [
+        {"path": "first.mp4", "take": 2.0, "story_role": "development"},
+        {"path": "second.mp4", "take": 2.0, "story_role": "payoff"},
+    ]
+
+    def tracker(items, *_args, **_kwargs):
+        return [
+            {
+                "label": "person", "confidence": 0.9,
+                "appearance_signature": signature,
+                "appearance_confidence": 0.9,
+                "action_story": {
+                    "action": "moving_horizontally", "direction": "right",
+                    "confidence": 0.9, "subject_category": "person",
+                    "alignment": "supported",
+                },
+                "composition": {"shot_scale": "medium", "lead_room": "right"},
+            }
+            for _item in items
+        ]
+
+    result = transitions.plan_automatic_transitions(
+        plan, [], None, 4.0, 30, lambda _message: None, music_beats=[],
+        descriptor_fn=lambda *_args: _descriptor(0.5),
+        subject_tracking=True, subject_tracker_fn=tracker,
+    )
+
+    assert result["action_sequence"]["scene_count"] == 2
+    assert result["action_sequence"]["same_appearance_candidate_boundary_count"] == 1
+    assert result["transitions"][0]["sequence_appearance_relation"] == "same_appearance_candidate"
+    assert result["clips"][1]["subject_match_status"] == "matched"
+
+
+
+
+
+def test_action_progression_stays_unmeasurable_without_visual_subject_link() -> None:
+    transitions_plan = [{
+        "type": "jump_cut", "ffmpeg_transition": "fade",
+        "duration": 0.045, "intensity": 0.4, "reason": "corte visual",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+        }},
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+        }},
+    ]
+
+    result = transitions._annotate_action_continuity(
+        transitions_plan,
+        tracks,
+        action_sequence={"boundaries": [{"subject_relation": "not_measurable"}]},
+    )
+
+    assert result[0]["action_continuity"] == "matching_direction"
+    assert result[0]["action_progression"] == "not_measurable"
+    assert result[0]["sequence_appearance_relation"] == "not_measurable"
+    assert result[0]["visual_continuation"] == "neutral_transition"

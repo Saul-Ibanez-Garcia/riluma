@@ -516,6 +516,52 @@ def _action_continuity_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _action_sequence_assessment(settings: dict[str, Any]) -> dict[str, Any]:
+    summary = settings.get("_riluma_action_sequence")
+    if not isinstance(summary, dict):
+        return {
+            "status": "not_checked",
+            "detail": "No se conservó evidencia de relaciones entre sujetos y perspectivas de la secuencia.",
+        }
+    count_fields = (
+        "scene_count", "tracked_scene_count", "appearance_signature_scene_count",
+        "sequence_subject_candidate_count", "recurring_subject_candidate_count", "subject_reappearance_count",
+        "same_appearance_candidate_boundary_count", "different_appearance_candidate_boundary_count",
+        "unmeasurable_subject_boundary_count", "perspective_measured_scene_count",
+        "perspective_change_count", "repeated_scale_warning_count",
+        "lead_room_conflict_count", "sequence_review_recommended_count",
+    )
+    result = {
+        name: _safe_nonnegative_count(summary.get(name, 0))
+        for name in count_fields
+    }
+    ratio_fields = ("subject_match_coverage_ratio", "perspective_coverage_ratio")
+    for name in ratio_fields:
+        value = _finite(summary.get(name))
+        result[name] = max(0.0, min(1.0, value)) if value is not None else 0.0
+    result.update({
+        "status": str(summary.get("status", "not_available")),
+        "shot_scale_distribution": _safe_count_mapping(summary.get("shot_scale_distribution")),
+        "sequence_action_progression_counts": _safe_count_mapping(
+            summary.get("sequence_action_progression_counts")
+        ),
+        "interpretation": str(summary.get("interpretation", ""))[:400],
+    })
+    if result["status"] not in {"measured", "not_available"}:
+        result["status"] = "not_available"
+    recommendations = []
+    if result["repeated_scale_warning_count"]:
+        recommendations.append(
+            "Revisar si hay cobertura disponible para variar la escala de planos del sujeto recurrente."
+        )
+    if result["lead_room_conflict_count"]:
+        recommendations.append(
+            "Revisar el espacio de mirada y dirección de movimiento en los planos enlazados."
+        )
+    result["recommendations"] = recommendations
+    return result
+
+
 def _ending_assessment(settings: dict[str, Any], frames: list[dict[str, Any]], duration: float) -> dict[str, Any]:
     tail = [item for item in frames if float(item["time"]) >= max(0.0, duration - 2.5)]
     brightness_fade = False
@@ -582,6 +628,7 @@ def evaluate_editorial_quality(
         "repetition_candidates": [],
         "narrative": _narrative_assessment(config),
         "action_continuity": _action_continuity_assessment(config),
+        "action_sequence": _action_sequence_assessment(config),
         "ending": {"notes": ["No se pudo evaluar el cierre."]},
         "subtitles": _evaluate_subtitles(config, float(duration)),
         "automatic_repairs": config.get("_riluma_subtitle_repair_report", {
@@ -594,6 +641,8 @@ def evaluate_editorial_quality(
             "La posición de subtítulos se registra, pero no se comprueba oclusión de rostros ni zonas de interfaz de cada plataforma.",
             "Los momentos repetidos se señalan para revisión y nunca se eliminan automáticamente.",
             "La continuidad direccional requiere seguimiento fiable; un cambio de dirección no es necesariamente un error narrativo.",
+            "La relación de sujetos entre planos usa una firma cromática HSV temporal y categorías genéricas; no es reconocimiento de identidad ni garantiza que dos apariciones sean la misma persona.",
+            "La perspectiva se resume mediante escala de plano y espacio de mirada; no se infieren ángulos de cámara no medidos.",
         ],
     }
     if ffmpeg and duration > 0 and path.is_file():
