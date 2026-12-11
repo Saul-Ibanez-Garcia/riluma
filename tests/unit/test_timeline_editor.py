@@ -238,7 +238,7 @@ def test_keyframes_are_adjusted_when_clip_is_split_trimmed_and_retimed():
     assert right.transform_at(0.0).position_x == pytest.approx(200)
     assert right.transform_at(right.duration).position_x == pytest.approx(400)
 
-    trimmed = editor.trim_clip("clip-right", 6.0, 10.0)
+    trimmed = editor.trim_clip("clip-right", 7.0, 10.0)
     assert trimmed.keyframes[0].time_seconds == 0.0
     assert trimmed.transform_at(0.0).position_x == pytest.approx(250)
     assert trimmed.keyframes[-1].time_seconds == pytest.approx(3.0)
