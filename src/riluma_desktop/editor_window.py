@@ -369,7 +369,6 @@ class TransformHandlesOverlay(QWidget):
         )
         self.hide()
 
-    @staticmethod
     @property
     def is_dragging(self) -> bool:
         return bool(self._drag_mode)
