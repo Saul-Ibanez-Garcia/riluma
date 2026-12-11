@@ -1241,6 +1241,7 @@ class RilumaEditorWindow(QMainWindow):
         self.insert_button.setEnabled(asset is not None)
         if asset is not None:
             self._show_asset_preview(asset)
+            self._refresh_transform_inspector()
 
     def _update_monitor_scene_rect(self) -> None:
         document = self._editor.document
@@ -1901,6 +1902,7 @@ class RilumaEditorWindow(QMainWindow):
             self._refresh_timeline()
 
     def _refresh_timeline(self) -> None:
+        self._update_monitor_scene_rect()
         self.timeline.set_state(
             self._editor.document, self._selected_clip_id,
             self._playhead_seconds, float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
@@ -1985,11 +1987,19 @@ class RilumaEditorWindow(QMainWindow):
             self.statusBar().showMessage("Instala PySide6-Addons para habilitar la reproducción.", 5000)
             return
         self._image_playback_timer.stop()
-        self.preview_stack.setCurrentWidget(self.video_widget)
+        self._playhead_seconds = clip.timeline_start
         if self._active_media_path != asset.path:
             self.player.setSource(QUrl.fromLocalFile(asset.path))
             self._active_media_path = asset.path
+        self._set_monitor_source(
+            "video",
+            asset.width or self._editor.document.width,
+            asset.height or self._editor.document.height,
+            asset_id=asset.asset_id,
+        )
+        self.preview_stack.setCurrentWidget(self.video_widget)
         self.player.setPosition(int(clip.source_start * 1000))
+        self._refresh_transform_inspector()
         self.player.play()
         self.play_button.setText("Ⅱ")
 
@@ -2054,6 +2064,7 @@ class RilumaEditorWindow(QMainWindow):
             f"{self._format_time(self._playhead_seconds)}  /  "
             f"{self._format_time(self._editor.document.duration)}"
         )
+        self._refresh_transform_inspector()
 
     def _advance_playback(self, current: TimelineClip) -> None:
         if self._playing_clip_id != current.clip_id:
@@ -2178,7 +2189,7 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.activateWindow()
 
     def _prepare_timeline_preview(self) -> None:
-        if self.player is None or self.video_widget is None:
+        if self.player is None or self.video_item is None:
             self.statusBar().showMessage(
                 "Instala PySide6-Addons para reproducir la previsualización.",
                 6000,
@@ -2228,7 +2239,7 @@ class RilumaEditorWindow(QMainWindow):
         worker.start()
 
     def _activate_timeline_preview(self, preview_path: str) -> None:
-        if self.player is None or self.video_widget is None:
+        if self.player is None or self.video_item is None:
             return
         self._image_playback_timer.stop()
         self.player.stop()
@@ -2237,7 +2248,13 @@ class RilumaEditorWindow(QMainWindow):
         self._preview_path = preview_path
         self._preview_mode = True
         self._playing_clip_id = ""
+        self._set_monitor_source(
+            "video",
+            self._editor.document.width,
+            self._editor.document.height,
+        )
         self.preview_stack.setCurrentWidget(self.video_widget)
+        self._refresh_transform_inspector()
         self.preview_button.setText("Actualizar previsualización")
         self.preview_note.setText("Montaje completo · bloques en caché")
         self.play_button.setText("▶")
