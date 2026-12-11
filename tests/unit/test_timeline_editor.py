@@ -362,3 +362,41 @@ def test_marker_addition_is_included_in_undo_redo_history():
     assert editor.document.markers == ()
     assert editor.redo()
     assert editor.document.markers[0].label == "Capítulo"
+
+
+
+def test_text_asset_content_and_style_updates_are_undoable():
+    from riluma_backend.domain.timeline_models import TimelineAsset
+
+    document = TimelineDocument.empty("Text")
+    asset = TimelineAsset(
+        "title-asset", "", "text", 4.0,
+        text_content="Antes", font_size=64,
+    )
+    editor = TimelineEditor(document)
+    editor.add_asset(asset)
+    editor.add_track("Títulos", "overlay", track_id="overlay-1")
+    clip = editor.insert_clip(
+        "overlay-1", "title-asset", 1.0, 0.0, 4.0,
+        label="Título", position_y=-120.0,
+    )
+
+    updated = editor.update_text_asset(
+        "title-asset", text_content="Después", font_size=72,
+        font_color="#FFCC00",
+    )
+
+    assert updated.text_content == "Después"
+    assert updated.font_size == 72
+    assert editor.document.tracks[0].clips[0] == clip
+    assert editor.document.tracks[0].clips[0].position_y == -120.0
+    assert editor.undo()
+    assert editor._asset("title-asset").text_content == "Antes"
+    assert editor.redo()
+    assert editor._asset("title-asset").font_color == "#FFCC00"
+
+
+def test_text_update_rejects_non_text_asset():
+    editor = make_editor()
+    with pytest.raises(TimelineEditError, match="no es un clip de texto"):
+        editor.update_text_asset("asset-1", text_content="No")
