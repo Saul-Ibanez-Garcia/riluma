@@ -186,12 +186,48 @@ def prepare_montage(source: SourceAnalysis, settings: dict[str, Any],
         }
     )
     coverage_summary = automatic_plan.get("cinematic_coverage")
-    settings["_riluma_cinematic_coverage"] = (
+    coverage_summary = (
         dict(coverage_summary) if isinstance(coverage_summary, dict) else {
             "status": "not_available", "scene_count": len(montage_plan),
             "proposals": [], "scene_gaps": [],
         }
     )
+    review_callback = settings.pop("_riluma_coverage_review_callback", None)
+    review_status = "not_required"
+    if callable(review_callback) and coverage_summary.get("proposals"):
+        from cinematic_coverage_director import apply_cinematic_coverage_decisions
+        log("Cinematic Coverage Director: esperando la revisión de alternativas antes del render…")
+        try:
+            selected_ids = review_callback({
+                "proposals": coverage_summary.get("proposals", []),
+                "scene_count": len(montage_plan),
+            })
+        except Exception as exc:
+            selected_ids = []
+            log(f"Cinematic Coverage Director: la revisión no se completó; se conservará el montaje original ({type(exc).__name__}).")
+        decisions = apply_cinematic_coverage_decisions(
+            montage_plan,
+            automatic_plan.get("clips", []),
+            coverage_summary,
+            selected_ids,
+            fps=profile.fps,
+        )
+        montage_plan = decisions["montage_plan"]
+        automatic_plan["clips"] = decisions["clip_effects"]
+        coverage_summary["review_status"] = decisions["decision_status"]
+        coverage_summary["accepted_proposal_count"] = decisions["accepted_count"]
+        coverage_summary["accepted_scene_count"] = len(set(decisions["accepted_scene_indices"]))
+        coverage_summary["rejected_proposal_count"] = len(decisions["rejected_proposal_ids"])
+        review_status = decisions["decision_status"]
+        if decisions["accepted_count"]:
+            log(
+                f"Cinematic Coverage Director: {decisions['accepted_count']} alternativa(s) "
+                "aprobadas; se conservaron las duraciones y posiciones de los cortes."
+            )
+        else:
+            log("Cinematic Coverage Director: no se aplicaron alternativas; se conserva el montaje original.")
+    coverage_summary["review_status"] = review_status
+    settings["_riluma_cinematic_coverage"] = coverage_summary
     if isinstance(automatic_plan.get("music_rhythm"), dict):
         rhythm = automatic_plan["music_rhythm"]
         settings["_riluma_music_rhythm"] = {
