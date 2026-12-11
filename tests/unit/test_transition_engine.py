@@ -839,3 +839,32 @@ def test_automatic_transition_plan_returns_sequence_wide_analysis(monkeypatch) -
     assert result["clips"][1]["subject_match_status"] == "matched"
 
 
+
+
+
+def test_action_progression_stays_unmeasurable_without_visual_subject_link() -> None:
+    transitions_plan = [{
+        "type": "jump_cut", "ffmpeg_transition": "fade",
+        "duration": 0.045, "intensity": 0.4, "reason": "corte visual",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+        }},
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+        }},
+    ]
+
+    result = transitions._annotate_action_continuity(
+        transitions_plan,
+        tracks,
+        action_sequence={"boundaries": [{"subject_relation": "not_measurable"}]},
+    )
+
+    assert result[0]["action_continuity"] == "matching_direction"
+    assert result[0]["action_progression"] == "not_measurable"
+    assert result[0]["sequence_appearance_relation"] == "not_measurable"
+    assert result[0]["visual_continuation"] == "neutral_transition"
