@@ -49,6 +49,22 @@ def test_object_track_follows_same_person_across_three_frames() -> None:
     assert len(result["keyframes"]) == 3
 
 
+def test_track_detections_returns_averaged_non_biometric_appearance_signature() -> None:
+    signature_a = [1.0] + [0.0] * 7 + [0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0, 0.0]
+    signature_b = [0.9, 0.1] + [0.0] * 6 + [0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0, 0.0]
+    frames = [
+        [{**_detection("person", 0.3 + index * 0.05), "appearance": signature}]
+        for index, signature in enumerate((signature_a, signature_b, signature_a))
+    ]
+
+    result = tracking._track_detections(frames, [(1920, 1080)] * 3)
+
+    assert result is not None
+    assert len(result["appearance_signature"]) == 16
+    assert result["appearance_confidence"] >= 0.8
+    assert result["appearance_signature"][0] == pytest.approx(0.96667, abs=0.001)
+
+
 def test_semantic_text_selects_matching_object_class_when_present() -> None:
     frames = [
         [_detection("person", 0.52, score=0.95), _detection("car", 0.78, score=0.78)],
