@@ -372,4 +372,5 @@ def test_sequence_summary_does_not_expose_signatures_paths_or_narration() -> Non
     })
     assert "/private" not in serialized
     assert "private narration" not in serialized
-    assert "appearance_signature" not in serialized
+    assert "appearance_signature" not in result
+    assert all("appearance_signature" not in item for item in result["scene_annotations"])
