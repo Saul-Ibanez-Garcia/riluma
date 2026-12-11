@@ -523,5 +523,5 @@ def apply_cinematic_coverage_decisions(
         "rejected_proposal_ids": rejected_ids,
         "accepted_scene_indices": accepted_scenes,
         "accepted_count": len(accepted_ids),
-        "decision_status": "applied" if selected_ids else "dismissed",
+        "decision_status": "applied" if accepted_ids else "dismissed",
     }
