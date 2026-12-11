@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -355,4 +356,131 @@ def test_monitor_drag_survives_inspector_refresh(qapp):
         assert updated.position_y > 0
     finally:
         overlay.close()
+        window.close()
+
+
+
+def build_live_monitor_window(qapp):
+    window = RilumaEditorWindow()
+    asset = TimelineAsset(
+        "asset-live", "/media/live-frame.png", "image", 5.0,
+        width=1920, height=1080,
+    )
+    window._editor.add_asset(asset)
+    clip = window._editor.insert_clip(
+        "video-1", asset.asset_id, 0.0, 0.0, 5.0,
+        clip_id="live-clip",
+    )
+    window._selected_clip_id = clip.clip_id
+    pixmap = QPixmap(1920, 1080)
+    pixmap.fill(Qt.GlobalColor.white)
+    window._set_monitor_source(
+        "image", 1920, 1080,
+        asset_id=asset.asset_id,
+        pixmap=pixmap,
+    )
+    window._refresh_timeline()
+    window.show()
+    qapp.processEvents()
+    return window
+
+
+def test_monitor_transform_updates_graphics_item_without_rendering(qapp, monkeypatch):
+    window = build_live_monitor_window(qapp)
+    try:
+        calls = []
+        monkeypatch.setattr(
+            window,
+            "_prepare_timeline_preview",
+            lambda: calls.append("render"),
+        )
+        before = window._selected_clip()
+        assert before is not None
+
+        window._preview_monitor_transform(
+            "live-clip", 90.0, -35.0, 1.5, 0.75, 24.0,
+        )
+
+        after = window._selected_clip()
+        assert after == before
+        assert window.image_item.isVisible()
+        assert window.image_item.pos().x() == pytest.approx(
+            window.timeline_document.width / 2.0 + 90.0,
+        )
+        assert window.image_item.pos().y() == pytest.approx(
+            window.timeline_document.height / 2.0 - 35.0,
+        )
+        assert window.image_item.rotation() == pytest.approx(24.0)
+        assert window.image_item.transform().m11() == pytest.approx(1.5)
+        assert window.image_item.transform().m22() == pytest.approx(0.75)
+        assert calls == []
+    finally:
+        window.close()
+
+
+def test_monitor_drag_updates_preview_before_committing_document(qapp):
+    window = build_live_monitor_window(qapp)
+    try:
+        before = window._selected_clip()
+        assert before is not None
+        center = window.transform_overlay._center_point().toPoint()
+        QTest.mousePress(
+            window.transform_overlay,
+            Qt.MouseButton.LeftButton,
+            pos=center,
+        )
+        target = center + QPoint(36, 18)
+        QTest.mouseMove(window.transform_overlay, target, 20)
+
+        live_position = window.image_item.pos()
+        unchanged = window._selected_clip()
+        assert unchanged == before
+        assert live_position.x() > window.timeline_document.width / 2.0
+        assert live_position.y() > window.timeline_document.height / 2.0
+
+        QTest.mouseRelease(
+            window.transform_overlay,
+            Qt.MouseButton.LeftButton,
+            pos=target,
+        )
+        committed = window._selected_clip()
+        assert committed is not None
+        assert committed.position_x > 0
+        assert committed.position_y > 0
+        assert window._editor.can_undo
+    finally:
+        window.close()
+
+
+def test_live_monitor_evaluates_keyframes_at_the_current_playhead(qapp):
+    window = build_live_monitor_window(qapp)
+    try:
+        window._editor.set_clip_keyframe(
+            "live-clip", 0.0, position_x=0.0, scale_x=1.0,
+        )
+        window._editor.set_clip_keyframe(
+            "live-clip", 4.0, position_x=120.0, scale_x=2.0,
+        )
+        window._playhead_seconds = 2.0
+
+        window._refresh_transform_inspector()
+
+        assert window.image_item.pos().x() == pytest.approx(
+            window.timeline_document.width / 2.0 + 60.0,
+        )
+        assert window.image_item.transform().m11() == pytest.approx(1.5)
+    finally:
+        window.close()
+
+
+def test_composite_monitor_hides_individual_clip_handles(qapp):
+    window = build_live_monitor_window(qapp)
+    try:
+        window._preview_mode = True
+        window._monitor_asset_id = ""
+        window._refresh_transform_inspector()
+
+        assert not window.transform_overlay.isVisible()
+        assert window.image_item.isVisible()
+    finally:
         window.close()
