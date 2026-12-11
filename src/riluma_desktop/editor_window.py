@@ -1025,7 +1025,6 @@ class RilumaEditorWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self.player is not None:
             self.player.stop()
-        self._metadata_service.shutdown()
         event.accept()
 
 
