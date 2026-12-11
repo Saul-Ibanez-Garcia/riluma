@@ -47,6 +47,17 @@ def test_arc_analysis_does_not_claim_deep_understanding_without_linguistic_cues(
     assert report["interpretation"].startswith("Perfil retórico heurístico")
 
 
+def test_plan_summary_does_not_claim_roles_for_non_semantic_montages() -> None:
+    summary = summarize_narrative_assignments([
+        {"path": "/private/one.mp4", "take": 2.0},
+        {"path": "/private/two.mp4", "take": 2.0},
+    ])
+
+    assert summary["status"] == "not_available"
+    assert summary["scene_count"] == 0
+    assert summary["role_counts"] == {}
+
+
 def test_plan_summary_reports_roles_without_paths_or_narration() -> None:
     scenes = [
         {
