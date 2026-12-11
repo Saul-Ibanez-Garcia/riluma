@@ -260,3 +260,18 @@ def test_reset_transform_clears_clip_keyframes():
         reset.position_x, reset.position_y, reset.scale_x, reset.scale_y,
         reset.rotation_degrees, reset.opacity,
     ) == (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+
+
+def test_trimming_to_an_earlier_source_frame_preserves_keyframe_motion():
+    editor = make_editor()
+    add_clip(editor)
+    editor.set_clip_keyframe("clip-1", 0.0, position_x=10.0)
+    editor.set_clip_keyframe("clip-1", 4.0, position_x=110.0)
+
+    extended = editor.trim_clip("clip-1", 1.0, 10.0)
+
+    assert extended.timeline_start == pytest.approx(4.0)
+    assert extended.keyframes[0].time_seconds == 0.0
+    assert extended.keyframes[0].position_x == pytest.approx(10.0)
+    assert extended.keyframes[1].time_seconds == pytest.approx(1.0)
+    assert extended.transform_at(3.0).position_x == pytest.approx(60.0)
