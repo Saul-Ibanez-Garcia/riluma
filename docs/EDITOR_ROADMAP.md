@@ -35,6 +35,7 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Invalidación del proxy al mover, recortar, dividir, borrar o deshacer cambios.
 - [x] Caché incremental por bloques: una edición solo recompone los segmentos afectados y concatena los bloques sin volver a codificarlos.
 - [ ] Composición live por fotograma durante la reproducción y actualización automática mientras se edita.
+- [x] Inspector lateral de propiedades para clips visuales y restablecimiento de transformaciones.
 - [ ] Snapping, marcadores, autosave y restauración de sesión.
 
 ### Etapa 3 — Render del editor
@@ -44,7 +45,10 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Conservación de transparencia en imágenes superpuestas y relleno de espacios de tiempo con fondo negro.
 - [x] Exportación en trabajador Qt, progreso y cancelación sin bloquear la interfaz.
 - [x] Render a archivo temporal y publicación atómica del destino solo al terminar correctamente.
-- [ ] Transiciones, títulos/subtítulos editables, keyframes y transformaciones por clip.
+- [x] Inspector de posición X/Y, escala X/Y, rotación y opacidad con edición no destructiva por clip.
+- [x] Aplicación coherente de transformaciones en previsualización y exportación FFmpeg.
+- [ ] Keyframes para animar posición, escala, rotación y opacidad durante el clip.
+- [ ] Transiciones y títulos/subtítulos editables.
 - [ ] Control de volumen por clip/pista, automatización y perfiles de exportación configurables.
 - [x] Previsualización de baja resolución con preset ultrafast, CRF 30 y audio AAC de 96 kbps.
 - [ ] Cola de exportación con múltiples trabajos y perfiles configurables.
@@ -76,6 +80,6 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 
 ## Estado de la interfaz CapCut-inspired
 
-La ventana principal adopta una distribución clara con rail de herramientas, biblioteca multimedia a la izquierda, monitor de previsualización en el área central y línea de tiempo multipista en la parte inferior. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. El monitor ofrece dos modos: reproducción de un clip fuente y previsualización del montaje completo. El montaje se compone localmente a un máximo de 640 píxeles por lado y 15 FPS, en bloques de unos dos segundos con vídeo, superposiciones y audio sincronizados. Cada bloque tiene una clave calculada con los clips que lo ocupan y el tamaño/fecha de sus medios fuente; al editar, se reconstruyen únicamente los bloques afectados y FFmpeg concatena los bloques reutilizados sin recodificarlos. La caché persiste localmente entre sesiones. Qt reproduce el proxy y el cursor permite buscar en toda la secuencia. Sigue sin ser un compositor live por fotograma: después de editar hay que actualizar el monitor, aunque el trabajo de render se limita a los segmentos modificados.
+La ventana principal adopta una distribución clara con rail de herramientas, biblioteca de medios a la izquierda, monitor y línea de tiempo multipista en el centro e inspector de propiedades a la derecha. El inspector permite editar posición X/Y, escala X/Y, rotación y opacidad de los clips visuales. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. El monitor ofrece dos modos: reproducción de un clip fuente y previsualización del montaje completo. El montaje se compone localmente a un máximo de 640 píxeles por lado y 15 FPS, en bloques de unos dos segundos con vídeo, superposiciones y audio sincronizados. Cada bloque tiene una clave calculada con los clips que lo ocupan y el tamaño/fecha de sus medios fuente; al editar, se reconstruyen únicamente los bloques afectados y FFmpeg concatena los bloques reutilizados sin recodificarlos. La caché persiste localmente entre sesiones. Qt reproduce el proxy y el cursor permite buscar en toda la secuencia. Sigue sin ser un compositor live por fotograma: después de editar hay que actualizar el monitor, aunque el trabajo de render se limita a los segmentos modificados.
 
-El botón «Exportar» ya genera MP4 desde el documento multipista. La composición combina las pistas de vídeo y superposición en orden de capa, respeta las posiciones, recortes y velocidades de los clips, y mezcla audio de las pistas dedicadas y audio integrado disponible en los vídeos. El render se ejecuta fuera del hilo de interfaz, informa del progreso, permite cancelación y escribe primero a un archivo temporal. Las pistas de subtítulos y los efectos/transiciones aún no se procesan y se rechazan con un mensaje explícito para evitar una exportación silenciosamente incompleta. El flujo anterior de generación inteligente continúa disponible desde «Generador IA».
+Las transformaciones se almacenan en cada clip, se incluyen en el historial y se aplican mediante el mismo grafo de filtros en la previsualización y en la exportación. Los proyectos anteriores que no contienen estas propiedades cargan valores neutros. El botón «Exportar» ya genera MP4 desde el documento multipista. La composición combina las pistas de vídeo y superposición en orden de capa, respeta las posiciones, recortes y velocidades de los clips, y mezcla audio de las pistas dedicadas y audio integrado disponible en los vídeos. El render se ejecuta fuera del hilo de interfaz, informa del progreso, permite cancelación y escribe primero a un archivo temporal. Las pistas de subtítulos y los efectos/transiciones aún no se procesan y se rechazan con un mensaje explícito para evitar una exportación silenciosamente incompleta. El flujo anterior de generación inteligente continúa disponible desde «Generador IA».
