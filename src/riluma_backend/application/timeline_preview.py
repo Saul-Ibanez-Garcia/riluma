@@ -276,9 +276,9 @@ def _cache_entry_is_valid(
     runtime: TimelineRenderRuntimePort,
     frame_rate: float,
 ) -> bool:
-    if not path.is_file() or path.stat().st_size <= 0:
-        return False
     try:
+        if not path.is_file() or path.stat().st_size <= 0:
+            return False
         duration, streams = runtime.probe_media(path, "video")
     except (OSError, RuntimeError, ValueError):
         return False
