@@ -164,7 +164,7 @@ _VALID_DIRECTIONS = {
 def _is_measurable_action(profile: Mapping[str, Any] | None) -> bool:
     if not isinstance(profile, Mapping) or profile.get("action") == "unclassified":
         return False
-    return _finite(profile.get("confidence")) >= 0.28
+    return _finite(profile.get("confidence")) >= 0.42
 
 
 def _progression_result(
