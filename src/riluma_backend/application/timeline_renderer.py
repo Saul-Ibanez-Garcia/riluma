@@ -33,6 +33,45 @@ def _number(value: float) -> str:
     return f"{float(value):.9f}".rstrip("0").rstrip(".") or "0"
 
 
+def _property_is_animated(clip: TimelineClip, property_name: str) -> bool:
+    values = [getattr(clip, property_name)]
+    values.extend(getattr(frame, property_name) for frame in clip.keyframes)
+    return any(not math.isclose(values[0], value, abs_tol=1e-9) for value in values[1:])
+
+
+def _keyframe_expression(
+    clip: TimelineClip,
+    property_name: str,
+    *,
+    time_variable: str = "t",
+) -> str:
+    """Construye una expresión FFmpeg lineal en el tiempo local del clip."""
+    if not clip.keyframes:
+        return _number(getattr(clip, property_name))
+
+    local_time = f"({time_variable}-{_number(clip.timeline_start)})"
+    expression = _number(getattr(clip.keyframes[-1], property_name))
+    for left, right in reversed(tuple(zip(clip.keyframes, clip.keyframes[1:]))):
+        start_value = getattr(left, property_name)
+        end_value = getattr(right, property_name)
+        span = right.time_seconds - left.time_seconds
+        interpolated = (
+            f"({_number(start_value)}+"
+            f"({_number(end_value - start_value)})*"
+            f"(({local_time}-{_number(left.time_seconds)})/{_number(span)}))"
+        )
+        expression = (
+            f"if(lt({local_time},{_number(right.time_seconds)}),"
+            f"{interpolated},{expression})"
+        )
+
+    first = clip.keyframes[0]
+    return (
+        f"if(lt({local_time},{_number(first.time_seconds)}),"
+        f"{_number(getattr(clip, property_name))},{expression})"
+    )
+
+
 def _atempo_filters(playback_rate: float) -> list[str]:
     """Divide velocidades fuera del rango individual admitido por atempo."""
     remaining = float(playback_rate)
@@ -223,28 +262,53 @@ def build_timeline_render_command(
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "setsar=1",
         ]
-        if clip.scale_x != 1.0 or clip.scale_y != 1.0:
+        scale_x_animated = _property_is_animated(clip, "scale_x")
+        scale_y_animated = _property_is_animated(clip, "scale_y")
+        if (
+            scale_x_animated or scale_y_animated
+            or clip.scale_x != 1.0 or clip.scale_y != 1.0
+        ):
+            scale_x = _keyframe_expression(clip, "scale_x")
+            scale_y = _keyframe_expression(clip, "scale_y")
             filters.append(
                 "scale="
-                f"w='max(2,trunc(iw*{_number(clip.scale_x)}/2)*2)':"
-                f"h='max(2,trunc(ih*{_number(clip.scale_y)}/2)*2)'"
+                f"w='max(2,trunc(iw*({scale_x})/2)*2)':"
+                f"h='max(2,trunc(ih*({scale_y})/2)*2)':"
+                f"eval={'frame' if scale_x_animated or scale_y_animated else 'init'}"
             )
         filters.append("fps=" + frame_rate)
         filters.append("format=yuva420p")
-        if clip.rotation_degrees:
+
+        rotation_animated = _property_is_animated(clip, "rotation_degrees")
+        if rotation_animated:
+            rotation = _keyframe_expression(clip, "rotation_degrees")
+            diagonal = int(math.ceil(math.hypot(width, height) / 2.0) * 2)
+            filters.append(
+                f"rotate=a='({rotation})*PI/180':"
+                f"ow={diagonal}:oh={diagonal}:c=none"
+            )
+        elif clip.rotation_degrees:
             rotation = _number(math.radians(clip.rotation_degrees))
             filters.append(
                 f"rotate={rotation}:ow=rotw(iw):oh=roth(ih):c=none"
             )
-        if clip.opacity < 1.0:
+
+        opacity_animated = _property_is_animated(clip, "opacity")
+        if opacity_animated:
+            opacity = _keyframe_expression(clip, "opacity", time_variable="T")
+            filters.append(f"geq=alpha='alpha(X,Y)*({opacity})'")
+        elif clip.opacity < 1.0:
             filters.append(f"colorchannelmixer=aa={_number(clip.opacity)}")
+
         graph.append(
             f"[{item.input_index}:v:0]{','.join(filters)}[{layer_label}]"
         )
+        position_x = _keyframe_expression(clip, "position_x")
+        position_y = _keyframe_expression(clip, "position_y")
         graph.append(
             f"[{current_base}][{layer_label}]"
-            f"overlay=x=(W-w)/2+{_number(clip.position_x)}:"
-            f"y=(H-h)/2+{_number(clip.position_y)}:eof_action=pass:"
+            f"overlay=x='(W-w)/2+({position_x})':"
+            f"y='(H-h)/2+({position_y})':eval=frame:eof_action=pass:"
             f"shortest=0:repeatlast=0:format=auto"
             f"[{next_base}]"
         )
