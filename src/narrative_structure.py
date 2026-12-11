@@ -238,7 +238,11 @@ def summarize_narrative_assignments(
     scenes: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Resume roles ya asignados al montaje sin almacenar texto ni rutas."""
-    items = [item for item in (scenes or []) if isinstance(item, Mapping)]
+    items = [
+        item for item in (scenes or [])
+        if isinstance(item, Mapping)
+        and ("story_role" in item or "story_position_hint" in item)
+    ]
     role_counts = Counter(
         str(item.get("story_role", "unknown"))
         for item in items
