@@ -5,7 +5,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from ..domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack, TransformKeyframe,
 )
 
 
@@ -95,9 +95,38 @@ class TimelineEditor:
         right_id = right_clip_id or str(uuid4())
         if any(existing.clip_id == right_id for item in self._document.tracks for existing in item.clips):
             raise TimelineEditError(f"Ya existe el clip '{right_id}'.")
-        left_clip = replace(clip, source_end=source_position)
+        split_offset = position - clip.timeline_start
+        split_transform = clip.transform_at(split_offset)
+        left_keyframes = clip.keyframes
+        right_keyframes: tuple[TransformKeyframe, ...] = ()
+        if clip.keyframes:
+            left_keyframes = tuple(
+                frame for frame in clip.keyframes
+                if frame.time_seconds < split_offset - 1e-6
+            ) + (split_transform,)
+            right_keyframes = (
+                replace(split_transform, time_seconds=0.0),
+                *(
+                    replace(frame, time_seconds=frame.time_seconds - split_offset)
+                    for frame in clip.keyframes
+                    if frame.time_seconds > split_offset + 1e-6
+                ),
+            )
+        left_clip = replace(
+            clip, source_end=source_position, keyframes=left_keyframes,
+        )
         right_clip = replace(
-            clip, clip_id=right_id, timeline_start=position, source_start=source_position,
+            clip,
+            clip_id=right_id,
+            timeline_start=position,
+            source_start=source_position,
+            position_x=split_transform.position_x if clip.keyframes else clip.position_x,
+            position_y=split_transform.position_y if clip.keyframes else clip.position_y,
+            scale_x=split_transform.scale_x if clip.keyframes else clip.scale_x,
+            scale_y=split_transform.scale_y if clip.keyframes else clip.scale_y,
+            rotation_degrees=split_transform.rotation_degrees if clip.keyframes else clip.rotation_degrees,
+            opacity=split_transform.opacity if clip.keyframes else clip.opacity,
+            keyframes=right_keyframes,
         )
         updated_clips: list[TimelineClip] = []
         for item in track.clips:
@@ -121,11 +150,25 @@ class TimelineEditor:
         asset = self._asset(clip.asset_id)
         if asset.duration_seconds is not None and new_end > asset.duration_seconds + 1e-6:
             raise TimelineEditError("El recorte supera la duración del medio.")
-        new_timeline_start = clip.timeline_start + (new_start - clip.source_start) / clip.playback_rate
+        trim_offset = (new_start - clip.source_start) / clip.playback_rate
+        new_duration = (new_end - new_start) / clip.playback_rate
+        new_timeline_start = clip.timeline_start + trim_offset
+        keyframes = clip.keyframes
+        transform = clip.transform_at(trim_offset)
+        if keyframes:
+            keyframes = (
+                replace(transform, time_seconds=0.0),
+                *(
+                    replace(frame, time_seconds=frame.time_seconds - trim_offset)
+                    for frame in clip.keyframes
+                    if trim_offset + 1e-6 < frame.time_seconds <= trim_offset + new_duration + 1e-6
+                ),
+            )
         try:
             updated_clip = replace(
                 clip, timeline_start=new_timeline_start,
                 source_start=new_start, source_end=new_end,
+                keyframes=keyframes,
             )
             self._replace_clip(track, updated_clip)
         except ValueError as exc:
@@ -165,9 +208,98 @@ class TimelineEditor:
     def set_clip_speed(self, clip_id: str, playback_rate: float) -> TimelineClip:
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
-        updated_clip = replace(clip, playback_rate=playback_rate)
+        try:
+            new_rate = float(playback_rate)
+            if not 0.1 <= new_rate <= 16.0:
+                raise ValueError("La velocidad del clip debe estar entre 0.1x y 16x.")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        new_duration = (clip.source_end - clip.source_start) / new_rate
+        time_scale = new_duration / clip.duration
+        keyframes = tuple(
+            replace(frame, time_seconds=frame.time_seconds * time_scale)
+            for frame in clip.keyframes
+        )
+        updated_clip = replace(
+            clip, playback_rate=new_rate, keyframes=keyframes,
+        )
         self._replace_clip(track, updated_clip)
         return updated_clip
+
+    def set_clip_keyframe(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        *,
+        position_x: float | None = None,
+        position_y: float | None = None,
+        scale_x: float | None = None,
+        scale_y: float | None = None,
+        rotation_degrees: float | None = None,
+        opacity: float | None = None,
+    ) -> TimelineClip:
+        """Inserta o actualiza una instantánea en el tiempo local del clip."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            key_time = float(time_seconds)
+            current = clip.transform_at(key_time)
+            frame = TransformKeyframe(
+                time_seconds=key_time,
+                position_x=current.position_x if position_x is None else position_x,
+                position_y=current.position_y if position_y is None else position_y,
+                scale_x=current.scale_x if scale_x is None else scale_x,
+                scale_y=current.scale_y if scale_y is None else scale_y,
+                rotation_degrees=(
+                    current.rotation_degrees
+                    if rotation_degrees is None else rotation_degrees
+                ),
+                opacity=current.opacity if opacity is None else opacity,
+            )
+            if frame.time_seconds > clip.duration + 1e-6:
+                raise ValueError("El fotograma clave supera la duración del clip.")
+            remaining = tuple(
+                item for item in clip.keyframes
+                if abs(item.time_seconds - frame.time_seconds) > 1e-6
+            )
+            updated = replace(
+                clip,
+                keyframes=tuple(sorted((*remaining, frame), key=lambda item: item.time_seconds)),
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+    def remove_clip_keyframe(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Elimina el fotograma clave más próximo dentro de la tolerancia dada."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            target_time = float(time_seconds)
+            tolerance = float(tolerance_seconds)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("El tiempo del fotograma clave no es válido.") from exc
+        if not clip.keyframes:
+            raise TimelineEditError("El clip no contiene fotogramas clave.")
+        nearest = min(
+            clip.keyframes,
+            key=lambda frame: abs(frame.time_seconds - target_time),
+        )
+        if abs(nearest.time_seconds - target_time) > tolerance + 1e-6:
+            raise TimelineEditError("No hay un fotograma clave en la posición actual.")
+        updated = replace(
+            clip,
+            keyframes=tuple(frame for frame in clip.keyframes if frame != nearest),
+        )
+        self._replace_clip(track, updated)
+        return updated
 
     def set_clip_transform(
         self,
