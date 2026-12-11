@@ -141,3 +141,39 @@ def test_preview_document_scales_clip_offsets_to_the_proxy_dimensions():
     assert preview_clip.scale_y == 0.75
     assert preview_clip.timeline_start == transformed_clip.timeline_start
     assert preview_clip.source_start == transformed_clip.source_start
+
+
+def test_preview_segment_preserves_interpolated_keyframes_in_local_time(tmp_path: Path):
+    from riluma_backend.domain.timeline_models import TransformKeyframe
+
+    asset = TimelineAsset("asset", "/tmp/animated.mp4", "video", 10.0)
+    clip = TimelineClip(
+        "animated", "asset", "video-1", 0.0, 0.0, 8.0,
+        keyframes=(
+            TransformKeyframe(0.0, position_x=0.0),
+            TransformKeyframe(4.0, position_x=200.0),
+            TransformKeyframe(8.0, position_x=400.0),
+        ),
+    )
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,))
+    document = TimelineDocument(
+        "Animado", width=1920, height=1080,
+        assets=(asset,), tracks=(track,),
+    )
+
+    preview = build_preview_document(document)
+    segment = timeline_preview.build_preview_segment_document(
+        preview, 2.0, 6.0, cache_directory=tmp_path / "cache",
+    )
+    segment_clip = next(
+        item for track in segment.tracks for item in track.clips
+        if item.clip_id == "animated"
+    )
+
+    assert segment_clip.timeline_start == 0.0
+    assert segment_clip.keyframes[0].time_seconds == 0.0
+    assert segment_clip.keyframes[0].position_x == pytest.approx(66.6666667)
+    assert segment_clip.keyframes[1].time_seconds == pytest.approx(2.0)
+    assert segment_clip.keyframes[1].position_x == pytest.approx(133.3333333)
+    assert segment_clip.keyframes[2].time_seconds == pytest.approx(4.0)
+    assert segment_clip.keyframes[2].position_x == pytest.approx(200.0)
