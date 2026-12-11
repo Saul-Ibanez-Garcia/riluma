@@ -23,6 +23,7 @@ from pathlib import Path
 
 from torch_runtime import configure_torch_cpu_runtime
 from typing import Any
+from narrative_structure import analyze_narrative_arc
 
 try:
     from .semantic_transcript import DEFAULT_SEGMENT_SECONDS as _SEGMENT_SECONDS, transcript_segments
@@ -765,6 +766,17 @@ def score_sources(items: list[dict[str, Any]], words: list[dict[str, Any]], targ
     if not ffmpeg:
         raise RuntimeError("FFmpeg es necesario para extraer fotogramas del análisis semántico.")
     segments = transcript_segments(words, target_duration, context, segment_seconds=segment_seconds)
+    narrative_arc = analyze_narrative_arc(segments)
+    if narrative_arc["ordering_warning_count"]:
+        log(
+            f"Análisis narrativo: {narrative_arc['ordering_warning_count']} posible(s) "
+            "incoherencia(s) de orden; se anotan para revisión sin reordenar el guion automáticamente."
+        )
+    else:
+        log(
+            f"Análisis narrativo: {narrative_arc['linguistic_cue_scene_count']} "
+            "segmento(s) contienen señales retóricas explícitas."
+        )
     model_dir = Path(model_path).expanduser().resolve(strict=False)
     _load_semantic_cache()
     text_hash = hashlib.sha256("\n".join(segment["text"] for segment in segments).encode("utf-8")).hexdigest()
