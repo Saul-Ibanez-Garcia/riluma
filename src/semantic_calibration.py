@@ -354,12 +354,17 @@ def calibrate_semantic_threshold(
     for index, item in enumerate(labeled_scores):
         if not isinstance(item, dict) or not isinstance(item.get("relevant"), bool):
             raise ValueError(f"Etiqueta inválida en la muestra {index + 1}.")
+        group_id = str(item.get("group_id", "")).strip()
+        if not group_id:
+            raise ValueError(
+                f"La muestra {index + 1} necesita group_id para evitar fuga entre entrenamiento y validación."
+            )
         score = _finite(item.get("score"))
         if score is None or not -1.0 <= score <= 1.0:
             raise ValueError(f"Similitud CLIP inválida en la muestra {index + 1}.")
         normalized.append({
             "sample_id": str(item.get("sample_id", f"sample-{index + 1}")),
-            "group_id": str(item.get("group_id") or item.get("sample_id") or f"sample-{index + 1}"),
+            "group_id": group_id,
             "score": score,
             "relevant": item["relevant"],
         })
