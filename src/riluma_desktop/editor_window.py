@@ -226,6 +226,7 @@ class TimelineCanvas(QWidget):
         if point.y() <= self.RULER_HEIGHT and point.x() >= self.LABEL_WIDTH:
             seconds = max(0.0, (point.x() - self.LABEL_WIDTH) / self._pixels_per_second)
             self.playhead_changed.emit(seconds)
+            event.accept()
             return
         found = self._clip_at(point)
         if found is None:
@@ -242,6 +243,7 @@ class TimelineCanvas(QWidget):
         )
         self.clip_selected.emit(clip.clip_id)
         self.update()
+        event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() != Qt.MouseButton.LeftButton or self._drag_clip is None:
@@ -253,6 +255,7 @@ class TimelineCanvas(QWidget):
         self._drag_clip = None
         self._drag_mode = ""
         if abs(delta) < 0.025 and mode == "move":
+            event.accept()
             return
         if mode == "move":
             start = max(0.0, clip.timeline_start + delta)
@@ -264,6 +267,7 @@ class TimelineCanvas(QWidget):
         elif mode == "trim_right":
             source_end = max(clip.source_start + 0.05, clip.source_end + delta * clip.playback_rate)
             self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
+        event.accept()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._drag_clip is not None:
@@ -793,25 +797,31 @@ class RilumaEditorWindow(QMainWindow):
 
     def _seek_timeline(self, seconds: float) -> None:
         self._playhead_seconds = max(0.0, float(seconds))
-        track, clip = self._clip_at_playhead()
+        _track, clip = self._clip_at_playhead()
         if clip is not None:
             self._selected_clip_id = clip.clip_id
             asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
             if asset is not None and asset.media_type == "image":
-                if self._image_playback_timer.isActive():
-                    self._image_playback_timer.stop()
+                was_playing_images = self._image_playback_timer.isActive()
+                if was_playing_images:
+                    self._playing_clip_id = clip.clip_id
+                else:
+                    if self.player is not None:
+                        self.player.pause()
                     self._playing_clip_id = ""
                     self.play_button.setText("▶")
                 self._show_asset_preview(asset)
             elif asset is not None:
+                self._image_playback_timer.stop()
                 if self._active_media_path != asset.path:
-                    self._image_playback_timer.stop()
                     if self.player is not None:
                         self.player.pause()
                     self._playing_clip_id = ""
                     self.play_button.setText("▶")
                     self._show_asset_preview(asset)
                 if self.player is not None:
+                    if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                        self._playing_clip_id = clip.clip_id
                     source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
