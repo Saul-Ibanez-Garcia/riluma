@@ -735,7 +735,7 @@ def test_sequence_subject_relation_overrides_same_category_false_continuity() ->
     ]
     sequence = {
         "boundaries": [{
-            "subject_relation": "different_subject",
+            "subject_relation": "different_appearance_candidate",
             "perspective_transition": "new_subject",
             "perspective_guidance": "establish_new_subject",
             "sequence_action_progression": "not_measurable",
@@ -749,7 +749,7 @@ def test_sequence_subject_relation_overrides_same_category_false_continuity() ->
 
     assert result[0]["action_continuity"] == "matching_direction"
     assert result[0]["action_progression"] == "subject_change"
-    assert result[0]["sequence_subject_relation"] == "different_subject"
+    assert result[0]["sequence_appearance_relation"] == "different_appearance_candidate"
     assert result[0]["sequence_perspective_transition"] == "new_subject"
 
 
@@ -834,8 +834,8 @@ def test_automatic_transition_plan_returns_sequence_wide_analysis(monkeypatch) -
     )
 
     assert result["action_sequence"]["scene_count"] == 2
-    assert result["action_sequence"]["same_subject_boundary_count"] == 1
-    assert result["transitions"][0]["sequence_subject_relation"] == "same_subject"
+    assert result["action_sequence"]["same_appearance_candidate_boundary_count"] == 1
+    assert result["transitions"][0]["sequence_appearance_relation"] == "same_appearance_candidate"
     assert result["clips"][1]["subject_match_status"] == "matched"
 
 
