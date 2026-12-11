@@ -307,10 +307,14 @@ class ProjectService:
                 if not isinstance(item, Mapping):
                     raise ValueError("La biblioteca contiene un medio no válido.")
                 asset = dict(item)
-                asset_path = Path(str(asset.get("path", "") or "")).expanduser()
-                if asset_path and not asset_path.is_absolute() and base is not None:
-                    asset_path = base / asset_path
-                asset["path"] = serialize_path(asset_path)
+                asset_path_value = str(asset.get("path", "") or "").strip()
+                if asset_path_value:
+                    asset_path = Path(asset_path_value).expanduser()
+                    if not asset_path.is_absolute() and base is not None:
+                        asset_path = base / asset_path
+                    asset["path"] = serialize_path(asset_path)
+                else:
+                    asset["path"] = ""
                 serialized_assets.append(asset)
             timeline_payload["assets"] = serialized_assets
             payload["timeline"] = timeline_payload
