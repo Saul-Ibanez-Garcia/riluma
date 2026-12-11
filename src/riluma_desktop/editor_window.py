@@ -7,9 +7,9 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPointF, QPolygonF,
+    QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF,
 )
 from PySide6.QtWidgets import (
     QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
