@@ -95,12 +95,14 @@ def test_approval_rejects_missing_sources_and_duration_changes(tmp_path: Path):
     selected = tmp_path / "selected.mp4"
     selected.touch()
     missing = tmp_path / "missing.mp4"
+    other = tmp_path / "other.mp4"
+    other.touch()
     duration_change = _proposal(0, selected, 3.25)
     duration_change["_application"]["take"] = 2.5
     missing_proposal = _proposal(1, missing, 4.0)
     plan = [
         {"path": selected, "start": 0.0, "take": 2.0},
-        {"path": selected, "start": 3.0, "take": 2.0},
+        {"path": other, "start": 0.0, "take": 2.0},
     ]
     effects = [{}, {}]
 
