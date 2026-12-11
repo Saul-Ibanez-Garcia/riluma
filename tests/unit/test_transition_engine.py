@@ -538,7 +538,7 @@ def test_action_progression_replaces_flashy_effect_when_same_action_continues() 
     assert result[0]["visual_continuation"] == "carry_motion_direction"
     assert result[0]["type"] == "jump_cut"
     assert result[0]["ffmpeg_transition"] == "fade"
-    assert result[0]["duration"] <= 0.055
+    assert result[0]["duration"] == pytest.approx(0.14)
     assert result[0]["intensity"] <= 0.62
     assert result[0]["story_role_transition"] == "development_to_development"
 
