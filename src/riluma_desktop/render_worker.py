@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread, Signal
 from media_runtime import GenerationCancelled
 from riluma_backend.application.timeline_renderer import render_timeline_document
 from riluma_backend.domain.timeline_models import TimelineDocument
+from riluma_backend.infrastructure.ffmpeg_timeline_runtime import FfmpegTimelineRenderRuntime
 
 
 class TimelineRenderWorker(QThread):
@@ -38,6 +39,7 @@ class TimelineRenderWorker(QThread):
             result = render_timeline_document(
                 self._document,
                 self._output_path,
+                runtime=FfmpegTimelineRenderRuntime(),
                 progress_callback=lambda value, message: self.progress.emit(value, message),
                 cancel_event=self._cancel_event,
                 log=lambda message: self.progress.emit(-1, message),
