@@ -313,7 +313,8 @@ def test_sequence_analysis_does_not_force_ambiguous_appearance_matches() -> None
 
     assert result["scene_annotations"][2]["subject_match_status"] == "ambiguous"
     assert result["scene_annotations"][2]["sequence_subject_id"] is None
-    assert result["unmeasurable_subject_boundary_count"] == 2
+    assert result["different_subject_boundary_count"] == 1
+    assert result["unmeasurable_subject_boundary_count"] == 1
 
 
 def test_sequence_analysis_requires_visual_signature_before_linking_subjects() -> None:
