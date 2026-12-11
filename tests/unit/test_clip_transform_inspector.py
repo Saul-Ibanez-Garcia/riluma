@@ -326,3 +326,33 @@ def test_monitor_handles_are_hidden_for_locked_tracks(qapp):
         assert window._selected_clip() == before
     finally:
         window.close()
+
+
+
+def test_monitor_drag_survives_inspector_refresh(qapp):
+    window, overlay = build_transform_overlay(qapp)
+    try:
+        center = overlay._center_point().toPoint()
+        QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=center)
+        clip = window._selected_clip()
+        assert clip is not None
+        overlay.set_state(
+            clip.clip_id,
+            clip.transform_at(0.0),
+            window.timeline_document.width,
+            window.timeline_document.height,
+            asset_width=clip and 1920,
+            asset_height=1080,
+            enabled=True,
+        )
+        target = center + QPoint(24, 12)
+        QTest.mouseMove(overlay, target, 20)
+        QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=target)
+
+        updated = window._selected_clip()
+        assert updated is not None
+        assert updated.position_x > 0
+        assert updated.position_y > 0
+    finally:
+        overlay.close()
+        window.close()
