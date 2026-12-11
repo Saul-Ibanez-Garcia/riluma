@@ -327,7 +327,7 @@ class RilumaEditorWindow(QMainWindow):
         top_layout.addWidget(self.project_label)
         top_layout.addStretch(1)
 
-        self.undo_button = QPushButton("↶  Deshacer")
+        self.open_button = QPushButton(\"Abrir\")\n        self.open_button.clicked.connect(self._open_project)\n        top_layout.addWidget(self.open_button)\n        self.save_button = QPushButton(\"Guardar\")\n        self.save_button.clicked.connect(self._save_project)\n        top_layout.addWidget(self.save_button)\n\n        self.undo_button = QPushButton("↶  Deshacer")
         self.undo_button.clicked.connect(self._undo)
         top_layout.addWidget(self.undo_button)
         self.redo_button = QPushButton("↷  Rehacer")
@@ -544,8 +544,23 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(self.timeline_scroll, 1)
         return panel
 
+    def _create_menus(self) -> None:
+        file_menu = self.menuBar().addMenu("Archivo")
+        for label, callback, shortcut in (
+            ("Nuevo proyecto", self._new_project, "Ctrl+N"),
+            ("Abrir proyecto…", self._open_project, "Ctrl+O"),
+            ("Guardar proyecto", self._save_project, "Ctrl+S"),
+            ("Importar medios…", self._import_media_dialog, "Ctrl+I"),
+        ):
+            action = QAction(label, self)
+            action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(callback)
+            file_menu.addAction(action)
+
     def _create_shortcuts(self) -> None:
         actions = (
+            ("Ctrl+N", self._new_project),
+            ("Ctrl+I", self._import_media_dialog),
             ("Ctrl+O", self._open_project),
             ("Ctrl+S", self._save_project),
             ("Ctrl+Z", self._undo),
@@ -906,6 +921,18 @@ class RilumaEditorWindow(QMainWindow):
                 f"No se pudo reproducir el medio: {self.player.errorString()}", 6000,
             )
         self.play_button.setText("▶")
+
+    def _new_project(self) -> None:
+        if self.player is not None:
+            self.player.stop()
+        self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
+        self._project_path = None
+        self._selected_clip_id = ""
+        self._selected_asset_id = ""
+        self._playhead_seconds = 0.0
+        self._playing_clip_id = ""
+        self._refresh_timeline()
+        self.statusBar().showMessage("Nuevo proyecto", 3000)
 
     def _open_project(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
