@@ -25,11 +25,13 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 
 ### Etapa 2 — Espacio de trabajo de edición
 
-- Visor de previsualización con reproducción, pausa, búsqueda y monitor de tiempo.
-- Panel de recursos con miniaturas, duración, forma de onda y metadatos.
-- Línea de tiempo multipista con zoom, selección, arrastre, snapping y marcadores.
-- Herramientas de edición y atajos de teclado.
-- Guardado automático y restauración de sesión.
+- [x] Interfaz de escritorio con biblioteca de medios, monitor y línea de tiempo inferior.
+- [x] Previsualización de clips de vídeo e imágenes y reproducción mediante Qt Multimedia.
+- [x] Pistas de vídeo/audio, selección, arrastre, recorte desde los bordes, división, zoom y atajos básicos.
+- [x] Abrir y guardar el documento de línea de tiempo dentro del proyecto Riluma.
+- [ ] Miniaturas de vídeo en los bloques de la línea de tiempo y formas de onda reales.
+- [ ] Reproducción compuesta y sincronizada de todas las pistas.
+- [ ] Snapping, marcadores, autosave y restauración de sesión.
 
 ### Etapa 3 — Render del editor
 
@@ -61,3 +63,10 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - Undo/redo restaura el estado completo y descarta correctamente la rama redo.
 - Un proyecto antiguo sigue abriendo sin exigir una migración manual.
 - La interfaz, los motores IA y el backend dependen del modelo de dominio, no al revés.
+
+
+## Estado de la interfaz CapCut-inspired
+
+La ventana principal adopta una distribución clara con rail de herramientas, biblioteca multimedia a la izquierda, monitor de previsualización en el área central y línea de tiempo multipista en la parte inferior. Qt Multimedia se incorpora como dependencia opcional del escritorio para reproducir fuentes locales. La reproducción actual funciona como monitor secuencial de clips de una pista; todavía no mezcla ni compone en tiempo real todas las pistas.
+
+El botón de exportación informa explícitamente que el render del nuevo documento multipista aún no está conectado. El flujo anterior de generación inteligente continúa disponible desde el botón «Generador IA».
