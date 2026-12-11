@@ -688,6 +688,7 @@ def _semantic_scene_plan(
                 reuse_count=reuse_count,
                 adjacent_source=option["source_key"] == previous_source_key,
                 opening_hook=float(segment.get("start", 0.0)) < 3.0,
+                story_role=str(segment.get("story_role", "unknown")),
             )
             option["selection_breakdown"] = selection
             ranked_options.append((float(selection["score"]), option))
@@ -762,6 +763,10 @@ def _semantic_scene_plan(
             "semantic_selection_components": dict(selected.get("selection_breakdown", {}).get("components", {})),
             "semantic_source_reuse_count": usage_counts.get(selected["source_key"], 0),
             "semantic_text": str(selected.get("semantic_text", "") or ""),
+            "story_role": str(segment.get("story_role", "unknown")),
+            "story_role_confidence": float(segment.get("story_role_confidence", 0.0)),
+            "story_role_evidence": str(segment.get("story_role_evidence", "insufficient_evidence")),
+            "story_position_hint": str(segment.get("story_position_hint", "unknown")),
             # Las alternativas permanecen solo en memoria; nunca se escriben
             # rutas absolutas en el informe de calidad.
             "_repair_ranked_options": ranked_options[1:13] if match_sufficient else [],
