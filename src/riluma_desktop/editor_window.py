@@ -1302,6 +1302,10 @@ class RilumaEditorWindow(QMainWindow):
 
         self._update_monitor_scene_rect()
         self._reset_monitor_visual_transform()
+        if self._monitor_source_type == "image":
+            self.preview_stack.setCurrentWidget(self.image_preview)
+        elif self._monitor_source_type == "video" and self.video_widget is not None:
+            self.preview_stack.setCurrentWidget(self.video_widget)
 
     def _on_monitor_native_size_changed(self, size: QSizeF) -> None:
         if (
@@ -1374,7 +1378,11 @@ class RilumaEditorWindow(QMainWindow):
         scale_y: float,
         rotation_degrees: float,
     ) -> None:
-        if self._preview_mode or clip_id != self._monitor_asset_clip_id():
+        if (
+            self._preview_mode
+            or self.preview_stack.currentWidget() is not self.video_widget
+            or clip_id != self._monitor_asset_clip_id()
+        ):
             return
         clip = self._find_clip(clip_id)[1]
         if clip is None:
@@ -1528,6 +1536,7 @@ class RilumaEditorWindow(QMainWindow):
             has_visual_clip
             and not self._preview_mode
             and self._monitor_asset_id == asset.asset_id
+            and self.preview_stack.currentWidget() is self.video_widget
         )
 
         self.transform_clip_label.setText(
