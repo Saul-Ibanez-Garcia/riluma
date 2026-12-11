@@ -1057,7 +1057,8 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
     }
     limit = intensity_limits.get(status)
     payoff_roles = {"payoff", "closing", "call_to_action"}
-    if status == "action_continues" and following_role in payoff_roles:
+    settling_for_payoff = status == "action_continues" and following_role in payoff_roles
+    if settling_for_payoff:
         limit = min(limit or 1.0, 0.48)
         progression["visual_continuation"] = "settle_for_story_payoff"
     if limit is not None and effect_type in disruptive_effects.get(status, set()):
@@ -1071,6 +1072,11 @@ def _apply_visual_continuation_guidance(transition, progression, following_role=
         )
         transition["reason"] = str(transition.get("reason", "")) + (
             "; corte limpio para preservar la progresión de acción"
+        )
+    elif settling_for_payoff and effect_type in {"whip_pan", "speed_ramp"}:
+        transition["intensity"] = min(float(transition.get("intensity", 0.48)), 0.48)
+        transition["reason"] = str(transition.get("reason", "")) + (
+            "; movimiento asentado para el remate narrativo"
         )
     elif status == "direction_reversal" and effect_type in {"flash_cut", "glitch", "speed_ramp", "whip_pan"}:
         transition["intensity"] = min(float(transition.get("intensity", 0.56)), 0.56)
