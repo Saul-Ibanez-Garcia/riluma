@@ -526,7 +526,7 @@ def test_action_progression_replaces_flashy_effect_when_same_action_continues() 
     ]
     story_plan = [
         {"story_role": "development"},
-        {"story_role": "payoff"},
+        {"story_role": "development"},
     ]
 
     result = transitions._annotate_action_continuity(
@@ -540,7 +540,7 @@ def test_action_progression_replaces_flashy_effect_when_same_action_continues() 
     assert result[0]["ffmpeg_transition"] == "fade"
     assert result[0]["duration"] <= 0.055
     assert result[0]["intensity"] <= 0.62
-    assert result[0]["story_role_transition"] == "development_to_payoff"
+    assert result[0]["story_role_transition"] == "development_to_development"
 
 
 def test_action_resolution_uses_a_short_clean_cut_and_hold_guidance() -> None:
@@ -655,3 +655,37 @@ def test_action_progression_summary_counts_guidance_and_review_flags() -> None:
     assert summary["action_progression_counts"]["direction_reversal"] == 1
     assert summary["visual_continuation_guidance_counts"]["carry_motion_direction"] == 1
     assert summary["review_recommended_count"] == 1
+
+
+def test_action_continuity_settles_visual_effect_for_payoff_scene() -> None:
+    transitions_plan = [{
+        "type": "glitch", "ffmpeg_transition": "pixelize",
+        "duration": 0.14, "intensity": 0.9, "reason": "ataque musical",
+    }]
+    tracks = [
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+        {"action_story": {
+            "action": "moving_horizontally", "direction": "right",
+            "confidence": 0.9, "subject_category": "person",
+            "alignment": "supported",
+        }},
+    ]
+
+    result = transitions._annotate_action_continuity(
+        transitions_plan,
+        tracks,
+        montage_plan=[
+            {"story_role": "development"},
+            {"story_role": "payoff"},
+        ],
+    )
+
+    assert result[0]["action_progression"] == "action_continues"
+    assert result[0]["visual_continuation"] == "settle_for_story_payoff"
+    assert result[0]["story_role_transition"] == "development_to_payoff"
+    assert result[0]["type"] == "jump_cut"
+    assert result[0]["intensity"] <= 0.48
