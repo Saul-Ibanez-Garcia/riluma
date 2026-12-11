@@ -420,6 +420,42 @@ class TimelineTrack:
 
 
 @dataclass(frozen=True, slots=True)
+class TimelineMarker:
+    """Referencia temporal nombrada dentro de la composición."""
+
+    marker_id: str
+    time_seconds: float
+    label: str = "Marcador"
+
+    def __post_init__(self) -> None:
+        marker_id = _identifier(self.marker_id, "marcador")
+        time_seconds = _finite_number(
+            self.time_seconds, "tiempo del marcador", minimum=0.0,
+        )
+        label = str(self.label or "").strip() or "Marcador"
+        if len(label) > 80:
+            raise ValueError("El nombre del marcador no puede superar 80 caracteres.")
+        object.__setattr__(self, "marker_id", marker_id)
+        object.__setattr__(self, "time_seconds", time_seconds)
+        object.__setattr__(self, "label", label)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineMarker":
+        return cls(
+            marker_id=value.get("marker_id", ""),
+            time_seconds=value.get("time_seconds", 0.0),
+            label=value.get("label", "Marcador"),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "marker_id": self.marker_id,
+            "time_seconds": self.time_seconds,
+            "label": self.label,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class TimelineDocument:
     """Documento de montaje con referencias a fuentes y operaciones reversibles."""
 
@@ -430,6 +466,7 @@ class TimelineDocument:
     assets: tuple[TimelineAsset, ...] = field(default_factory=tuple)
     tracks: tuple[TimelineTrack, ...] = field(default_factory=tuple)
     schema_version: int = 1
+    markers: tuple[TimelineMarker, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         name = str(self.name or "").strip()
@@ -442,6 +479,13 @@ class TimelineDocument:
         if not 1.0 <= frame_rate <= 240.0:
             raise ValueError("La frecuencia de fotogramas debe estar entre 1 y 240 FPS.")
         assets, tracks = tuple(self.assets), tuple(self.tracks)
+        markers = tuple(self.markers)
+        if any(not isinstance(marker, TimelineMarker) for marker in markers):
+            raise ValueError("La línea de tiempo contiene un marcador no válido.")
+        marker_ids = [marker.marker_id for marker in markers]
+        if len(marker_ids) != len(set(marker_ids)):
+            raise ValueError("La línea de tiempo no puede contener marcadores duplicados.")
+        markers = tuple(sorted(markers, key=lambda marker: (marker.time_seconds, marker.marker_id)))
         if any(not isinstance(asset, TimelineAsset) for asset in assets):
             raise ValueError("La biblioteca contiene un medio no válido.")
         if any(not isinstance(track, TimelineTrack) for track in tracks):
@@ -477,6 +521,7 @@ class TimelineDocument:
         object.__setattr__(self, "assets", assets)
         object.__setattr__(self, "tracks", tracks)
         object.__setattr__(self, "schema_version", version)
+        object.__setattr__(self, "markers", markers)
 
     @property
     def duration(self) -> float:
@@ -505,13 +550,16 @@ class TimelineDocument:
         if value.get("format") != "riluma-timeline":
             raise ValueError("El archivo no tiene el formato de línea de tiempo de Riluma.")
         raw_assets, raw_tracks = value.get("assets", []), value.get("tracks", [])
+        raw_markers = value.get("markers", [])
         if (
             not isinstance(raw_assets, (list, tuple))
             or not isinstance(raw_tracks, (list, tuple))
+            or not isinstance(raw_markers, (list, tuple))
             or any(not isinstance(item, Mapping) for item in raw_assets)
             or any(not isinstance(item, Mapping) for item in raw_tracks)
+            or any(not isinstance(item, Mapping) for item in raw_markers)
         ):
-            raise ValueError("La biblioteca o las pistas de la línea de tiempo no son válidas.")
+            raise ValueError("La biblioteca, las pistas o los marcadores de la línea de tiempo no son válidos.")
         return cls(
             name=value.get("name", "Proyecto"),
             width=value.get("width", 1920),
@@ -520,6 +568,7 @@ class TimelineDocument:
             assets=tuple(TimelineAsset.from_mapping(item) for item in raw_assets),
             tracks=tuple(TimelineTrack.from_mapping(item) for item in raw_tracks),
             schema_version=value.get("schema_version", 1),
+            markers=tuple(TimelineMarker.from_mapping(item) for item in raw_markers),
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -532,10 +581,12 @@ class TimelineDocument:
             "frame_rate": self.frame_rate,
             "assets": [asset.to_mapping() for asset in self.assets],
             "tracks": [track.to_mapping() for track in self.tracks],
+            "markers": [marker.to_mapping() for marker in self.markers],
         }
 
 
 __all__ = [
     "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
-    "TimelineClip", "TimelineDocument", "TimelineTrack", "TransformKeyframe",
+    "TimelineClip", "TimelineDocument", "TimelineMarker", "TimelineTrack",
+    "TransformKeyframe",
 ]

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
 )
 
 
@@ -251,3 +251,43 @@ def test_clip_rejects_duplicate_or_out_of_range_keyframes():
             "clip", "asset-1", "video-1", 0.0, 0.0, 4.0,
             keyframes=(TransformKeyframe(5.0),),
         )
+
+
+def test_timeline_markers_round_trip_and_legacy_payload_defaults_to_none():
+    document = make_document()
+    marker = TimelineMarker("intro", 2.5, "Entrada")
+
+    updated = TimelineDocument(
+        document.name,
+        width=document.width,
+        height=document.height,
+        frame_rate=document.frame_rate,
+        assets=document.assets,
+        tracks=document.tracks,
+        markers=(marker,),
+    )
+    restored = TimelineDocument.from_payload(updated.to_payload())
+
+    assert restored.markers == (marker,)
+    legacy = document.to_payload()
+    legacy.pop("markers")
+    assert TimelineDocument.from_payload(legacy).markers == ()
+
+
+def test_timeline_document_rejects_duplicate_marker_ids_and_invalid_marker_values():
+    document = make_document()
+    marker = TimelineMarker("same", 1.0, "Uno")
+
+    with pytest.raises(ValueError, match="marcadores duplicados"):
+        TimelineDocument(
+            document.name,
+            assets=document.assets,
+            tracks=document.tracks,
+            markers=(marker, TimelineMarker("same", 2.0, "Dos")),
+        )
+
+    with pytest.raises(ValueError, match="tiempo del marcador"):
+        TimelineMarker("negative", -1.0)
+
+    with pytest.raises(ValueError, match="80 caracteres"):
+        TimelineMarker("long", 1.0, "x" * 81)

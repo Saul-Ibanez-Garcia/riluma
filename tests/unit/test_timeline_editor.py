@@ -6,7 +6,7 @@ import pytest
 
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
 )
 
 
@@ -316,3 +316,49 @@ def test_trimming_to_an_earlier_source_frame_preserves_keyframe_motion():
     assert extended.keyframes[0].position_x == pytest.approx(10.0)
     assert extended.keyframes[1].time_seconds == pytest.approx(1.0)
     assert extended.transform_at(3.0).position_x == pytest.approx(60.0)
+
+
+def test_markers_can_be_added_renamed_moved_removed_and_undone():
+    editor = make_editor()
+    add_clip(editor)
+
+    marker = editor.add_marker(6.25, "Corte principal", marker_id="cut")
+    assert marker == TimelineMarker("cut", 6.25, "Corte principal")
+    assert editor.document.markers == (marker,)
+
+    renamed = editor.update_marker("cut", label="Cambio de escena")
+    assert renamed.label == "Cambio de escena"
+    moved = editor.update_marker("cut", time_seconds=7.5)
+    assert moved.time_seconds == pytest.approx(7.5)
+
+    editor.remove_marker("cut")
+    assert editor.document.markers == ()
+    assert editor.undo()
+    assert editor.document.markers == (moved,)
+    assert editor.redo()
+    assert editor.document.markers == ()
+
+
+def test_marker_edits_reject_times_after_the_timeline_and_unknown_ids():
+    editor = make_editor()
+    add_clip(editor)
+
+    with pytest.raises(TimelineEditError, match="superar la duración"):
+        editor.add_marker(30.0, "Fuera")
+
+    with pytest.raises(TimelineEditError, match="No existe el marcador"):
+        editor.update_marker("missing", label="No existe")
+
+    with pytest.raises(TimelineEditError, match="No existe el marcador"):
+        editor.remove_marker("missing")
+
+
+def test_marker_addition_is_included_in_undo_redo_history():
+    editor = make_editor()
+    add_clip(editor)
+
+    editor.add_marker(6.0, "Capítulo")
+    assert editor.undo()
+    assert editor.document.markers == ()
+    assert editor.redo()
+    assert editor.document.markers[0].label == "Capítulo"
