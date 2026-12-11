@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Iterable
 
 from PySide6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, Qt, Signal, QSizeF, QPointF
-from PySide6.QtGui import QPixmap, QTransform
+from PySide6.QtGui import QColor, QFont, QPixmap, QTextOption, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
-from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene
+from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsTextItem
 
 from riluma_backend.domain.timeline_models import (
     TimelineAsset,
@@ -34,7 +34,7 @@ class LiveLayerSpec:
 @dataclass(slots=True)
 class _LiveLayer:
     spec: LiveLayerSpec
-    item: QGraphicsVideoItem | QGraphicsPixmapItem | None
+    item: QGraphicsVideoItem | QGraphicsPixmapItem | QGraphicsTextItem | None
     player: QMediaPlayer | None
     audio_output: QAudioOutput | None
     width: float
@@ -47,9 +47,9 @@ def build_live_layer_specs(document: TimelineDocument) -> tuple[LiveLayerSpec, .
     assets = {asset.asset_id: asset for asset in document.assets}
     specs: list[LiveLayerSpec] = []
     for track in sorted(document.tracks, key=lambda item: (item.order, item.track_id)):
-        if track.hidden or track.kind == "subtitle":
+        if track.hidden:
             continue
-        visual = track.kind in ("video", "overlay")
+        visual = track.kind in ("video", "overlay", "subtitle")
         audio = track.kind == "audio"
         if not visual and not audio:
             continue
@@ -61,7 +61,7 @@ def build_live_layer_specs(document: TimelineDocument) -> tuple[LiveLayerSpec, .
             asset = assets.get(clip.asset_id)
             if asset is None:
                 continue
-            if visual and asset.media_type not in ("video", "image"):
+            if visual and asset.media_type not in ("video", "image", "text"):
                 continue
             if audio and asset.media_type not in ("audio", "video"):
                 continue
@@ -131,14 +131,6 @@ class LiveTimelineCompositor(QObject):
             self._dispose_layers()
             self._document = document
             self._preview_transforms.clear()
-            if any(
-                track.kind == "subtitle"
-                and any(clip.enabled for clip in track.clips)
-                for track in document.tracks
-            ):
-                self.media_error.emit(
-                    "Las pistas de subtítulos todavía no se muestran en el monitor en vivo."
-                )
             self._create_layers(build_live_layer_specs(document))
         self.seek(current_position, keep_playing=was_playing)
 
@@ -149,7 +141,23 @@ class LiveTimelineCompositor(QObject):
             height = float(asset.height or self._document.height)
             item = None
             if spec.visual:
-                if asset.media_type == "image":
+                if asset.media_type == "text":
+                    item = QGraphicsTextItem(asset.text_content)
+                    item.setFont(QFont(asset.font_family, asset.font_size))
+                    item.setDefaultTextColor(QColor(asset.font_color))
+                    item.setTextWidth(max(100.0, self._document.width * 0.9))
+                    text_option = QTextOption()
+                    text_option.setAlignment(
+                        Qt.AlignmentFlag.AlignLeft if asset.alignment == "left"
+                        else Qt.AlignmentFlag.AlignRight if asset.alignment == "right"
+                        else Qt.AlignmentFlag.AlignHCenter
+                    )
+                    text_option.setWrapMode(QTextOption.WrapMode.WordWrap)
+                    item.document().setDefaultTextOption(text_option)
+                    bounds = item.boundingRect()
+                    width, height = max(1.0, bounds.width()), max(1.0, bounds.height())
+                    item.setTransformOriginPoint(bounds.center())
+                elif asset.media_type == "image":
                     pixmap = QPixmap(asset.path)
                     if pixmap.isNull():
                         self.media_error.emit(
@@ -334,10 +342,16 @@ class LiveTimelineCompositor(QObject):
             )
         )
         item.setRotation(transform.rotation_degrees)
-        item.setPos(
-            project_width / 2.0 + transform.position_x,
-            project_height / 2.0 + transform.position_y,
-        )
+        if isinstance(item, QGraphicsTextItem):
+            item.setPos(
+                project_width / 2.0 + transform.position_x - layer.width / 2.0,
+                project_height / 2.0 + transform.position_y - layer.height / 2.0,
+            )
+        else:
+            item.setPos(
+                project_width / 2.0 + transform.position_x,
+                project_height / 2.0 + transform.position_y,
+            )
         item.setOpacity(transform.opacity)
 
     def _sync_layers(self, *, force_seek: bool = False) -> None:
@@ -353,7 +367,7 @@ class LiveTimelineCompositor(QObject):
             if layer.item is not None:
                 layer.item.setVisible(True)
                 self._apply_visual_transform(layer, position)
-            if layer.spec.asset.media_type == "image":
+            if layer.spec.asset.media_type in ("image", "text"):
                 layer.active = True
                 continue
 
