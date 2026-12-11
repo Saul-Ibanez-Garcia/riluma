@@ -8,24 +8,26 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF,
+    QAction, QBrush, QColor, QKeySequence, QPainter, QPen, QPixmap,
+    QPolygonF, QTransform,
 )
 from PySide6.QtWidgets import (
-    QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QDoubleSpinBox, QFormLayout, QProgressDialog, QSlider, QSplitter,
-    QStackedWidget, QToolButton, QVBoxLayout, QWidget, QComboBox,
+    QFrame, QFileDialog, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QMessageBox, QPushButton, QScrollArea, QDoubleSpinBox, QFormLayout,
+    QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget, QComboBox,
 )
 
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from PySide6.QtMultimediaWidgets import QVideoWidget
+    from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 except ImportError:  # La instalación mínima todavía puede abrir el editor.
     QAudioOutput = None
     QMediaPlayer = None
-    QVideoWidget = None
+    QGraphicsVideoItem = None
 
 from media_runtime import probe_media
 from project_service import ProjectService
@@ -262,6 +264,12 @@ class TimelineCanvas(QWidget):
         )
         self.clip_selected.emit(clip.clip_id)
         self.update()
+        self.transform_preview_changed.emit(
+            self._clip_id,
+            self._values["position_x"], self._values["position_y"],
+            self._values["scale_x"], self._values["scale_y"],
+            self._values["rotation_degrees"],
+        )
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -305,9 +313,35 @@ class TimelineCanvas(QWidget):
             self.setCursor(Qt.CursorShape.OpenHandCursor)
 
 
+class FittedGraphicsView(QGraphicsView):
+    """Vista gráfica que mantiene el lienzo del proyecto dentro del monitor."""
+
+    def __init__(self, scene: QGraphicsScene, parent: QWidget | None = None) -> None:
+        super().__init__(scene, parent)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setViewportMargins(30, 30, 30, 30)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.setBackgroundBrush(QBrush(QColor("#15191c")))
+        self.setCacheMode(QGraphicsView.CacheModeFlag.CacheBackground)
+
+    def fit_scene(self) -> None:
+        scene_rect = self.scene().sceneRect()
+        if scene_rect.width() > 0 and scene_rect.height() > 0:
+            self.fitInView(scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self.fit_scene()
+
+
 class TransformHandlesOverlay(QWidget):
     """Controles de movimiento, escala y rotación superpuestos al monitor."""
 
+    transform_preview_changed = Signal(str, float, float, float, float, float)
     transform_committed = Signal(str, float, float, float, float, float)
 
     HANDLE_RADIUS = 9.0
@@ -334,6 +368,10 @@ class TransformHandlesOverlay(QWidget):
             "y el control superior para rotar."
         )
         self.hide()
+
+    @property
+    def is_dragging(self) -> bool:
+        return bool(self._drag_mode)
 
     @staticmethod
     def _default_values() -> dict[str, float]:
@@ -567,6 +605,12 @@ class TransformHandlesOverlay(QWidget):
                 10.0, max(0.01, abs(local_y) / (content.height() / 2.0)),
             )
         self.update()
+        self.transform_preview_changed.emit(
+            self._clip_id,
+            self._values["position_x"], self._values["position_y"],
+            self._values["scale_x"], self._values["scale_y"],
+            self._values["rotation_degrees"],
+        )
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -645,6 +689,10 @@ class RilumaEditorWindow(QMainWindow):
         self._selected_clip_id = ""
         self._playing_clip_id = ""
         self._active_media_path = ""
+        self._monitor_asset_id = ""
+        self._monitor_source_type = ""
+        self._monitor_source_width = 1920.0
+        self._monitor_source_height = 1080.0
         self._playhead_seconds = 0.0
         self._active_filter = "all"
         self._generator_window = None
@@ -955,23 +1003,37 @@ class RilumaEditorWindow(QMainWindow):
         self.preview_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview_placeholder.setWordWrap(True)
         self.preview_stack.addWidget(self.preview_placeholder)
-        self.image_preview = QLabel()
-        self.image_preview.setObjectName("viewer")
-        self.image_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_preview.setScaledContents(False)
-        self.preview_stack.addWidget(self.image_preview)
-        self.video_widget = None
+        self.monitor_scene = QGraphicsScene(self)
+        self.monitor_scene.setBackgroundBrush(QBrush(QColor("#15191c")))
+        self.image_item = QGraphicsPixmapItem()
+        self.image_item.setZValue(1)
+        self.image_item.setVisible(False)
+        self.monitor_scene.addItem(self.image_item)
+        self.video_item = None
+        if QGraphicsVideoItem is not None:
+            self.video_item = QGraphicsVideoItem()
+            self.video_item.setZValue(0)
+            self.video_item.setVisible(False)
+            self.monitor_scene.addItem(self.video_item)
+            self.video_item.nativeSizeChanged.connect(
+                self._on_monitor_native_size_changed
+            )
+
+        self.video_widget = FittedGraphicsView(self.monitor_scene)
+        self.video_widget.setStyleSheet(
+            "QGraphicsView { background:#15191c; border:0; }"
+        )
+        self.image_preview = self.video_widget
+        self.preview_stack.addWidget(self.video_widget)
+        self._update_monitor_scene_rect()
         self.player = None
         self.audio_output = None
-        if QMediaPlayer is not None and QAudioOutput is not None and QVideoWidget is not None:
+        if QMediaPlayer is not None and QAudioOutput is not None and self.video_item is not None:
             try:
-                self.video_widget = QVideoWidget()
-                self.video_widget.setStyleSheet("background:#15191c; border:0;")
-                self.preview_stack.addWidget(self.video_widget)
                 self.player = QMediaPlayer(self)
                 self.audio_output = QAudioOutput(self)
                 self.player.setAudioOutput(self.audio_output)
-                self.player.setVideoOutput(self.video_widget)
+                self.player.setVideoOutput(self.video_item)
                 self.player.positionChanged.connect(self._on_player_position)
                 self.player.mediaStatusChanged.connect(self._on_media_status)
                 self.player.errorOccurred.connect(self._on_player_error)
@@ -981,14 +1043,18 @@ class RilumaEditorWindow(QMainWindow):
                 self.preview_placeholder.setText(
                     f"No se pudo inicializar la reproducción multimedia: {exc}"
                 )
-        else:
+        elif self.video_item is None:
             self.preview_placeholder.setText(
                 "La reproducción requiere instalar PySide6-Addons.\n"
-                "Los clips y la línea de tiempo siguen disponibles."
+                "Las imágenes y la línea de tiempo siguen disponibles."
             )
+        viewer_layout.addWidget(self.preview_stack, 1)
         viewer_layout.addWidget(self.preview_stack, 1)
         self.transform_overlay = TransformHandlesOverlay(self.preview_stack)
         self.transform_overlay.setGeometry(self.preview_stack.rect())
+        self.transform_overlay.transform_preview_changed.connect(
+            self._preview_monitor_transform
+        )
         self.transform_overlay.transform_committed.connect(
             self._apply_monitor_transform
         )
@@ -1180,6 +1246,161 @@ class RilumaEditorWindow(QMainWindow):
         self.insert_button.setEnabled(asset is not None)
         if asset is not None:
             self._show_asset_preview(asset)
+            self._refresh_transform_inspector()
+
+    def _update_monitor_scene_rect(self) -> None:
+        document = self._editor.document
+        scene_rect = QRectF(0.0, 0.0, document.width, document.height)
+        self.monitor_scene.setSceneRect(scene_rect)
+        if isinstance(self.video_widget, FittedGraphicsView):
+            self.video_widget.fit_scene()
+
+    def _set_monitor_source(
+        self,
+        media_type: str,
+        width: float,
+        height: float,
+        *,
+        asset_id: str = "",
+        pixmap: QPixmap | None = None,
+    ) -> None:
+        self._monitor_source_type = str(media_type or "").lower()
+        self._monitor_asset_id = str(asset_id or "")
+        self._monitor_source_width = max(1.0, float(width or self._editor.document.width))
+        self._monitor_source_height = max(1.0, float(height or self._editor.document.height))
+        if self._monitor_source_type == "image":
+            if pixmap is None or pixmap.isNull():
+                self.image_item.setVisible(False)
+                return
+            self._monitor_source_width = float(pixmap.width())
+            self._monitor_source_height = float(pixmap.height())
+            self.image_item.setPixmap(pixmap)
+            self.image_item.setOffset(QPointF(
+                -self._monitor_source_width / 2.0,
+                -self._monitor_source_height / 2.0,
+            ))
+            self.image_item.setTransformOriginPoint(QPointF(0.0, 0.0))
+            self.image_item.setVisible(True)
+            if self.video_item is not None:
+                self.video_item.setVisible(False)
+        elif self._monitor_source_type == "video" and self.video_item is not None:
+            self.video_item.setSize(QSizeF(
+                self._monitor_source_width, self._monitor_source_height,
+            ))
+            self.video_item.setOffset(QPointF(
+                -self._monitor_source_width / 2.0,
+                -self._monitor_source_height / 2.0,
+            ))
+            self.video_item.setTransformOriginPoint(QPointF(0.0, 0.0))
+            self.video_item.setVisible(True)
+            self.image_item.setVisible(False)
+        else:
+            self.image_item.setVisible(False)
+            if self.video_item is not None:
+                self.video_item.setVisible(False)
+
+        self._update_monitor_scene_rect()
+        self._reset_monitor_visual_transform()
+        if self._monitor_source_type == "image":
+            self.preview_stack.setCurrentWidget(self.image_preview)
+        elif self._monitor_source_type == "video" and self.video_widget is not None:
+            self.preview_stack.setCurrentWidget(self.video_widget)
+
+    def _on_monitor_native_size_changed(self, size: QSizeF) -> None:
+        if (
+            self._preview_mode
+            or self._monitor_source_type != "video"
+            or size.width() <= 0
+            or size.height() <= 0
+        ):
+            return
+        self._monitor_source_width = float(size.width())
+        self._monitor_source_height = float(size.height())
+        if self.video_item is not None:
+            self.video_item.setSize(size)
+            self.video_item.setOffset(QPointF(
+                -self._monitor_source_width / 2.0,
+                -self._monitor_source_height / 2.0,
+            ))
+        self._refresh_transform_inspector()
+
+    def _active_monitor_item(self):
+        if self._monitor_source_type == "image":
+            return self.image_item
+        if self._monitor_source_type == "video":
+            return self.video_item
+        return None
+
+    def _apply_monitor_visual_values(
+        self,
+        *,
+        position_x: float = 0.0,
+        position_y: float = 0.0,
+        scale_x: float = 1.0,
+        scale_y: float = 1.0,
+        rotation_degrees: float = 0.0,
+        opacity: float = 1.0,
+    ) -> None:
+        item = self._active_monitor_item()
+        if item is None:
+            return
+        document = self._editor.document
+        media_width = max(1.0, self._monitor_source_width)
+        media_height = max(1.0, self._monitor_source_height)
+        fit_scale = min(
+            document.width / media_width,
+            document.height / media_height,
+        )
+        transform = QTransform()
+        transform.scale(
+            fit_scale * max(0.01, float(scale_x)),
+            fit_scale * max(0.01, float(scale_y)),
+        )
+        item.setTransformOriginPoint(QPointF(0.0, 0.0))
+        item.setTransform(transform)
+        item.setRotation(float(rotation_degrees))
+        item.setPos(QPointF(
+            document.width / 2.0 + float(position_x),
+            document.height / 2.0 + float(position_y),
+        ))
+        item.setOpacity(max(0.0, min(1.0, float(opacity))))
+
+    def _reset_monitor_visual_transform(self) -> None:
+        self._apply_monitor_visual_values()
+
+    def _preview_monitor_transform(
+        self,
+        clip_id: str,
+        position_x: float,
+        position_y: float,
+        scale_x: float,
+        scale_y: float,
+        rotation_degrees: float,
+    ) -> None:
+        if (
+            self._preview_mode
+            or not isinstance(self.video_widget, FittedGraphicsView)
+            or self.preview_stack.currentWidget() is not self.video_widget
+            or clip_id != self._monitor_asset_clip_id()
+        ):
+            return
+        clip = self._find_clip(clip_id)[1]
+        if clip is None:
+            return
+        current = clip.transform_at(self._clip_local_time(clip))
+        self._apply_monitor_visual_values(
+            position_x=position_x,
+            position_y=position_y,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            rotation_degrees=rotation_degrees,
+            opacity=current.opacity,
+        )
+
+    def _monitor_asset_clip_id(self) -> str:
+        if self._playing_clip_id and not self._preview_mode:
+            return self._playing_clip_id
+        return self._selected_clip_id
 
     def _show_asset_preview(self, asset: TimelineAsset) -> None:
         self._preview_mode = False
@@ -1194,19 +1415,22 @@ class RilumaEditorWindow(QMainWindow):
                 self.preview_placeholder.setText("No se pudo cargar la imagen.")
                 self.preview_stack.setCurrentWidget(self.preview_placeholder)
             else:
-                self.image_preview.setPixmap(
-                    pixmap.scaled(
-                        self.preview_stack.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
+                self._set_monitor_source(
+                    "image", pixmap.width(), pixmap.height(),
+                    asset_id=asset.asset_id, pixmap=pixmap,
                 )
                 self.preview_stack.setCurrentWidget(self.image_preview)
-        elif self.player is not None:
+        elif asset.media_type == "video" and self.player is not None:
             if self._active_media_path != asset.path:
                 self.player.stop()
                 self.player.setSource(QUrl.fromLocalFile(asset.path))
                 self._active_media_path = asset.path
+            self._set_monitor_source(
+                "video",
+                asset.width or self._editor.document.width,
+                asset.height or self._editor.document.height,
+                asset_id=asset.asset_id,
+            )
             self.player.setPosition(0)
             self.preview_stack.setCurrentWidget(self.video_widget)
         else:
@@ -1287,53 +1511,96 @@ class RilumaEditorWindow(QMainWindow):
     def _refresh_transform_inspector(self) -> None:
         if not hasattr(self, "transform_clip_label"):
             return
-        track, clip = self._find_clip(self._selected_clip_id)
+
+        active_clip_id = self._selected_clip_id
+        if self._playing_clip_id and not self._preview_mode and self._monitor_asset_id:
+            playing_track, playing_clip = self._find_clip(self._playing_clip_id)
+            if (
+                playing_track is not None
+                and playing_clip is not None
+                and playing_clip.asset_id == self._monitor_asset_id
+            ):
+                active_clip_id = self._playing_clip_id
+        track, clip = self._find_clip(active_clip_id)
         asset = None
         if clip is not None:
             asset = next(
                 (item for item in self._editor.document.assets if item.asset_id == clip.asset_id),
                 None,
             )
-        can_transform = (
+        has_visual_clip = (
             clip is not None
             and track is not None
             and track.kind in ("video", "overlay")
-            and not track.locked
             and asset is not None
             and asset.media_type in ("video", "image")
         )
+        can_transform = has_visual_clip and not track.locked
+        source_is_visible = (
+            has_visual_clip
+            and not self._preview_mode
+            and self._monitor_asset_id == asset.asset_id
+        )
+        graphics_monitor_visible = (
+            isinstance(self.video_widget, FittedGraphicsView)
+            and self.preview_stack.currentWidget() is self.video_widget
+        )
+
         self.transform_clip_label.setText(
-            Path(asset.path).name if can_transform
+            Path(asset.path).name if has_visual_clip
             else "Selecciona un clip de vídeo o imagen"
         )
-        if not can_transform:
+        if clip is not None:
+            local_time = self._clip_local_time(clip)
+            self.keyframe_count_label.setText(
+                f"{len(clip.keyframes)} fotograma(s) clave · "
+                f"{self._format_time(local_time)}"
+            )
+        else:
+            self.keyframe_count_label.setText("Sin animación")
+        for spin in self._transform_spins:
+            spin.setEnabled(can_transform)
+        self.reset_transform_button.setEnabled(can_transform)
+        self.keyframe_button.setEnabled(can_transform)
+        self.remove_keyframe_button.setEnabled(can_transform)
+
+        if not has_visual_clip:
             self.transform_overlay.set_state(
                 "", None,
                 self._editor.document.width,
                 self._editor.document.height,
                 enabled=False,
             )
-        for spin in self._transform_spins:
-            spin.setEnabled(can_transform)
-        self.reset_transform_button.setEnabled(can_transform)
-        self.keyframe_button.setEnabled(can_transform)
-        self.remove_keyframe_button.setEnabled(can_transform)
-        if not can_transform:
             self.keyframe_interpolation_combo.setEnabled(False)
-            self.keyframe_count_label.setText("Sin animación")
+            if clip is None:
+                self.keyframe_count_label.setText("Sin animación")
+            if not self._preview_mode and self._monitor_source_type:
+                self._reset_monitor_visual_transform()
             return
 
         local_time = self._clip_local_time(clip)
         transform = clip.transform_at(local_time)
+        if source_is_visible and not self.transform_overlay.is_dragging:
+            self._apply_monitor_visual_values(
+                position_x=transform.position_x,
+                position_y=transform.position_y,
+                scale_x=transform.scale_x,
+                scale_y=transform.scale_y,
+                rotation_degrees=transform.rotation_degrees,
+                opacity=transform.opacity,
+            )
         self.transform_overlay.set_state(
             clip.clip_id,
             transform,
             self._editor.document.width,
             self._editor.document.height,
-            asset.width,
-            asset.height,
-            enabled=can_transform,
+            asset.width or self._monitor_source_width,
+            asset.height or self._monitor_source_height,
+            enabled=bool(
+                can_transform and source_is_visible and graphics_monitor_visible
+            ),
         )
+
         values = (
             transform.position_x,
             transform.position_y,
@@ -1359,7 +1626,7 @@ class RilumaEditorWindow(QMainWindow):
         self.keyframe_button.setText(
             "◇ Actualizar fotograma" if keyframe_exists else "◇ Añadir fotograma"
         )
-        self.remove_keyframe_button.setEnabled(keyframe_exists)
+        self.remove_keyframe_button.setEnabled(can_transform and keyframe_exists)
         self.keyframe_interpolation_combo.blockSignals(True)
         interpolation_index = self.keyframe_interpolation_combo.findData(
             current_keyframe.interpolation if current_keyframe else "linear"
@@ -1367,12 +1634,10 @@ class RilumaEditorWindow(QMainWindow):
         self.keyframe_interpolation_combo.setCurrentIndex(
             max(0, interpolation_index)
         )
-        self.keyframe_interpolation_combo.setEnabled(keyframe_exists)
-        self.keyframe_interpolation_combo.blockSignals(False)
-        self.keyframe_count_label.setText(
-            f"{len(clip.keyframes)} fotograma(s) clave · "
-            f"{self._format_time(local_time)}"
+        self.keyframe_interpolation_combo.setEnabled(
+            can_transform and keyframe_exists
         )
+        self.keyframe_interpolation_combo.blockSignals(False)
 
     def _clip_local_time(self, clip: TimelineClip) -> float:
         elapsed = min(
@@ -1545,11 +1810,9 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._refresh_timeline()
         self.statusBar().showMessage(
-            "Transformación aplicada. Actualizando el monitor compuesto…",
-            5000,
+            "Transformación confirmada. El monitor sigue mostrando el clip en vivo.",
+            4000,
         )
-        if self.player is not None and self.video_widget is not None:
-            self._prepare_timeline_preview()
 
     def _reset_selected_clip_transform(self) -> None:
         if self._selected_clip() is None:
@@ -1672,6 +1935,7 @@ class RilumaEditorWindow(QMainWindow):
             self._refresh_timeline()
 
     def _refresh_timeline(self) -> None:
+        self._update_monitor_scene_rect()
         self.timeline.set_state(
             self._editor.document, self._selected_clip_id,
             self._playhead_seconds, float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
@@ -1756,11 +2020,19 @@ class RilumaEditorWindow(QMainWindow):
             self.statusBar().showMessage("Instala PySide6-Addons para habilitar la reproducción.", 5000)
             return
         self._image_playback_timer.stop()
-        self.preview_stack.setCurrentWidget(self.video_widget)
+        self._playhead_seconds = clip.timeline_start
         if self._active_media_path != asset.path:
             self.player.setSource(QUrl.fromLocalFile(asset.path))
             self._active_media_path = asset.path
+        self._set_monitor_source(
+            "video",
+            asset.width or self._editor.document.width,
+            asset.height or self._editor.document.height,
+            asset_id=asset.asset_id,
+        )
+        self.preview_stack.setCurrentWidget(self.video_widget)
         self.player.setPosition(int(clip.source_start * 1000))
+        self._refresh_transform_inspector()
         self.player.play()
         self.play_button.setText("Ⅱ")
 
@@ -1825,6 +2097,7 @@ class RilumaEditorWindow(QMainWindow):
             f"{self._format_time(self._playhead_seconds)}  /  "
             f"{self._format_time(self._editor.document.duration)}"
         )
+        self._refresh_transform_inspector()
 
     def _advance_playback(self, current: TimelineClip) -> None:
         if self._playing_clip_id != current.clip_id:
@@ -1949,7 +2222,7 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.activateWindow()
 
     def _prepare_timeline_preview(self) -> None:
-        if self.player is None or self.video_widget is None:
+        if self.player is None or self.video_item is None:
             self.statusBar().showMessage(
                 "Instala PySide6-Addons para reproducir la previsualización.",
                 6000,
@@ -1999,7 +2272,7 @@ class RilumaEditorWindow(QMainWindow):
         worker.start()
 
     def _activate_timeline_preview(self, preview_path: str) -> None:
-        if self.player is None or self.video_widget is None:
+        if self.player is None or self.video_item is None:
             return
         self._image_playback_timer.stop()
         self.player.stop()
@@ -2008,7 +2281,13 @@ class RilumaEditorWindow(QMainWindow):
         self._preview_path = preview_path
         self._preview_mode = True
         self._playing_clip_id = ""
+        self._set_monitor_source(
+            "video",
+            self._editor.document.width,
+            self._editor.document.height,
+        )
         self.preview_stack.setCurrentWidget(self.video_widget)
+        self._refresh_transform_inspector()
         self.preview_button.setText("Actualizar previsualización")
         self.preview_note.setText("Montaje completo · bloques en caché")
         self.play_button.setText("▶")
