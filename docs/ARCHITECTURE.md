@@ -78,3 +78,12 @@ Cuando el plan semántico ha conservado alternativas de AutoRepair, el director 
 Las propuestas incluyen escala actual y propuesta, puntuación semántica, similitud visual, calidad auxiliar y explicación editorial. Permanecen asociadas al clip como opciones de revisión; nunca sustituyen ni reordenan el montaje, no cambian los tiempos y no alteran automáticamente los efectos. La evaluación de calidad conserva métricas agregadas y resúmenes de recomendaciones, no rutas de las alternativas.
 
 Las preferencias de escala según función narrativa son heurísticas de revisión, no reglas estéticas obligatorias. La cobertura cinematográfica no se reduce a variar escalas: el criterio humano sigue siendo necesario para valorar intención, ritmo, eje, raccord, actuación y motivación del corte. El análisis utiliza el tracking y las señales semánticas locales ya disponibles; no requiere nuevos proveedores ni transfiere medios.
+
+
+## Cinematic Coverage Review en escritorio
+
+Cuando el render produce alternativas de cobertura verificadas, la aplicación Qt pausa el pipeline después del análisis y antes de renderizar los segmentos. El diálogo compara el fotograma central del plano seleccionado con el de la alternativa, muestra la escala y las métricas de coincidencia, y permite elegir una alternativa por escena. La opción inicial siempre conserva el plano actual; cerrar el diálogo o continuar sin cambios descarta las propuestas.
+
+La extracción de miniaturas se ejecuta en trabajadores `QThread` con timeout acotado. El hilo de render solicita la decisión mediante una señal Qt y espera un evento; la interfaz no bloquea su propio event loop. El callback de revisión es temporal y se elimina de los ajustes antes de generar el informe y el paquete de entrega.
+
+Al aprobar una alternativa, el plan sustituye únicamente la ruta y el punto de entrada de ese fragmento; mantiene la duración original y las posiciones de corte. La aplicación vuelve a validar la existencia de la fuente, los límites de recorte y los solapamientos con otros usos de ese mismo archivo. También actualiza el encuadre y las trayectorias del sujeto con el tracking de la alternativa. Una selección inválida se rechaza y conserva el original. Las decisiones aceptadas, rechazadas o descartadas se resumen en el informe de calidad sin almacenar rutas ni payloads privados de comparación.

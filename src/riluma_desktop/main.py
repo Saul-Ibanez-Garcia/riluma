@@ -33,6 +33,7 @@ from subtitle_preview import render_subtitle_preview
 from subtitle_rendering import SUBTITLE_STYLE_PRESETS
 from reel_constants import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, APP_NAME, APP_VERSION
 from .media_helpers import ImagePreparationCancelled, prepare_image_clip
+from .coverage_review import CoverageReviewDialog
 
 
 PROFILE_PRESETS: dict[str, tuple[int, int, int]] = {
@@ -308,6 +309,7 @@ class UiSignals(QObject):
     progress = Signal(int, str)
     finished = Signal(str, str)
     subtitle_renamed = Signal(str, str)
+    coverage_review_requested = Signal(object)
 
 
 class SubtitlePreviewWorker(QThread):
@@ -756,6 +758,7 @@ class RilumaWindow(QMainWindow):
         self.signals.progress.connect(self._set_progress)
         self.signals.finished.connect(self._finish_generation)
         self.signals.subtitle_renamed.connect(self._subtitle_renamed)
+        self.signals.coverage_review_requested.connect(self._open_coverage_review)
         self.cancel_event = threading.Event()
         self.busy = False
         self._temporary_images: tempfile.TemporaryDirectory[str] | None = None
@@ -1089,6 +1092,7 @@ class RilumaWindow(QMainWindow):
                 return
 
         values["use_music"] = bool(music)
+        values["_riluma_coverage_review_callback"] = self._request_coverage_review
         self.cancel_event = threading.Event()
         self.busy = True
         self._set_busy_ui(True)
@@ -1170,6 +1174,44 @@ class RilumaWindow(QMainWindow):
             self.signals.finished.emit("cancelled", str(exc))
         except Exception as exc:
             self.signals.finished.emit("error", str(exc))
+
+    def _request_coverage_review(self, payload: dict[str, Any]) -> list[str]:
+        """Solicita revisión en Qt y espera sin bloquear el hilo de interfaz."""
+        request: dict[str, Any] = {
+            "payload": payload,
+            "completed": threading.Event(),
+            "selected_proposal_ids": [],
+        }
+        self.signals.coverage_review_requested.emit(request)
+        while not request["completed"].wait(0.2):
+            if self.cancel_event.is_set():
+                return []
+        return list(request["selected_proposal_ids"])
+
+    def _open_coverage_review(self, request: dict[str, Any]) -> None:
+        """Abre el diálogo en el hilo Qt y devuelve solo decisiones explícitas."""
+        try:
+            if self.cancel_event.is_set():
+                return
+            ffmpeg = find_ffmpeg()
+            if not ffmpeg:
+                self._set_status("No se pudieron previsualizar alternativas; se conservará el montaje original.")
+                return
+            self._set_status("Revisa los planos alternativos antes de continuar con el render…")
+            dialog = CoverageReviewDialog(request["payload"], ffmpeg, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                request["selected_proposal_ids"] = list(dialog.selected_proposal_ids)
+                self._set_status(
+                    f"{len(request['selected_proposal_ids'])} alternativa(s) aprobada(s); "
+                    "continuando con el render."
+                )
+            else:
+                self._set_status("Revisión cerrada sin cambios; se conserva el montaje original.")
+        except Exception as exc:
+            self.logger.exception("Falló la revisión de cobertura cinematográfica")
+            self._set_status(f"No se pudo abrir la revisión de cobertura: {exc}")
+        finally:
+            request["completed"].set()
 
     def cancel_generation(self) -> None:
         if not self.busy:
