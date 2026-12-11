@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from semantic_confidence import classify_semantic_match, minimum_clip_similarity
+from narrative_structure import summarize_narrative_assignments
 
 
 def _check_cancel(cancel_event) -> None:
@@ -303,6 +304,7 @@ def _build_scene_result(audio, model_dir, duration, context, words, items, segme
             "Umbral coseno CLIP heurístico y configurable; no es una probabilidad calibrada. "
             "Las escenas sin coincidencia suficiente se conservan como borradores revisables."
         ),
+        "narrative_arc": summarize_narrative_assignments(plan),
         "rule": "Cada video fuente se recomienda como máximo una vez; las coincidencias son sugerencias para revisión y las débiles quedan marcadas como borrador.",
         "scenes": plan,
     }
