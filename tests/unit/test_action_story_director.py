@@ -205,3 +205,15 @@ def test_action_summary_counts_subject_changes_without_inventing_a_continuity_sc
     assert summary["mean_action_progression_score"] is None
     assert summary["action_progression_counts"]["subject_change"] == 1
     assert summary["mean_continuity_score"] is None
+
+
+def test_action_story_progression_does_not_infer_missing_action_labels() -> None:
+    from action_story_director import compare_action_story_progression
+
+    result = compare_action_story_progression(
+        {"direction": "right", "confidence": 0.9, "subject_category": "person"},
+        {"direction": "right", "confidence": 0.9, "subject_category": "person"},
+    )
+
+    assert result["status"] == "not_measurable"
+    assert result["score"] is None
