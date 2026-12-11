@@ -309,6 +309,8 @@ class TimelineCanvas(QWidget):
             )
 
         task_key = (asset.asset_id, fingerprint)
+        if task_key in self._asset_preview_tasks:
+            return
         task = TimelineAssetPreviewTask(asset, self._preview_cache_directory)
         task.signals.completed.connect(self._on_asset_preview_completed)
         self._asset_preview_tasks[task_key] = task
