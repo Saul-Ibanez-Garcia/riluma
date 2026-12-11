@@ -162,7 +162,9 @@ _VALID_DIRECTIONS = {
 
 
 def _is_measurable_action(profile: Mapping[str, Any] | None) -> bool:
-    if not isinstance(profile, Mapping) or profile.get("action") == "unclassified":
+    if not isinstance(profile, Mapping):
+        return False
+    if str(profile.get("action", "")).strip() in {"", "unclassified"}:
         return False
     return _finite(profile.get("confidence")) >= 0.42
 
