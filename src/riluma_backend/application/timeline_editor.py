@@ -68,6 +68,9 @@ class TimelineEditor:
     ) -> TimelineClip:
         track = self._track(track_id)
         self._require_unlocked(track)
+        asset = self._asset(asset_id)
+        if asset.duration_seconds is not None and float(source_end) > asset.duration_seconds + 1e-6:
+            raise TimelineEditError("El clip supera la duración del medio.")
         clip = TimelineClip(
             clip_id=clip_id or str(uuid4()),
             asset_id=asset_id,
@@ -113,8 +116,6 @@ class TimelineEditor:
         new_start, new_end = float(source_start), float(source_end)
         if new_start < 0 or new_end <= new_start:
             raise TimelineEditError("Los límites del recorte no son válidos.")
-        if new_start > clip.source_start + 1e-9 and new_end < new_start:
-            raise TimelineEditError("El intervalo del recorte no es válido.")
         asset = self._asset(clip.asset_id)
         if asset.duration_seconds is not None and new_end > asset.duration_seconds + 1e-6:
             raise TimelineEditError("El recorte supera la duración del medio.")
