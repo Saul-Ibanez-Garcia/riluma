@@ -30,6 +30,18 @@ def _finite(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _source_group_fingerprint(video: Path) -> str:
+    """Firma portable ligera del contenido; no registra la ruta local."""
+    stat = video.stat()
+    signature = hashlib.sha256(str(stat.st_size).encode("ascii"))
+    with video.open("rb") as stream:
+        signature.update(stream.read(65536))
+        if stat.st_size > 65536:
+            stream.seek(max(0, stat.st_size - 65536))
+            signature.update(stream.read(65536))
+    return signature.hexdigest()[:24]
+
+
 def _normalize_manifest_sample(raw: Any, root: Path, index: int) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"La muestra {index} debe ser un objeto JSON.")
@@ -51,11 +63,15 @@ def _normalize_manifest_sample(raw: Any, root: Path, index: int) -> dict[str, An
     relevant = raw.get("relevant")
     if not isinstance(relevant, bool):
         raise ValueError(f"relevant debe ser true o false en la muestra {index}.")
-    group_source = str(raw.get("group_id", "")).strip() or str(video)
+    raw_group_id = str(raw.get("group_id", "")).strip()
+    group_id = (
+        hashlib.sha256(raw_group_id.encode("utf-8")).hexdigest()[:24]
+        if raw_group_id else _source_group_fingerprint(video)
+    )
     return {
         "sample_id": str(raw.get("id", f"sample-{index:04d}"))[:80],
         "video_path": video,
-        "group_id": hashlib.sha256(group_source.encode("utf-8")).hexdigest()[:24],
+        "group_id": group_id,
         "timestamp": timestamp,
         "narration": narration,
         "relevant": relevant,
