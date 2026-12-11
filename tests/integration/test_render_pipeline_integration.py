@@ -12,9 +12,31 @@ from riluma_backend.domain.models import RenderRequest
 from riluma_backend.infrastructure.adapters import LegacyRenderAdapter
 
 
+def _supports_subtitles_filter() -> bool:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-filters"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    filter_output = result.stdout + result.stderr
+    return result.returncode == 0 and any(
+        " subtitles " in f" {line} " for line in filter_output.splitlines()
+    )
+
+
 pytestmark = pytest.mark.skipif(
-    not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
-    reason="La prueba de integración requiere FFmpeg y FFprobe.",
+    not shutil.which("ffmpeg")
+    or not shutil.which("ffprobe")
+    or not _supports_subtitles_filter(),
+    reason="La integración de subtítulos requiere FFmpeg, FFprobe y el filtro subtitles (libass).",
 )
 
 
