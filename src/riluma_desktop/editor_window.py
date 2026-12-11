@@ -762,6 +762,7 @@ class RilumaEditorWindow(QMainWindow):
         except (ValueError, TimelineEditError) as exc:
             QMessageBox.warning(self, "No se pudo insertar el medio", str(exc))
             return
+        self._invalidate_timeline_preview()
         self._selected_clip_id = clip.clip_id
         self._playhead_seconds = start
         self._show_asset_preview(asset)
@@ -807,6 +808,8 @@ class RilumaEditorWindow(QMainWindow):
             self._editor.move_clip(clip_id, timeline_start, target_track_id=target_track_id)
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo mover el clip: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
         self._refresh_timeline()
 
     def _trim_clip(self, clip_id: str, source_start: float, source_end: float) -> None:
@@ -814,6 +817,8 @@ class RilumaEditorWindow(QMainWindow):
             self._editor.trim_clip(clip_id, source_start, source_end)
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo recortar el clip: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
         self._refresh_timeline()
 
     def _seek_timeline(self, seconds: float) -> None:
@@ -875,6 +880,7 @@ class RilumaEditorWindow(QMainWindow):
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(str(exc), 4000)
             return
+        self._invalidate_timeline_preview()
         self._refresh_timeline()
 
     def _remove_selected_clip(self) -> None:
@@ -886,16 +892,19 @@ class RilumaEditorWindow(QMainWindow):
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(str(exc), 4000)
             return
+        self._invalidate_timeline_preview()
         self._selected_clip_id = ""
         self._refresh_timeline()
 
     def _undo(self) -> None:
         if self._editor.undo():
+            self._invalidate_timeline_preview()
             self._selected_clip_id = ""
             self._refresh_timeline()
 
     def _redo(self) -> None:
         if self._editor.redo():
+            self._invalidate_timeline_preview()
             self._selected_clip_id = ""
             self._refresh_timeline()
 
@@ -1093,6 +1102,7 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("▶")
 
     def _new_project(self) -> None:
+        self._invalidate_timeline_preview()
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
@@ -1118,6 +1128,7 @@ class RilumaEditorWindow(QMainWindow):
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.critical(self, "No se pudo abrir el proyecto", str(exc))
             return
+        self._invalidate_timeline_preview()
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
@@ -1332,6 +1343,9 @@ class RilumaEditorWindow(QMainWindow):
             )
 
     def _export_timeline(self) -> None:
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self.statusBar().showMessage("Espera a que termine la previsualización.", 4000)
+            return
         if self._render_worker is not None and self._render_worker.isRunning():
             self.statusBar().showMessage("Ya hay una exportación en curso.", 4000)
             return
@@ -1435,9 +1449,18 @@ class RilumaEditorWindow(QMainWindow):
             self._cancel_timeline_export()
             self.statusBar().showMessage("Cerrando después de cancelar la exportación…")
             return
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            event.ignore()
+            self._closing_after_preview = True
+            if self._preview_progress is not None:
+                self._preview_progress.cancel()
+            self._cancel_timeline_preview()
+            self.statusBar().showMessage("Cerrando después de cancelar la previsualización…")
+            return
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.stop()
+        self._clear_preview_cache()
         event.accept()
 
 
