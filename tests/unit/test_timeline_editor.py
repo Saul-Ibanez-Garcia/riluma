@@ -141,3 +141,54 @@ def test_missing_asset_and_track_are_rejected():
         editor.insert_clip("video-1", "missing", 0.0, 0.0, 2.0)
     with pytest.raises(TimelineEditError, match="No existe la pista"):
         editor.insert_clip("missing", "asset-1", 0.0, 0.0, 2.0)
+
+
+def test_clip_transform_is_reversible_and_rejects_locked_tracks():
+    editor = make_editor()
+    add_clip(editor)
+
+    transformed = editor.set_clip_transform(
+        "clip-1",
+        position_x=120,
+        position_y=-45,
+        scale_x=1.5,
+        scale_y=0.75,
+        rotation_degrees=23,
+        opacity=0.6,
+    )
+    assert (
+        transformed.position_x,
+        transformed.position_y,
+        transformed.scale_x,
+        transformed.scale_y,
+        transformed.rotation_degrees,
+        transformed.opacity,
+    ) == (120.0, -45.0, 1.5, 0.75, 23.0, 0.6)
+
+    assert editor.undo()
+    original = editor.document.tracks[0].clips[0]
+    assert (
+        original.position_x, original.position_y,
+        original.scale_x, original.scale_y,
+        original.rotation_degrees, original.opacity,
+    ) == (0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+    assert editor.redo()
+    assert editor.document.tracks[0].clips[0] == transformed
+
+    locked_editor = make_editor(locked=True)
+    add_clip(locked_editor)
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        locked_editor.set_clip_transform("clip-1", opacity=0.5)
+
+
+def test_clip_transform_rejects_invalid_values_without_changing_history():
+    editor = make_editor()
+    add_clip(editor)
+    document_before = editor.document
+    can_undo_before = editor.can_undo
+
+    with pytest.raises(TimelineEditError, match="opacidad"):
+        editor.set_clip_transform("clip-1", opacity=1.5)
+
+    assert editor.document == document_before
+    assert editor.can_undo == can_undo_before
