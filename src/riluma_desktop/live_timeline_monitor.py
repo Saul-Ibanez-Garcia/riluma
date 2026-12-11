@@ -1,6 +1,7 @@
 """Monitor de composición multipista en vivo con capas Qt independientes."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -85,6 +86,10 @@ class LiveTimelineCompositor(QObject):
         self._scene = scene
         self._document = TimelineDocument.empty("Monitor en vivo")
         self._layers: dict[str, _LiveLayer] = {}
+        self._active_layer_ids: set[str] = set()
+        self._ordered_layer_ids: tuple[str, ...] = ()
+        self._layer_start_times: tuple[float, ...] = ()
+        self._next_layer_start_index = 0
         self._position = 0.0
         self._clock_origin = 0.0
         self._clock = QElapsedTimer()
@@ -170,24 +175,110 @@ class LiveTimelineCompositor(QObject):
                 item.setVisible(False)
                 self._scene.addItem(item)
 
-            player = None
-            audio_output = None
-            if asset.media_type != "image":
-                player = QMediaPlayer(self)
-                audio_output = QAudioOutput(self)
-                audio_output.setVolume(0.0 if track.muted else 1.0)
-                player.setAudioOutput(audio_output)
-                if isinstance(item, QGraphicsVideoItem):
-                    player.setVideoOutput(item)
-                player.setSource(QUrl.fromLocalFile(asset.path))
-                player.setPlaybackRate(clip.playback_rate)
-                player.errorOccurred.connect(
-                    lambda _error, _message, name=Path(asset.path).name:
-                    self.media_error.emit(f"No se pudo reproducir '{name}'.")
-                )
             self._layers[clip.clip_id] = _LiveLayer(
-                spec, item, player, audio_output, width, height,
+                spec, item, None, None, width, height,
             )
+
+        self._ordered_layer_ids = tuple(sorted(
+            self._layers,
+            key=lambda clip_id: (
+                self._layers[clip_id].spec.clip.timeline_start,
+                clip_id,
+            ),
+        ))
+        self._layer_start_times = tuple(
+            self._layers[clip_id].spec.clip.timeline_start
+            for clip_id in self._ordered_layer_ids
+        )
+        self._next_layer_start_index = 0
+
+    def _create_layer_player(self, layer: _LiveLayer) -> QMediaPlayer:
+        """Crea el decodificador solo cuando el cabezal entra en el clip."""
+        if layer.player is not None:
+            return layer.player
+
+        clip = layer.spec.clip
+        asset = layer.spec.asset
+        player = QMediaPlayer(self)
+        audio_output = QAudioOutput(self)
+        audio_output.setVolume(0.0 if layer.spec.track.muted else 1.0)
+        player.setAudioOutput(audio_output)
+        if isinstance(layer.item, QGraphicsVideoItem):
+            player.setVideoOutput(layer.item)
+        player.setSource(QUrl.fromLocalFile(asset.path))
+        player.setPlaybackRate(clip.playback_rate)
+        player.errorOccurred.connect(
+            lambda _error, _message, name=Path(asset.path).name:
+            self.media_error.emit(f"No se pudo reproducir '{name}'.")
+        )
+        layer.player = player
+        layer.audio_output = audio_output
+        return player
+
+    def _release_layer_player(self, layer: _LiveLayer) -> None:
+        """Libera el decodificador de un clip que ya salió del intervalo activo."""
+        player = layer.player
+        audio_output = layer.audio_output
+        if player is not None:
+            player.stop()
+            try:
+                player.setVideoOutput(None)
+                player.setAudioOutput(None)
+                player.setSource(QUrl())
+            except (RuntimeError, TypeError):
+                pass
+            player.deleteLater()
+        if audio_output is not None:
+            audio_output.deleteLater()
+        layer.player = None
+        layer.audio_output = None
+
+    def _deactivate_layer(self, clip_id: str) -> None:
+        layer = self._layers.get(clip_id)
+        if layer is None:
+            self._active_layer_ids.discard(clip_id)
+            return
+        self._release_layer_player(layer)
+        if layer.item is not None:
+            layer.item.setVisible(False)
+        layer.active = False
+        self._active_layer_ids.discard(clip_id)
+
+    def _rebuild_active_layers(self, position: float) -> None:
+        """Reconstruye el conjunto activo al buscar o cambiar de documento."""
+        next_index = bisect_right(self._layer_start_times, position)
+        next_active = {
+            clip_id
+            for clip_id in self._ordered_layer_ids[:next_index]
+            if self._layers[clip_id].spec.clip.timeline_end > position
+        }
+        for clip_id in self._active_layer_ids - next_active:
+            self._deactivate_layer(clip_id)
+        for clip_id in next_active:
+            layer = self._layers[clip_id]
+            if layer.item is not None:
+                layer.item.setVisible(True)
+            if clip_id not in self._active_layer_ids:
+                layer.active = False
+        self._active_layer_ids = next_active
+        self._next_layer_start_index = next_index
+
+    def _advance_active_layers(self, position: float) -> None:
+        """Procesa solo nuevos inicios y finales desde el último fotograma."""
+        while self._next_layer_start_index < len(self._ordered_layer_ids):
+            clip_id = self._ordered_layer_ids[self._next_layer_start_index]
+            if self._layer_start_times[self._next_layer_start_index] > position:
+                break
+            self._next_layer_start_index += 1
+            layer = self._layers[clip_id]
+            if layer.spec.clip.timeline_end > position:
+                self._active_layer_ids.add(clip_id)
+                if layer.item is not None:
+                    layer.item.setVisible(True)
+
+        for clip_id in tuple(self._active_layer_ids):
+            if self._layers[clip_id].spec.clip.timeline_end <= position:
+                self._deactivate_layer(clip_id)
 
     def _native_size_changed(self, clip_id: str, size: QSizeF) -> None:
         layer = self._layers.get(clip_id)
@@ -251,29 +342,22 @@ class LiveTimelineCompositor(QObject):
 
     def _sync_layers(self, *, force_seek: bool = False) -> None:
         position = self._position
-        for layer in self._layers.values():
-            clip = layer.spec.clip
-            active = (
-                layer.spec.track.kind != "subtitle"
-                and clip.timeline_start <= position < clip.timeline_end
-            )
-            if layer.item is not None:
-                layer.item.setVisible(active)
-            if not active:
-                if layer.active and layer.player is not None:
-                    layer.player.pause()
-                layer.active = False
-                continue
+        if force_seek:
+            self._rebuild_active_layers(position)
+        else:
+            self._advance_active_layers(position)
 
+        for clip_id in tuple(self._active_layer_ids):
+            layer = self._layers[clip_id]
+            clip = layer.spec.clip
             if layer.item is not None:
+                layer.item.setVisible(True)
                 self._apply_visual_transform(layer, position)
             if layer.spec.asset.media_type == "image":
                 layer.active = True
                 continue
-            player = layer.player
-            if player is None:
-                layer.active = False
-                continue
+
+            player = self._create_layer_player(layer)
             source_time = self._clip_source_time(clip, position)
             expected_ms = max(0, round(source_time * 1000))
             actual_seconds = player.position() / 1000.0
@@ -284,9 +368,8 @@ class LiveTimelineCompositor(QObject):
             if self._playing:
                 if player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
                     player.play()
-            else:
-                if player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-                    player.pause()
+            elif player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                player.pause()
             layer.active = True
 
     def seek(self, seconds: float, *, keep_playing: bool | None = None) -> None:
@@ -329,8 +412,9 @@ class LiveTimelineCompositor(QObject):
         self._position = self._position_at_clock()
         self._playing = False
         self._timer.stop()
-        for layer in self._layers.values():
-            if layer.active and layer.player is not None:
+        for clip_id in tuple(self._active_layer_ids):
+            layer = self._layers[clip_id]
+            if layer.player is not None:
                 layer.player.pause()
         self.position_changed.emit(self._position)
 
@@ -344,12 +428,8 @@ class LiveTimelineCompositor(QObject):
         if self._position >= self.duration:
             self._playing = False
             self._timer.stop()
-            for layer in self._layers.values():
-                if layer.player is not None:
-                    layer.player.pause()
-                layer.active = False
-                if layer.item is not None:
-                    layer.item.setVisible(False)
+            for clip_id in tuple(self._active_layer_ids):
+                self._deactivate_layer(clip_id)
             self.playback_finished.emit()
 
     def clip_size(self, clip_id: str) -> tuple[float, float] | None:
@@ -405,6 +485,10 @@ class LiveTimelineCompositor(QObject):
                 if isinstance(layer.item, QGraphicsVideoItem):
                     layer.item.deleteLater()
         self._layers.clear()
+        self._active_layer_ids.clear()
+        self._ordered_layer_ids = ()
+        self._layer_start_times = ()
+        self._next_layer_start_index = 0
         self._preview_transforms.clear()
         self._document = TimelineDocument.empty("Monitor en vivo")
 
