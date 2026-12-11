@@ -1084,15 +1084,19 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
 
     def _undo(self) -> None:
+        selected_clip_id = self._selected_clip_id
         if self._editor.undo():
             self._invalidate_timeline_preview()
-            self._selected_clip_id = ""
+            if self._find_clip(selected_clip_id)[1] is None:
+                self._selected_clip_id = ""
             self._refresh_timeline()
 
     def _redo(self) -> None:
+        selected_clip_id = self._selected_clip_id
         if self._editor.redo():
             self._invalidate_timeline_preview()
-            self._selected_clip_id = ""
+            if self._find_clip(selected_clip_id)[1] is None:
+                self._selected_clip_id = ""
             self._refresh_timeline()
 
     def _refresh_timeline(self) -> None:
