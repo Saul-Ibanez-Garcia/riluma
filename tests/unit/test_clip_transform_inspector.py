@@ -204,6 +204,7 @@ def build_transform_overlay(qapp):
         window.timeline_document.height,
         enabled=True,
     )
+    overlay.transform_committed.connect(window._apply_monitor_transform)
     overlay.show()
     qapp.processEvents()
     return window, overlay
