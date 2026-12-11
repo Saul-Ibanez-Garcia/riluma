@@ -27,6 +27,7 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
     semantic_thresholds = []
     visual_tiebreak_count = 0
     opening_hook_tiebreak_count = 0
+    narrative_role_tiebreak_count = 0
     takes = []
     source_counts: dict[str, int] = {}
     for item in items:
@@ -87,6 +88,8 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
             visual_tiebreak_count += 1
         elif selection_mode == "opening_visual_hook_tiebreak":
             opening_hook_tiebreak_count += 1
+        elif str(selection_mode).endswith("_role_tiebreak"):
+            narrative_role_tiebreak_count += 1
     return {
         "scene_count": len(items),
         "semantic_scene_count": len(semantic),
@@ -98,6 +101,7 @@ def _summarize_editorial_plan(montage_plan: list[dict[str, Any]]) -> dict[str, A
         "mean_selection_score": round(statistics.fmean(selection_scores), 5) if selection_scores else None,
         "visual_tiebreak_scene_count": visual_tiebreak_count,
         "opening_hook_tiebreak_scene_count": opening_hook_tiebreak_count,
+        "narrative_role_tiebreak_scene_count": narrative_role_tiebreak_count,
         "reused_source_count": sum(1 for count in source_counts.values() if count > 1),
         "mean_shot_seconds": round(statistics.fmean(takes), 3) if takes else None,
         "narrative_arc": summarize_narrative_assignments(items),
