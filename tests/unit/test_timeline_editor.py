@@ -256,6 +256,25 @@ def test_keyframes_are_adjusted_when_clip_is_split_trimmed_and_retimed():
     assert retimed.keyframes[-1].time_seconds == pytest.approx(1.5)
 
 
+def test_keyframe_interpolation_is_editable_and_reversible():
+    editor = make_editor()
+    add_clip(editor)
+    editor.set_clip_keyframe("clip-1", 0.0, position_x=0.0)
+    editor.set_clip_keyframe("clip-1", 4.0, position_x=100.0)
+
+    updated = editor.set_clip_keyframe_interpolation(
+        "clip-1", 0.0, "ease_out",
+    )
+
+    assert updated.keyframes[0].interpolation == "ease_out"
+    assert updated.transform_at(1.0).position_x == pytest.approx(43.75)
+    assert editor.undo()
+    assert editor.document.tracks[0].clips[0].keyframes[0].interpolation == "linear"
+
+    with pytest.raises(TimelineEditError, match="curva"):
+        editor.set_clip_keyframe_interpolation("clip-1", 0.0, "bounce")
+
+
 def test_reset_transform_clears_clip_keyframes():
     editor = make_editor()
     add_clip(editor)
