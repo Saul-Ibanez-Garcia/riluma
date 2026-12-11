@@ -190,7 +190,8 @@ def test_live_compositor_clock_advances_and_pauses_without_rendering(
         "Reloj", assets=(asset,),
         tracks=(TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,)),),
     )
-    compositor = LiveTimelineCompositor(QGraphicsScene())
+    scene = QGraphicsScene()
+    compositor = LiveTimelineCompositor(scene)
     positions: list[float] = []
     compositor.position_changed.connect(positions.append)
 
