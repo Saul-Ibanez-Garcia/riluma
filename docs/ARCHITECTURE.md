@@ -55,6 +55,6 @@ El seguimiento local de sujetos produce perfiles temporales prudentes por toma: 
 - cambio de sujeto;
 - falta de evidencia o posible contradicción entre tracking y narración.
 
-El Transition Engine usa esa comparación después de obtener las trayectorias YOLOS. Cuando una acción medida continúa o se resuelve, puede sustituir efectos muy llamativos por un corte limpio breve. Una inversión de dirección se conserva como posible decisión narrativa, moderando solo los efectos agresivos. Una discrepancia entre la acción detectada y la narración se marca para revisión humana y no reescribe el contenido.
+El Transition Engine usa esa comparación después de obtener las trayectorias YOLOS. Cuando una acción medida continúa o se resuelve, puede sustituir efectos muy llamativos por un corte limpio sin alterar la duración de solapamiento reservada por el planificador. Una inversión de dirección se conserva como posible decisión narrativa, moderando solo los efectos agresivos. Una discrepancia entre la acción detectada y la narración se marca para revisión humana y no reescribe el contenido.
 
 Las señales requieren confianza mínima y cobertura temporal suficiente. Si YOLOS, Torch, Transformers o FFmpeg no están disponibles, el planificador mantiene su selección y transiciones habituales. Los cambios son parte de la propuesta de montaje y siguen siendo editables; no se infiere identidad persistente de una persona entre archivos distintos.
