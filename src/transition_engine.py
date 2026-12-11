@@ -967,6 +967,14 @@ def _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks=N
             end_y = float(end.get("focus_y", mean_y))
             focus_source = "visual_saliency"
         subject_track = subject_tracks[index] if index < len(subject_tracks) else None
+        story_role = str(item.get("story_role", "unknown")) if isinstance(item, dict) else "unknown"
+        action_boundary = incoming if isinstance(incoming, dict) else outgoing
+        action_story = (
+            dict(subject_track.get("action_story", {}))
+            if isinstance(subject_track, dict) and isinstance(subject_track.get("action_story"), dict)
+            else {}
+        )
+        action_story["story_role"] = story_role
         if isinstance(subject_track, dict):
             try:
                 track_start = subject_track.get("start", (start_x, start_y))
@@ -991,7 +999,11 @@ def _build_clip_effects(montage_plan, descriptors, transitions, subject_tracks=N
             "subject_confidence": round(float(subject_track.get("confidence", 0.0)), 3) if isinstance(subject_track, dict) else 0.0,
             "subject_track_id": str(subject_track.get("track_id", "")) if isinstance(subject_track, dict) else "",
             "composition": dict(subject_track.get("composition", {})) if isinstance(subject_track, dict) and isinstance(subject_track.get("composition"), dict) else {},
-            "action_story": dict(subject_track.get("action_story", {})) if isinstance(subject_track, dict) and isinstance(subject_track.get("action_story"), dict) else {},
+            "action_story": action_story,
+            "story_role": story_role,
+            "action_progression": str(action_boundary.get("action_progression", "not_measurable")) if action_boundary else "not_measurable",
+            "visual_continuation": str(action_boundary.get("visual_continuation", "neutral_transition")) if action_boundary else "neutral_transition",
+            "action_review_recommended": bool(action_boundary.get("action_review_recommended", False)) if action_boundary else False,
             "focus_keyframes": (
                 [dict(point) for point in subject_track.get("keyframes", [])
                  if isinstance(point, dict) and "time" in point and "x" in point and "y" in point]
