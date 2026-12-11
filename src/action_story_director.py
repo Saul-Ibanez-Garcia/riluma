@@ -445,7 +445,7 @@ def analyze_action_story_sequence(
         left_id = left.get("sequence_subject_id")
         right_id = right.get("sequence_subject_id")
         if left_id and right_id:
-            relation = "same_subject" if left_id == right_id else "different_subject"
+            relation = "same_appearance_candidate" if left_id == right_id else "different_appearance_candidate"
         else:
             relation = "not_measurable"
         relation_counts[relation] = relation_counts.get(relation, 0) + 1
@@ -468,14 +468,14 @@ def analyze_action_story_sequence(
         "scene_count": scene_count,
         "tracked_scene_count": tracked_scene_count,
         "appearance_signature_scene_count": signature_scene_count,
-        "sequence_subject_count": len(entities),
-        "recurring_subject_count": recurring_subject_count,
+        "sequence_subject_candidate_count": len(entities),
+        "recurring_subject_candidate_count": recurring_subject_count,
         "subject_reappearance_count": reappearance_count,
-        "same_subject_boundary_count": relation_counts.get("same_subject", 0),
-        "different_subject_boundary_count": relation_counts.get("different_subject", 0),
+        "same_appearance_candidate_boundary_count": relation_counts.get("same_appearance_candidate", 0),
+        "different_appearance_candidate_boundary_count": relation_counts.get("different_appearance_candidate", 0),
         "unmeasurable_subject_boundary_count": relation_counts.get("not_measurable", 0),
         "subject_match_coverage_ratio": round(
-            (relation_counts.get("same_subject", 0) + relation_counts.get("different_subject", 0))
+            (relation_counts.get("same_appearance_candidate", 0) + relation_counts.get("different_appearance_candidate", 0))
             / max(1, len(boundaries)), 3,
         ) if boundaries else 0.0,
         "perspective_measured_scene_count": perspective_measured_count,
