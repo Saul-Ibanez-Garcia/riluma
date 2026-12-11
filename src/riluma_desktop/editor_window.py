@@ -722,6 +722,7 @@ class RilumaEditorWindow(QMainWindow):
             QMessageBox.warning(self, "No se pudo insertar el medio", str(exc))
             return
         self._selected_clip_id = clip.clip_id
+        self._playhead_seconds = start
         self._show_asset_preview(asset)
         self._refresh_timeline()
         self.statusBar().showMessage(f"Insertado: {Path(asset.path).name}", 3500)
