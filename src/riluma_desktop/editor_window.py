@@ -1253,7 +1253,7 @@ class RilumaEditorWindow(QMainWindow):
         document = self._editor.document
         scene_rect = QRectF(0.0, 0.0, document.width, document.height)
         self.monitor_scene.setSceneRect(scene_rect)
-        if self.video_widget is not None:
+        if isinstance(self.video_widget, FittedGraphicsView):
             self.video_widget.fit_scene()
 
     def _set_monitor_source(
@@ -1380,6 +1380,7 @@ class RilumaEditorWindow(QMainWindow):
     ) -> None:
         if (
             self._preview_mode
+            or not isinstance(self.video_widget, FittedGraphicsView)
             or self.preview_stack.currentWidget() is not self.video_widget
             or clip_id != self._monitor_asset_clip_id()
         ):
@@ -1512,11 +1513,15 @@ class RilumaEditorWindow(QMainWindow):
         if not hasattr(self, "transform_clip_label"):
             return
 
-        active_clip_id = (
-            self._playing_clip_id
-            if self._playing_clip_id and not self._preview_mode
-            else self._selected_clip_id
-        )
+        active_clip_id = self._selected_clip_id
+        if self._playing_clip_id and not self._preview_mode and self._monitor_asset_id:
+            playing_track, playing_clip = self._find_clip(self._playing_clip_id)
+            if (
+                playing_track is not None
+                and playing_clip is not None
+                and playing_clip.asset_id == self._monitor_asset_id
+            ):
+                active_clip_id = self._playing_clip_id
         track, clip = self._find_clip(active_clip_id)
         asset = None
         if clip is not None:
@@ -1536,6 +1541,7 @@ class RilumaEditorWindow(QMainWindow):
             has_visual_clip
             and not self._preview_mode
             and self._monitor_asset_id == asset.asset_id
+            and isinstance(self.video_widget, FittedGraphicsView)
             and self.preview_stack.currentWidget() is self.video_widget
         )
 
