@@ -464,19 +464,26 @@ class RilumaEditorWindow(QMainWindow):
         self.preview_stack.addWidget(self.image_preview)
         self.video_widget = None
         self.player = None
+        self.audio_output = None
         if QMediaPlayer is not None and QAudioOutput is not None and QVideoWidget is not None:
-            self.video_widget = QVideoWidget()
-            self.video_widget.setStyleSheet("background:#15191c; border:0;")
-            self.preview_stack.addWidget(self.video_widget)
-            self.player = QMediaPlayer(self)
-            self.audio_output = QAudioOutput(self)
-            self.player.setAudioOutput(self.audio_output)
-            self.player.setVideoOutput(self.video_widget)
-            self.player.positionChanged.connect(self._on_player_position)
-            self.player.mediaStatusChanged.connect(self._on_media_status)
-            self.player.errorOccurred.connect(self._on_player_error)
+            try:
+                self.video_widget = QVideoWidget()
+                self.video_widget.setStyleSheet("background:#15191c; border:0;")
+                self.preview_stack.addWidget(self.video_widget)
+                self.player = QMediaPlayer(self)
+                self.audio_output = QAudioOutput(self)
+                self.player.setAudioOutput(self.audio_output)
+                self.player.setVideoOutput(self.video_widget)
+                self.player.positionChanged.connect(self._on_player_position)
+                self.player.mediaStatusChanged.connect(self._on_media_status)
+                self.player.errorOccurred.connect(self._on_player_error)
+            except Exception as exc:
+                self.player = None
+                self.audio_output = None
+                self.preview_placeholder.setText(
+                    f"No se pudo inicializar la reproducción multimedia: {exc}"
+                )
         else:
-            self.audio_output = None
             self.preview_placeholder.setText(
                 "La reproducción requiere instalar PySide6-Addons.\n"
                 "Los clips y la línea de tiempo siguen disponibles."
