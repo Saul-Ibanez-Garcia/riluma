@@ -1176,8 +1176,17 @@ def _annotate_action_continuity(
             transition["reason"] = str(transition.get("reason", "")) + "; efecto contenido por cambio de dirección"
 
         _apply_visual_continuation_guidance(transition, progression, right_role)
-        if progression["review_recommended"] or transition["sequence_review_recommended"]:
-            transition["reason"] = str(transition.get("reason", "")) + "; revisar continuidad de acción o perspectiva"
+        if progression["review_recommended"]:
+            review_reason = (
+                "; revisar correspondencia entre acción y narración"
+                if progression["status"] == "narration_conflict"
+                else "; revisar el cambio de dirección antes de aprobar la secuencia"
+                if progression["status"] == "direction_reversal"
+                else "; revisar progresión de acción"
+            )
+            transition["reason"] = str(transition.get("reason", "")) + review_reason
+        if transition["sequence_review_recommended"]:
+            transition["reason"] = str(transition.get("reason", "")) + "; revisar continuidad de perspectiva"
         if log and (
             progression["status"] != "not_measurable" or subject_relation != "not_measurable"
         ):
