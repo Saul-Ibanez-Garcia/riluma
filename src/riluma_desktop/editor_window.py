@@ -438,7 +438,11 @@ class TimelineCanvas(QWidget):
                 self._clip_rects[clip.clip_id] = (rectangle, clip)
                 asset = self._assets_by_id.get(clip.asset_id)
                 kind = asset.media_type if asset else track.kind
-                fill = QColor("#82c5e8") if kind in ("video", "image") else QColor("#7ed9cc")
+                fill = (
+                    QColor("#c4b5fd") if kind == "text"
+                    else QColor("#82c5e8") if kind in ("video", "image")
+                    else QColor("#7ed9cc")
+                )
                 if clip.clip_id == self._selected_clip_id:
                     painter.setPen(QPen(QColor("#079ca8"), 2))
                     painter.setBrush(fill.lighter(108))
@@ -506,7 +510,10 @@ class TimelineCanvas(QWidget):
                     painter.drawPixmap(waveform_target, waveform, source_rect)
                     painter.restore()
 
-                label = clip.label or (Path(asset.path).name if asset else "Clip")
+                label = (
+                    clip.label
+                    or (" ".join(asset.text_content.split())[:28] if asset and asset.media_type == "text" else Path(asset.path).name if asset else "Clip")
+                )
                 painter.setPen(QColor("#ffffff" if not thumbnail.isNull() else "#17353b"))
                 painter.drawText(
                     rectangle.adjusted(8, 0, -5, 0),
@@ -1769,6 +1776,16 @@ class RilumaEditorWindow(QMainWindow):
         self.delete_marker_button.setEnabled(False)
         self.delete_marker_button.clicked.connect(self._delete_selected_marker)
         toolbar.addWidget(self.delete_marker_button)
+        self.add_title_button = QPushButton("+ Título")
+        self.add_title_button.clicked.connect(lambda: self._add_text_clip("overlay"))
+        toolbar.addWidget(self.add_title_button)
+        self.add_subtitle_button = QPushButton("+ Subtítulo")
+        self.add_subtitle_button.clicked.connect(lambda: self._add_text_clip("subtitle"))
+        toolbar.addWidget(self.add_subtitle_button)
+        self.edit_text_button = QPushButton("Editar texto")
+        self.edit_text_button.setEnabled(False)
+        self.edit_text_button.clicked.connect(self._edit_selected_text_clip)
+        toolbar.addWidget(self.edit_text_button)
         self.split_button = QPushButton("✂  Dividir")
         self.split_button.clicked.connect(self._split_selected_clip)
         toolbar.addWidget(self.split_button)
@@ -1907,9 +1924,13 @@ class RilumaEditorWindow(QMainWindow):
                 continue
             icon = {"video": "▣", "image": "▧", "audio": "♫", "text": "T"}.get(asset.media_type, "•")
             duration = asset.duration_seconds or 0.0
-            item = QListWidgetItem(f"{icon}  {Path(asset.path).name}\n      {duration:.1f} s")
+            display_name = (
+                " ".join(asset.text_content.split())[:34] or "Texto"
+                if asset.media_type == "text" else Path(asset.path).name
+            )
+            item = QListWidgetItem(f"{icon}  {display_name}\n      {duration:.1f} s")
             item.setData(Qt.ItemDataRole.UserRole, asset.asset_id)
-            item.setToolTip(asset.path)
+            item.setToolTip(asset.text_content if asset.media_type == "text" else asset.path)
             self.media_list.addItem(item)
             if asset.asset_id == selected_id:
                 self.media_list.setCurrentItem(item)
@@ -2093,7 +2114,13 @@ class RilumaEditorWindow(QMainWindow):
         self._preview_mode = False
         if hasattr(self, "preview_button"):
             self.preview_button.setText("Monitor multipista en vivo")
-        if asset.media_type == "image":
+        if asset.media_type == "text":
+            if self.player is not None:
+                self.player.stop()
+            self._active_media_path = ""
+            self.preview_placeholder.setText(asset.text_content or "Clip de texto")
+            self.preview_stack.setCurrentWidget(self.preview_placeholder)
+        elif asset.media_type == "image":
             if self.player is not None:
                 self.player.stop()
             self._active_media_path = ""
@@ -2123,7 +2150,9 @@ class RilumaEditorWindow(QMainWindow):
         else:
             self.preview_placeholder.setText(Path(asset.path).name)
             self.preview_stack.setCurrentWidget(self.preview_placeholder)
-        self.preview_note.setText(Path(asset.path).name)
+        self.preview_note.setText(
+            "Texto editable" if asset.media_type == "text" else Path(asset.path).name
+        )
 
     def _insert_selected_asset(self) -> None:
         asset = next(
@@ -2132,7 +2161,11 @@ class RilumaEditorWindow(QMainWindow):
         )
         if asset is None:
             return
-        kind = "audio" if asset.media_type == "audio" else "video"
+        kind = (
+            "audio" if asset.media_type == "audio"
+            else "subtitle" if asset.media_type == "text"
+            else "video"
+        )
         tracks = sorted(
             (track for track in self._editor.document.tracks if track.kind == kind),
             key=lambda item: item.order,
@@ -2149,7 +2182,11 @@ class RilumaEditorWindow(QMainWindow):
         try:
             clip = self._editor.insert_clip(
                 track.track_id, asset.asset_id, start, 0.0,
-                float(asset.duration_seconds or 5.0), label=Path(asset.path).name,
+                float(asset.duration_seconds or 5.0),
+                label=(
+                    f"Texto: {' '.join(asset.text_content.split())[:24]}"
+                    if asset.media_type == "text" else Path(asset.path).name
+                ),
             )
         except (ValueError, TimelineEditError) as exc:
             QMessageBox.warning(self, "No se pudo insertar el medio", str(exc))
@@ -2163,10 +2200,89 @@ class RilumaEditorWindow(QMainWindow):
 
     def _add_track(self, kind: str) -> TimelineTrack:
         count = sum(track.kind == kind for track in self._editor.document.tracks) + 1
-        label = "Vídeo" if kind == "video" else "Audio"
+        label = {
+            "video": "Vídeo", "audio": "Audio",
+            "overlay": "Superposición", "subtitle": "Subtítulos",
+        }.get(kind, "Pista")
         track = self._editor.add_track(f"{label} {count}", kind)
         self._refresh_timeline()
         return track
+
+    def _add_text_clip(self, track_kind: str) -> None:
+        is_subtitle = track_kind == "subtitle"
+        label = "subtítulo" if is_subtitle else "título"
+        content, accepted = QInputDialog.getMultiLineText(
+            self, f"Nuevo {label}", "Texto:", "",
+        )
+        if not accepted or not content.strip():
+            return
+        duration, accepted = QInputDialog.getDouble(
+            self, f"Duración del {label}", "Duración en segundos:",
+            4.0, 0.1, 600.0, 1,
+        )
+        if not accepted:
+            return
+        asset = TimelineAsset(
+            asset_id=str(uuid4()),
+            path="",
+            media_type="text",
+            duration_seconds=duration,
+            text_content=content,
+            font_size=44 if is_subtitle else 68,
+            font_color="#FFFFFF",
+            outline_color="#000000",
+            outline_width=3.0,
+            background_color="#000000" if is_subtitle else "",
+            alignment="center",
+        )
+        try:
+            self._editor.add_asset(asset)
+            tracks = sorted(
+                (track for track in self._editor.document.tracks if track.kind == track_kind),
+                key=lambda item: item.order,
+            )
+            track = tracks[0] if tracks else self._add_track(track_kind)
+            clip = self._editor.insert_clip(
+                track.track_id, asset.asset_id, self._playhead_seconds,
+                0.0, duration,
+                label=f"{'Subtítulo' if is_subtitle else 'Título'}: {' '.join(content.split())[:28]}",
+                position_y=(self._editor.document.height * 0.34 if is_subtitle else -self._editor.document.height * 0.16),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo añadir el texto: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
+        self._selected_clip_id = clip.clip_id
+        self._selected_asset_id = asset.asset_id
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"{'Subtítulo' if is_subtitle else 'Título'} añadido a la línea de tiempo.",
+            3500,
+        )
+
+    def _edit_selected_text_clip(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        asset = next(
+            (item for item in self._editor.document.assets if item.asset_id == clip.asset_id),
+            None,
+        )
+        if asset is None or asset.media_type != "text":
+            return
+        content, accepted = QInputDialog.getMultiLineText(
+            self, "Editar texto", "Contenido del clip:", asset.text_content,
+        )
+        if not accepted or not content.strip():
+            return
+        try:
+            self._editor.update_text_asset(asset.asset_id, text_content=content)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo actualizar el texto: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Texto actualizado.", 3000)
 
     def _find_clip(self, clip_id: str) -> tuple[TimelineTrack, TimelineClip] | tuple[None, None]:
         for track in self._editor.document.tracks:
@@ -2192,7 +2308,9 @@ class RilumaEditorWindow(QMainWindow):
             self._show_asset_preview(asset)
             if self.player is not None and asset.media_type != "image":
                 self.player.setPosition(int(clip.source_start * 1000))
-            self.preview_note.setText(Path(asset.path).name)
+            self.preview_note.setText(
+            "Texto editable" if asset.media_type == "text" else Path(asset.path).name
+        )
         self._refresh_timeline()
 
     def _refresh_transform_inspector(self) -> None:
@@ -2721,6 +2839,15 @@ class RilumaEditorWindow(QMainWindow):
         self.redo_button.setEnabled(self._editor.can_redo)
         self.split_button.setEnabled(self._selected_clip() is not None)
         self.remove_button.setEnabled(self._selected_clip() is not None)
+        selected_clip = self._selected_clip()
+        selected_asset = (
+            next((item for item in self._editor.document.assets if item.asset_id == selected_clip.asset_id), None)
+            if selected_clip is not None else None
+        )
+        if hasattr(self, "edit_text_button"):
+            self.edit_text_button.setEnabled(
+                selected_asset is not None and selected_asset.media_type == "text"
+            )
         duration = self._editor.document.duration
         self.time_label.setText(f"{self._format_time(self._playhead_seconds)}  /  {self._format_time(duration)}")
         self.project_label.setText(self._editor.document.name)
