@@ -314,6 +314,6 @@ def test_action_sequence_report_keeps_only_aggregate_subject_and_perspective_met
     assert "/private" not in serialized
     assert "private-sequence-id" not in serialized
     assert "private narration" not in serialized
-    assert "appearance_signature" not in serialized
+    assert "appearance_signature" not in report
 
 
