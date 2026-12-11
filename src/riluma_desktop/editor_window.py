@@ -344,6 +344,7 @@ class RilumaEditorWindow(QMainWindow):
         self.save_button.clicked.connect(self._save_project)
         top_layout.addWidget(self.save_button)
 
+        self.undo_button = QPushButton("↶  Deshacer")
         self.undo_button.clicked.connect(self._undo)
         top_layout.addWidget(self.undo_button)
         self.redo_button = QPushButton("↷  Rehacer")
