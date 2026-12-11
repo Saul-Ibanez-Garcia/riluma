@@ -8,24 +8,26 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF,
+    QTransform,
 )
 from PySide6.QtWidgets import (
-    QFrame, QFileDialog, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QDoubleSpinBox, QFormLayout, QProgressDialog, QSlider, QSplitter,
-    QStackedWidget, QToolButton, QVBoxLayout, QWidget, QComboBox,
+    QFrame, QFileDialog, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QMessageBox, QPushButton, QScrollArea, QDoubleSpinBox, QFormLayout,
+    QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget, QComboBox,
 )
 
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from PySide6.QtMultimediaWidgets import QVideoWidget
+    from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 except ImportError:  # La instalación mínima todavía puede abrir el editor.
     QAudioOutput = None
     QMediaPlayer = None
-    QVideoWidget = None
+    QGraphicsVideoItem = None
 
 from media_runtime import probe_media
 from project_service import ProjectService
@@ -262,6 +264,12 @@ class TimelineCanvas(QWidget):
         )
         self.clip_selected.emit(clip.clip_id)
         self.update()
+        self.transform_preview_changed.emit(
+            self._clip_id,
+            self._values["position_x"], self._values["position_y"],
+            self._values["scale_x"], self._values["scale_y"],
+            self._values["rotation_degrees"],
+        )
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -305,9 +313,35 @@ class TimelineCanvas(QWidget):
             self.setCursor(Qt.CursorShape.OpenHandCursor)
 
 
+class FittedGraphicsView(QGraphicsView):
+    """Vista gráfica que mantiene el lienzo del proyecto dentro del monitor."""
+
+    def __init__(self, scene: QGraphicsScene, parent: QWidget | None = None) -> None:
+        super().__init__(scene, parent)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setViewportMargins(30, 30, 30, 30)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.setBackgroundBrush(QColor("#15191c"))
+        self.setCacheMode(QGraphicsView.CacheModeFlag.CacheBackground)
+
+    def fit_scene(self) -> None:
+        scene_rect = self.scene().sceneRect()
+        if scene_rect.width() > 0 and scene_rect.height() > 0:
+            self.fitInView(scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self.fit_scene()
+
+
 class TransformHandlesOverlay(QWidget):
     """Controles de movimiento, escala y rotación superpuestos al monitor."""
 
+    transform_preview_changed = Signal(str, float, float, float, float, float)
     transform_committed = Signal(str, float, float, float, float, float)
 
     HANDLE_RADIUS = 9.0
@@ -334,6 +368,11 @@ class TransformHandlesOverlay(QWidget):
             "y el control superior para rotar."
         )
         self.hide()
+
+    @staticmethod
+    @property
+    def is_dragging(self) -> bool:
+        return bool(self._drag_mode)
 
     @staticmethod
     def _default_values() -> dict[str, float]:
@@ -955,23 +994,36 @@ class RilumaEditorWindow(QMainWindow):
         self.preview_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview_placeholder.setWordWrap(True)
         self.preview_stack.addWidget(self.preview_placeholder)
-        self.image_preview = QLabel()
-        self.image_preview.setObjectName("viewer")
-        self.image_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_preview.setScaledContents(False)
-        self.preview_stack.addWidget(self.image_preview)
-        self.video_widget = None
+        self.monitor_scene = QGraphicsScene(self)
+        self.monitor_scene.setBackgroundBrush(QColor("#15191c"))
+        self.image_item = QGraphicsPixmapItem()
+        self.image_item.setZValue(1)
+        self.image_item.setVisible(False)
+        self.monitor_scene.addItem(self.image_item)
+        self.video_item = None
+        if QGraphicsVideoItem is not None:
+            self.video_item = QGraphicsVideoItem()
+            self.video_item.setZValue(0)
+            self.video_item.setVisible(False)
+            self.monitor_scene.addItem(self.video_item)
+            self.video_item.nativeSizeChanged.connect(
+                self._on_monitor_native_size_changed
+            )
+
+        self.video_widget = FittedGraphicsView(self.monitor_scene)
+        self.video_widget.setStyleSheet(
+            "QGraphicsView { background:#15191c; border:0; }"
+        )
+        self.image_preview = self.video_widget
+        self.preview_stack.addWidget(self.video_widget)
         self.player = None
         self.audio_output = None
-        if QMediaPlayer is not None and QAudioOutput is not None and QVideoWidget is not None:
+        if QMediaPlayer is not None and QAudioOutput is not None and self.video_item is not None:
             try:
-                self.video_widget = QVideoWidget()
-                self.video_widget.setStyleSheet("background:#15191c; border:0;")
-                self.preview_stack.addWidget(self.video_widget)
                 self.player = QMediaPlayer(self)
                 self.audio_output = QAudioOutput(self)
                 self.player.setAudioOutput(self.audio_output)
-                self.player.setVideoOutput(self.video_widget)
+                self.player.setVideoOutput(self.video_item)
                 self.player.positionChanged.connect(self._on_player_position)
                 self.player.mediaStatusChanged.connect(self._on_media_status)
                 self.player.errorOccurred.connect(self._on_player_error)
@@ -981,14 +1033,18 @@ class RilumaEditorWindow(QMainWindow):
                 self.preview_placeholder.setText(
                     f"No se pudo inicializar la reproducción multimedia: {exc}"
                 )
-        else:
+        elif self.video_item is None:
             self.preview_placeholder.setText(
                 "La reproducción requiere instalar PySide6-Addons.\n"
-                "Los clips y la línea de tiempo siguen disponibles."
+                "Las imágenes y la línea de tiempo siguen disponibles."
             )
+        viewer_layout.addWidget(self.preview_stack, 1)
         viewer_layout.addWidget(self.preview_stack, 1)
         self.transform_overlay = TransformHandlesOverlay(self.preview_stack)
         self.transform_overlay.setGeometry(self.preview_stack.rect())
+        self.transform_overlay.transform_preview_changed.connect(
+            self._preview_monitor_transform
+        )
         self.transform_overlay.transform_committed.connect(
             self._apply_monitor_transform
         )
