@@ -150,9 +150,9 @@ class TimelineCanvas(QWidget):
             QStandardPaths.StandardLocation.CacheLocation
         )
         self._preview_cache_directory = (
-            Path(cache_root) / "timeline-media"
+            Path(cache_root)
             if cache_root
-            else Path.home() / ".cache" / "riluma" / "timeline-media"
+            else Path.home() / ".cache" / "riluma"
         )
         self.setMouseTracking(True)
         self.setMinimumHeight(self.RULER_HEIGHT + 2 * self.TRACK_HEIGHT)
