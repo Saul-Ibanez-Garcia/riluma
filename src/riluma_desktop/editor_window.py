@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF,
 )
@@ -302,6 +302,298 @@ class TimelineCanvas(QWidget):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
         else:
             self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+
+class TransformHandlesOverlay(QWidget):
+    """Controles de movimiento, escala y rotación superpuestos al monitor."""
+
+    transform_committed = Signal(str, float, float, float, float, float)
+
+    HANDLE_RADIUS = 9.0
+    ROTATION_OFFSET = 28.0
+    CANVAS_MARGIN = 22.0
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._clip_id = ""
+        self._canvas_width = 1920.0
+        self._canvas_height = 1080.0
+        self._values = self._default_values()
+        self._drag_mode = ""
+        self._drag_origin = QPointF()
+        self._drag_start = self._default_values()
+        self._rotation_start_angle = 0.0
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.hide()
+
+    @staticmethod
+    def _default_values() -> dict[str, float]:
+        return {
+            "position_x": 0.0,
+            "position_y": 0.0,
+            "scale_x": 1.0,
+            "scale_y": 1.0,
+            "rotation_degrees": 0.0,
+        }
+
+    def set_state(
+        self,
+        clip_id: str,
+        transform,
+        canvas_width: float,
+        canvas_height: float,
+        *,
+        enabled: bool,
+    ) -> None:
+        self._clip_id = str(clip_id or "")
+        self._canvas_width = max(1.0, float(canvas_width))
+        self._canvas_height = max(1.0, float(canvas_height))
+        if transform is not None:
+            self._values = {
+                name: float(getattr(transform, name))
+                for name in self._default_values()
+            }
+        self._drag_mode = ""
+        active = bool(enabled and self._clip_id and transform is not None)
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            not active,
+        )
+        self.setVisible(active)
+        self.update()
+
+    def _content_rect(self) -> QRectF:
+        available = self.rect().adjusted(
+            self.CANVAS_MARGIN, self.CANVAS_MARGIN,
+            -self.CANVAS_MARGIN, -self.CANVAS_MARGIN,
+        )
+        if available.width() <= 1 or available.height() <= 1:
+            return QRectF()
+        canvas_ratio = self._canvas_width / self._canvas_height
+        available_ratio = available.width() / available.height()
+        if available_ratio > canvas_ratio:
+            width = available.height() * canvas_ratio
+            return QRectF(
+                available.center().x() - width / 2.0,
+                available.top(), width, available.height(),
+            )
+        height = available.width() / canvas_ratio
+        return QRectF(
+            available.left(),
+            available.center().y() - height / 2.0,
+            available.width(), height,
+        )
+
+    def _center_point(self) -> QPointF:
+        content = self._content_rect()
+        return QPointF(
+            content.center().x()
+            + self._values["position_x"] * content.width() / self._canvas_width,
+            content.center().y()
+            + self._values["position_y"] * content.height() / self._canvas_height,
+        )
+
+    def _corners(self) -> list[QPointF]:
+        content = self._content_rect()
+        center = self._center_point()
+        half_width = content.width() * self._values["scale_x"] / 2.0
+        half_height = content.height() * self._values["scale_y"] / 2.0
+        angle = math.radians(self._values["rotation_degrees"])
+        cosine, sine = math.cos(angle), math.sin(angle)
+        corners = []
+        for local_x, local_y in (
+            (-half_width, -half_height),
+            (half_width, -half_height),
+            (half_width, half_height),
+            (-half_width, half_height),
+        ):
+            corners.append(QPointF(
+                center.x() + local_x * cosine - local_y * sine,
+                center.y() + local_x * sine + local_y * cosine,
+            ))
+        return corners
+
+    def _rotation_handle(self, corners: list[QPointF] | None = None) -> QPointF:
+        corners = corners or self._corners()
+        center = self._center_point()
+        top_mid = QPointF(
+            (corners[0].x() + corners[1].x()) / 2.0,
+            (corners[0].y() + corners[1].y()) / 2.0,
+        )
+        direction = QPointF(
+            top_mid.x() - center.x(),
+            top_mid.y() - center.y(),
+        )
+        length = math.hypot(direction.x(), direction.y()) or 1.0
+        return QPointF(
+            top_mid.x() + direction.x() / length * self.ROTATION_OFFSET,
+            top_mid.y() + direction.y() / length * self.ROTATION_OFFSET,
+        )
+
+    def _hit_test(self, point: QPointF) -> str:
+        corners = self._corners()
+        rotation_handle = self._rotation_handle(corners)
+        if math.hypot(
+            point.x() - rotation_handle.x(),
+            point.y() - rotation_handle.y(),
+        ) <= self.HANDLE_RADIUS + 5:
+            return "rotate"
+        for index, corner in enumerate(corners):
+            if math.hypot(
+                point.x() - corner.x(),
+                point.y() - corner.y(),
+            ) <= self.HANDLE_RADIUS + 5:
+                return f"scale_{index}"
+        if QPolygonF(corners).containsPoint(
+            point, Qt.FillRule.OddEvenFill,
+        ):
+            return "move"
+        return ""
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() != Qt.MouseButton.LeftButton or not self._clip_id:
+            event.ignore()
+            return
+        point = event.position()
+        mode = self._hit_test(point)
+        if not mode:
+            event.ignore()
+            return
+        self._drag_mode = mode
+        self._drag_origin = QPointF(point)
+        self._drag_start = dict(self._values)
+        if mode == "rotate":
+            center = self._center_point()
+            self._rotation_start_angle = math.atan2(
+                point.y() - center.y(), point.x() - center.x(),
+            )
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif mode == "move":
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        point = event.position()
+        if not self._drag_mode:
+            mode = self._hit_test(point) if self._clip_id else ""
+            cursor = {
+                "move": Qt.CursorShape.OpenHandCursor,
+                "rotate": Qt.CursorShape.CrossCursor,
+                "scale_0": Qt.CursorShape.SizeFDiagCursor,
+                "scale_1": Qt.CursorShape.SizeBDiagCursor,
+                "scale_2": Qt.CursorShape.SizeFDiagCursor,
+                "scale_3": Qt.CursorShape.SizeBDiagCursor,
+            }.get(mode, Qt.CursorShape.ArrowCursor)
+            self.setCursor(cursor)
+            event.ignore()
+            return
+
+        delta_x = point.x() - self._drag_origin.x()
+        delta_y = point.y() - self._drag_origin.y()
+        content = self._content_rect()
+        if not content.width() or not content.height():
+            return
+        if self._drag_mode == "move":
+            self._values["position_x"] = (
+                self._drag_start["position_x"]
+                + delta_x * self._canvas_width / content.width()
+            )
+            self._values["position_y"] = (
+                self._drag_start["position_y"]
+                + delta_y * self._canvas_height / content.height()
+            )
+        elif self._drag_mode == "rotate":
+            center = self._center_point()
+            current_angle = math.atan2(
+                point.y() - center.y(), point.x() - center.x(),
+            )
+            rotation_delta = math.degrees(
+                current_angle - self._rotation_start_angle,
+            )
+            self._values["rotation_degrees"] = (
+                self._drag_start["rotation_degrees"] + rotation_delta
+            )
+        else:
+            center = self._center_point()
+            angle = math.radians(self._drag_start["rotation_degrees"])
+            cosine, sine = math.cos(angle), math.sin(angle)
+            offset_x = point.x() - center.x()
+            offset_y = point.y() - center.y()
+            local_x = offset_x * cosine + offset_y * sine
+            local_y = -offset_x * sine + offset_y * cosine
+            self._values["scale_x"] = min(
+                10.0, max(0.01, abs(local_x) / (content.width() / 2.0)),
+            )
+            self._values["scale_y"] = min(
+                10.0, max(0.01, abs(local_y) / (content.height() / 2.0)),
+            )
+        self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() != Qt.MouseButton.LeftButton or not self._drag_mode:
+            event.ignore()
+            return
+        clip_id = self._clip_id
+        values = dict(self._values)
+        changed = any(
+            not math.isclose(
+                values[name], self._drag_start[name],
+                rel_tol=1e-9, abs_tol=1e-6,
+            )
+            for name in self._default_values()
+        )
+        self._drag_mode = ""
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.update()
+        if changed:
+            self.transform_committed.emit(
+                clip_id,
+                values["position_x"], values["position_y"],
+                values["scale_x"], values["scale_y"],
+                values["rotation_degrees"],
+            )
+        event.accept()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
+        if not self._clip_id:
+            return
+        corners = self._corners()
+        rotation_handle = self._rotation_handle(corners)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor("#16c2cc"), 2, Qt.PenStyle.SolidLine))
+        painter.drawPolygon(QPolygonF(corners))
+        painter.drawLine(
+            QPointF(
+                (corners[0].x() + corners[1].x()) / 2.0,
+                (corners[0].y() + corners[1].y()) / 2.0,
+            ),
+            rotation_handle,
+        )
+        for corner in corners:
+            rectangle = QRectF(
+                corner.x() - self.HANDLE_RADIUS / 2.0,
+                corner.y() - self.HANDLE_RADIUS / 2.0,
+                self.HANDLE_RADIUS, self.HANDLE_RADIUS,
+            )
+            painter.setBrush(QColor("#ffffff"))
+            painter.setPen(QPen(QColor("#079ca8"), 2))
+            painter.drawRoundedRect(rectangle, 2, 2)
+        painter.setBrush(QColor("#ffffff"))
+        painter.setPen(QPen(QColor("#079ca8"), 2))
+        painter.drawEllipse(rotation_handle, 6, 6)
+        painter.setBrush(QColor("#16c2cc"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(self._center_point(), 3, 3)
+        painter.end()
 
 
 class RilumaEditorWindow(QMainWindow):
