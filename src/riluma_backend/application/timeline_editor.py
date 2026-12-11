@@ -336,6 +336,23 @@ class TimelineEditor:
         self._replace_clip(track, updated_clip)
         return updated_clip
 
+    def reset_clip_transform(self, clip_id: str) -> TimelineClip:
+        """Restablece la transformación base y elimina la animación del clip."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        updated = replace(
+            clip,
+            position_x=0.0,
+            position_y=0.0,
+            scale_x=1.0,
+            scale_y=1.0,
+            rotation_degrees=0.0,
+            opacity=1.0,
+            keyframes=(),
+        )
+        self._replace_clip(track, updated)
+        return updated
+
     def remove_clip(self, clip_id: str) -> None:
         track, _clip = self._find_clip(clip_id)
         self._require_unlocked(track)
