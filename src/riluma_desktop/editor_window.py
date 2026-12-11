@@ -2977,6 +2977,14 @@ class RilumaEditorWindow(QMainWindow):
         self._last_autosave_signature = ""
         self._refresh_timeline()
         self._saved_session_signature = self._session_signature()
+        QTimer.singleShot(
+            0,
+            lambda: setattr(
+                self,
+                "_saved_session_signature",
+                self._session_signature(),
+            ),
+        )
         self.statusBar().showMessage(f"Proyecto abierto: {self._project_path.name}", 5000)
 
     def _save_project(self) -> None:
