@@ -158,3 +158,28 @@ def test_reset_transform_removes_animation_too(qapp):
         assert clip.position_x == 0.0
     finally:
         window.close()
+
+
+
+def test_inspector_selects_easing_for_current_keyframe(qapp):
+    window = build_window_with_selected_clip()
+    try:
+        window._add_current_keyframe()
+        window._playhead_seconds = 4.0
+        window._refresh_transform_inspector()
+        window.position_x_spin.setValue(120.0)
+        window._apply_clip_transform()
+
+        window._playhead_seconds = 0.0
+        window._refresh_transform_inspector()
+        assert window.keyframe_interpolation_combo.isEnabled()
+
+        index = window.keyframe_interpolation_combo.findData("ease_in_out")
+        window.keyframe_interpolation_combo.setCurrentIndex(index)
+
+        clip = window._selected_clip()
+        assert clip is not None
+        assert clip.keyframes[0].interpolation == "ease_in_out"
+        assert clip.transform_at(1.0).position_x == pytest.approx(15.0)
+    finally:
+        window.close()
