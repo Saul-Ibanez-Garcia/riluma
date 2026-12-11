@@ -173,6 +173,85 @@ def test_semantic_scene_plan_propagates_clip_selected_vertical_focus(tmp_path: P
     plan = result[0]
     assert plan[0]["semantic_focus"] == {"x": 1.0, "y": 0.5, "source": "clip_region"}
 
+def test_semantic_scene_plan_marks_best_weak_match_as_reviewable_draft(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "weak_match.mp4"
+    candidates = [{
+        "path": source, "duration": 6.0, "source_duration": 6.0,
+        "source_offset": 0.0, "trim_end": 6.0, "score": 1.0, "profile": {},
+        "scene_candidates": [{
+            "offset": 2.0, "scores": [0.18], "visual_quality": 1.0,
+        }],
+    }]
+    logs: list[str] = []
+
+    result = planner._semantic_scene_plan(
+        candidates, [{"start": 0.0, "end": 4.0, "text": "un tema distinto"}],
+        target_duration=4.0, requested_transition=False, fps=30, log=logs.append,
+    )
+
+    assert result is not None
+    plan = result[0]
+    assert len(plan) == 1
+    assert plan[0]["semantic_match_score"] == pytest.approx(0.18)
+    assert plan[0]["semantic_match_status"] == "no_sufficient_candidate"
+    assert plan[0]["semantic_match_sufficient"] is False
+    assert plan[0]["semantic_review_recommended"] is True
+    assert plan[0]["semantic_best_available_score"] == pytest.approx(0.18)
+    assert "_repair_alternatives" not in plan[0]
+    assert any("ninguna toma supera el umbral" in message for message in logs)
+
+
+def test_semantic_scene_plan_prefers_sufficient_match_over_visually_better_weak_match(tmp_path: Path) -> None:
+    weak = tmp_path / "weak_visual_but_weak_match.mp4"
+    sufficient = tmp_path / "sufficient_match.mp4"
+    common = {
+        "duration": 6.0, "source_duration": 6.0, "source_offset": 0.0,
+        "trim_end": 6.0, "score": 0.9, "profile": {},
+    }
+    candidates = [
+        {**common, "path": weak, "scene_candidates": [{
+            "offset": 2.0, "scores": [0.21], "visual_quality": 1.0,
+        }]},
+        {**common, "path": sufficient, "scene_candidates": [{
+            "offset": 2.0, "scores": [0.32], "visual_quality": 0.10,
+        }]},
+    ]
+
+    result = planner._semantic_scene_plan(
+        candidates, [{"start": 0.0, "end": 4.0, "text": "producto en uso"}],
+        target_duration=4.0, requested_transition=False, fps=30,
+        log=lambda _message: None,
+    )
+
+    assert result is not None
+    selected = result[0][0]
+    assert selected["path"] == sufficient
+    assert selected["semantic_match_sufficient"] is True
+    assert selected["semantic_match_status"] == "matched"
+    assert selected["semantic_match_score"] >= 0.25
+
+
+def test_semantic_scene_plan_uses_configured_similarity_threshold(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RILUMA_CLIP_MIN_SIMILARITY", "0.40")
+    source = tmp_path / "borderline_match.mp4"
+    candidates = [{
+        "path": source, "duration": 6.0, "source_duration": 6.0,
+        "source_offset": 0.0, "trim_end": 6.0, "score": 0.9, "profile": {},
+        "scene_candidates": [{
+            "offset": 2.0, "scores": [0.35], "visual_quality": 0.9,
+        }],
+    }]
+    result = planner._semantic_scene_plan(
+        candidates, [{"start": 0.0, "end": 4.0, "text": "narración"}],
+        target_duration=4.0, requested_transition=False, fps=30,
+        log=lambda _message: None,
+    )
+
+    assert result is not None
+    assert result[0][0]["semantic_match_sufficient"] is False
+    assert result[0][0]["semantic_match_threshold"] == pytest.approx(0.40)
+
+
 def test_semantic_scene_plan_falls_back_when_only_repeated_same_moment_is_available(tmp_path: Path) -> None:
     source = tmp_path / "short_source.mp4"
     candidates = [{
