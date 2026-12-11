@@ -3,6 +3,8 @@
 """Espacio de edición multipista de Riluma inspirado en editores de vídeo de escritorio."""
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from pathlib import Path
 import tempfile
@@ -21,7 +23,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPushButton, QScrollArea, QDoubleSpinBox, QFormLayout,
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
-    QVBoxLayout, QWidget, QComboBox,
+    QVBoxLayout, QWidget, QComboBox, QInputDialog, QMenu,
 )
 
 try:
@@ -34,10 +36,11 @@ except ImportError:  # La instalación mínima todavía puede abrir el editor.
 
 from media_runtime import probe_media
 from project_service import ProjectService
+from project_recovery import ProjectRecoveryService
 from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
 )
 from .preview_worker import TimelinePreviewWorker
 from .timeline_media_previews import (
@@ -122,6 +125,9 @@ class TimelineCanvas(QWidget):
     playhead_changed = Signal(float)
     clip_move_requested = Signal(str, float, str)
     clip_trim_requested = Signal(str, float, float)
+    marker_selected = Signal(str)
+    marker_rename_requested = Signal(str, str)
+    marker_delete_requested = Signal(str)
 
     RULER_HEIGHT = 34
     TRACK_HEIGHT = 58
@@ -142,6 +148,7 @@ class TimelineCanvas(QWidget):
         self._snap_enabled = True
         self._snap_tolerance_pixels = 9.0
         self._snap_guide_seconds: float | None = None
+        self._selected_marker_id = ""
         self._assets_by_id: dict[str, TimelineAsset] = {}
         self._asset_preview_fingerprints: dict[str, str] = {}
         self._asset_preview_pixmaps: dict[str, tuple[str, QPixmap, QPixmap]] = {}
@@ -160,6 +167,10 @@ class TimelineCanvas(QWidget):
     @property
     def pixels_per_second(self) -> float:
         return self._pixels_per_second
+
+    def set_selected_marker(self, marker_id: str) -> None:
+        self._selected_marker_id = str(marker_id or "")
+        self.update()
 
     def set_snap_enabled(self, enabled: bool) -> None:
         """Activa o desactiva el ajuste magnético de clips y recortes."""
@@ -515,6 +526,26 @@ class TimelineCanvas(QWidget):
                             QPointF(marker_x - 5, marker_y),
                         ]))
 
+        for marker in self._document.markers:
+            marker_x = self.LABEL_WIDTH + marker.time_seconds * self._pixels_per_second
+            selected = marker.marker_id == self._selected_marker_id
+            marker_color = QColor("#d97706" if selected else "#b7791f")
+            painter.setPen(QPen(marker_color, 2 if selected else 1))
+            painter.setBrush(marker_color)
+            painter.drawPolygon(QPolygonF([
+                QPointF(marker_x - 5, 4),
+                QPointF(marker_x + 5, 4),
+                QPointF(marker_x, 14),
+            ]))
+            painter.drawLine(
+                int(marker_x), 14, int(marker_x), self.RULER_HEIGHT - 2,
+            )
+            painter.setPen(QColor("#7b4b10" if selected else "#8d6b3f"))
+            painter.drawText(
+                int(marker_x + 7), 29,
+                marker.label[:16],
+            )
+
         if self._drag_clip is not None:
             original = self._clip_rects.get(self._drag_clip.clip_id)
             if original is not None:
@@ -565,7 +596,28 @@ class TimelineCanvas(QWidget):
             return
         point = event.position().toPoint()
         if point.y() <= self.RULER_HEIGHT and point.x() >= self.LABEL_WIDTH:
-            seconds = max(0.0, (point.x() - self.LABEL_WIDTH) / self._pixels_per_second)
+            marker = min(
+                self._document.markers,
+                key=lambda item: abs(
+                    self.LABEL_WIDTH
+                    + item.time_seconds * self._pixels_per_second
+                    - point.x()
+                ),
+                default=None,
+            )
+            if marker is not None and abs(
+                self.LABEL_WIDTH
+                + marker.time_seconds * self._pixels_per_second
+                - point.x()
+            ) <= 9.0:
+                self.marker_selected.emit(marker.marker_id)
+                seconds = marker.time_seconds
+            else:
+                self.marker_selected.emit("")
+                seconds = max(
+                    0.0,
+                    (point.x() - self.LABEL_WIDTH) / self._pixels_per_second,
+                )
             self.playhead_changed.emit(seconds)
             event.accept()
             return
@@ -621,6 +673,42 @@ class TimelineCanvas(QWidget):
             source_end = max(clip.source_start + 0.05, clip.source_end + delta * clip.playback_rate)
             self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
         self.update()
+        event.accept()
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
+        point = event.pos()
+        if point.y() > self.RULER_HEIGHT or point.x() < self.LABEL_WIDTH:
+            return
+        marker = min(
+            self._document.markers,
+            key=lambda item: abs(
+                self.LABEL_WIDTH
+                + item.time_seconds * self._pixels_per_second
+                - point.x()
+            ),
+            default=None,
+        )
+        if marker is None:
+            return
+        marker_x = self.LABEL_WIDTH + marker.time_seconds * self._pixels_per_second
+        if abs(marker_x - point.x()) > 9.0:
+            return
+
+        menu = QMenu(self)
+        rename_action = menu.addAction("Renombrar marcador…")
+        delete_action = menu.addAction("Eliminar marcador")
+        chosen = menu.exec(event.globalPos())
+        if chosen == rename_action:
+            label, accepted = QInputDialog.getText(
+                self,
+                "Renombrar marcador",
+                "Nombre del marcador:",
+                text=marker.label,
+            )
+            if accepted:
+                self.marker_rename_requested.emit(marker.marker_id, label)
+        elif chosen == delete_action:
+            self.marker_delete_requested.emit(marker.marker_id)
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -1037,11 +1125,36 @@ class RilumaEditorWindow(QMainWindow):
         self._live_compositor = None
         self._closing_after_render = False
         self._closing_after_preview = False
+        self._selected_marker_id = ""
+        recovery_root = (
+            Path(recovery_directory).expanduser()
+            if recovery_directory is not None
+            else Path(
+                QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.AppDataLocation
+                )
+                or (Path.home() / ".local" / "share" / "Riluma")
+            ) / "editor"
+        )
+        self._recovery_directory = recovery_root.resolve(strict=False)
+        self._autosave_path = self._recovery_directory / "session_autosave.json"
+        self._clean_marker_path = self._recovery_directory / "clean_exit.marker"
+        self._recovery_service = ProjectRecoveryService()
+        self._last_autosave_signature = ""
+        self._saved_document_signature = self._document_signature(self._editor.document)
+        if recovery_directory is None:
+            ProjectRecoveryService.migrate_legacy_state(self._recovery_directory)
+        ProjectRecoveryService.cleanup_stale_temporary_files(self._recovery_directory)
         self._image_playback_timer = QTimer(self)
         self._image_playback_timer.setInterval(33)
         self._image_playback_timer.timeout.connect(self._advance_image_frame)
         self._build_ui()
         self._refresh_timeline()
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(20_000)
+        self._autosave_timer.timeout.connect(self._autosave_project)
+        self._offer_session_recovery()
+        self._autosave_timer.start()
         self.statusBar().showMessage("Listo · importa vídeos, imágenes o audio para comenzar")
 
     @property
@@ -1454,6 +1567,14 @@ class RilumaEditorWindow(QMainWindow):
             "Ajustar bordes de clips al inicio, final y cabezal de reproducción"
         )
         toolbar.addWidget(self.snap_button)
+        self.add_marker_button = QPushButton("＋ Marcador")
+        self.add_marker_button.setToolTip("Añadir un marcador en la posición del cabezal")
+        self.add_marker_button.clicked.connect(self._add_timeline_marker)
+        toolbar.addWidget(self.add_marker_button)
+        self.delete_marker_button = QPushButton("Quitar marcador")
+        self.delete_marker_button.setEnabled(False)
+        self.delete_marker_button.clicked.connect(self._delete_selected_marker)
+        toolbar.addWidget(self.delete_marker_button)
         self.split_button = QPushButton("✂  Dividir")
         self.split_button.clicked.connect(self._split_selected_clip)
         toolbar.addWidget(self.split_button)
@@ -1483,6 +1604,9 @@ class RilumaEditorWindow(QMainWindow):
         self.timeline.playhead_changed.connect(self._seek_timeline)
         self.timeline.clip_move_requested.connect(self._move_clip)
         self.timeline.clip_trim_requested.connect(self._trim_clip)
+        self.timeline.marker_selected.connect(self._select_timeline_marker)
+        self.timeline.marker_rename_requested.connect(self._rename_timeline_marker)
+        self.timeline.marker_delete_requested.connect(self._delete_timeline_marker)
         self.timeline_scroll = QScrollArea()
         self.timeline_scroll.setWidgetResizable(False)
         self.timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
