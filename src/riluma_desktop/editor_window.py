@@ -1093,7 +1093,7 @@ class TransformHandlesOverlay(QWidget):
 class RilumaEditorWindow(QMainWindow):
     """Interfaz principal del editor: medios, monitor y línea de tiempo."""
 
-    def __init__(self) -> None:
+    def __init__(self, recovery_directory: str | Path | None = None) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} · Editor")
         self.resize(1540, 940)
@@ -1160,6 +1160,179 @@ class RilumaEditorWindow(QMainWindow):
     @property
     def timeline_document(self) -> TimelineDocument:
         return self._editor.document
+
+    @staticmethod
+    def _document_signature(document: TimelineDocument) -> str:
+        serialized = json.dumps(
+            document.to_payload(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+    def _project_state(self) -> dict:
+        document = self._editor.document
+        return {
+            "project_name": document.name,
+            "project_dir": (
+                str(self._project_path.parent)
+                if self._project_path is not None else ""
+            ),
+            "paths": {
+                "clips": [
+                    asset.path
+                    for asset in document.assets
+                    if asset.media_type in ("video", "image")
+                ],
+            },
+            "options": {},
+            "generation": {},
+            "clip_trims": {},
+            "timeline": document,
+            "editor_state": {
+                "playhead_seconds": self._playhead_seconds,
+                "selected_clip_id": self._selected_clip_id,
+                "selected_asset_id": self._selected_asset_id,
+                "selected_marker_id": self._selected_marker_id,
+                "zoom": int(self.zoom_slider.value()),
+                "horizontal_scroll": int(
+                    self.timeline_scroll.horizontalScrollBar().value()
+                ),
+                "vertical_scroll": int(
+                    self.timeline_scroll.verticalScrollBar().value()
+                ),
+            },
+        }
+
+    def _autosave_project(self, force: bool = False) -> None:
+        """Guarda un checkpoint completo sin bloquear la interfaz."""
+        document = self._editor.document
+        has_content = bool(
+            document.assets
+            or document.markers
+            or any(track.clips for track in document.tracks)
+        )
+        if not has_content and self._project_path is None:
+            return
+
+        try:
+            state = self._project_state()
+            base_dir = (
+                self._project_path.parent
+                if self._project_path is not None else None
+            )
+            payload = ProjectService.build_payload(
+                state,
+                base_dir=base_dir,
+                relative_paths=False,
+                autosave=True,
+            )
+            serialized = json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            signature = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+            if not force and signature == self._last_autosave_signature:
+                return
+            ProjectRecoveryService.write_autosave(self._autosave_path, payload)
+            self._last_autosave_signature = signature
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo crear el punto de recuperación: {exc}",
+                7000,
+            )
+
+    def _offer_session_recovery(self) -> None:
+        assessment = ProjectRecoveryService.inspect_recovery(
+            self._autosave_path,
+            self._clean_marker_path,
+        )
+        if not assessment.available:
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Recuperar sesión anterior",
+            "Se encontró una sesión de edición con cambios que no aparecen "
+            "en el último proyecto guardado. ¿Quieres restaurarla?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            try:
+                ProjectRecoveryService.mark_clean_exit(self._clean_marker_path)
+            except (OSError, RuntimeError):
+                pass
+            return
+
+        try:
+            loaded = self._project_service.load_document(
+                self._autosave_path,
+                valid_option_keys=set(),
+            )
+            document = TimelineDocument.from_payload(loaded.timeline)
+            self._editor = TimelineEditor(document)
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(
+                self,
+                "No se pudo recuperar la sesión",
+                f"El punto de recuperación no se pudo abrir: {exc}",
+            )
+            return
+
+        self._project_path = None
+        state = loaded.data.get("editor_state", {})
+        if not isinstance(state, dict):
+            state = {}
+        selected_clip_id = str(state.get("selected_clip_id", "") or "")
+        if self._find_clip(selected_clip_id)[1] is not None:
+            self._selected_clip_id = selected_clip_id
+        else:
+            self._selected_clip_id = ""
+        selected_asset_id = str(state.get("selected_asset_id", "") or "")
+        if any(asset.asset_id == selected_asset_id for asset in document.assets):
+            self._selected_asset_id = selected_asset_id
+        else:
+            self._selected_asset_id = ""
+        selected_marker_id = str(state.get("selected_marker_id", "") or "")
+        self._selected_marker_id = (
+            selected_marker_id
+            if any(marker.marker_id == selected_marker_id for marker in document.markers)
+            else ""
+        )
+        try:
+            requested_playhead = max(0.0, float(state.get("playhead_seconds", 0.0)))
+        except (TypeError, ValueError, OverflowError):
+            requested_playhead = 0.0
+        self._playhead_seconds = min(document.duration, requested_playhead)
+        try:
+            zoom = int(state.get("zoom", self.zoom_slider.value()))
+        except (TypeError, ValueError, OverflowError):
+            zoom = self.zoom_slider.value()
+        self.zoom_slider.setValue(max(10, min(120, zoom)))
+        horizontal = max(0, int(state.get("horizontal_scroll", 0) or 0))
+        vertical = max(0, int(state.get("vertical_scroll", 0) or 0))
+        self._saved_document_signature = ""
+        self._last_autosave_signature = ""
+        try:
+            self._clean_marker_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self._refresh_timeline()
+        QTimer.singleShot(
+            0,
+            lambda: (
+                self.timeline_scroll.horizontalScrollBar().setValue(horizontal),
+                self.timeline_scroll.verticalScrollBar().setValue(vertical),
+            ),
+        )
+        self.statusBar().showMessage(
+            "Sesión recuperada. Guarda el proyecto para conservar los cambios.",
+            7000,
+        )
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -2341,6 +2514,51 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._invalidate_timeline_preview()
         self._refresh_timeline()
+
+    def _add_timeline_marker(self) -> None:
+        try:
+            label = f"Marcador {len(self._editor.document.markers) + 1}"
+            marker = self._editor.add_marker(
+                self._playhead_seconds,
+                label,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo añadir el marcador: {exc}", 5000)
+            return
+        self._selected_marker_id = marker.marker_id
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"Marcador añadido en {self._format_time(marker.time_seconds)}",
+            3000,
+        )
+
+    def _select_timeline_marker(self, marker_id: str) -> None:
+        self._selected_marker_id = str(marker_id or "")
+        self.timeline.set_selected_marker(self._selected_marker_id)
+        self.delete_marker_button.setEnabled(bool(self._selected_marker_id))
+
+    def _rename_timeline_marker(self, marker_id: str, label: str) -> None:
+        try:
+            self._editor.update_marker(marker_id, label=label)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo renombrar el marcador: {exc}", 5000)
+            return
+        self._selected_marker_id = marker_id
+        self._refresh_timeline()
+
+    def _delete_timeline_marker(self, marker_id: str) -> None:
+        try:
+            self._editor.remove_marker(marker_id)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo eliminar el marcador: {exc}", 5000)
+            return
+        if self._selected_marker_id == marker_id:
+            self._selected_marker_id = ""
+        self._refresh_timeline()
+
+    def _delete_selected_marker(self) -> None:
+        if self._selected_marker_id:
+            self._delete_timeline_marker(self._selected_marker_id)
 
     def _move_clip(self, clip_id: str, timeline_start: float, target_track_id: str) -> None:
         try:
