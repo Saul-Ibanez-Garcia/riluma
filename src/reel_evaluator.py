@@ -464,6 +464,16 @@ def _safe_nonnegative_count(value: Any) -> int:
     return max(0, min(1_000_000, int(number)))
 
 
+def _safe_count_mapping(value: Any) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(key)[:64]: _safe_nonnegative_count(count)
+        for key, count in list(value.items())[:16]
+        if str(key).strip()
+    }
+
+
 def _action_continuity_assessment(settings: dict[str, Any]) -> dict[str, Any]:
     summary = settings.get("_riluma_action_continuity")
     if not isinstance(summary, dict):
@@ -473,17 +483,32 @@ def _action_continuity_assessment(settings: dict[str, Any]) -> dict[str, Any]:
         }
     integer_fields = (
         "transition_count", "measured_boundary_count", "matching_direction_count",
-        "direction_change_count", "not_measurable_count",
+        "direction_change_count", "not_measurable_count", "action_progression_count",
+        "review_recommended_count",
     )
     result = {name: _safe_nonnegative_count(summary.get(name, 0)) for name in integer_fields}
     coverage = _finite(summary.get("measurement_coverage_ratio"))
     matching_ratio = _finite(summary.get("matching_direction_ratio"))
     mean_score = _finite(summary.get("mean_continuity_score"))
+    progression_score = _finite(summary.get("mean_action_progression_score"))
     result.update({
         "status": str(summary.get("status", "not_available")),
         "measurement_coverage_ratio": max(0.0, min(1.0, coverage)) if coverage is not None else 0.0,
         "matching_direction_ratio": max(0.0, min(1.0, matching_ratio)) if matching_ratio is not None else None,
         "mean_continuity_score": max(0.0, min(1.0, mean_score)) if mean_score is not None else None,
+        "mean_action_progression_score": (
+            max(0.0, min(1.0, progression_score)) if progression_score is not None else None
+        ),
+        "action_progression_coverage_ratio": (
+            max(0.0, min(1.0, _finite(summary.get("action_progression_coverage_ratio"))))
+            if _finite(summary.get("action_progression_coverage_ratio")) is not None else 0.0
+        ),
+        "action_progression_counts": _safe_count_mapping(
+            summary.get("action_progression_counts")
+        ),
+        "visual_continuation_guidance_counts": _safe_count_mapping(
+            summary.get("visual_continuation_guidance_counts")
+        ),
         "interpretation": str(summary.get("interpretation", ""))[:400],
     })
     if result["status"] not in {"measured", "not_available"}:

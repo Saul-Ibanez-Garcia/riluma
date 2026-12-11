@@ -729,6 +729,32 @@ def _track_detections(
     selected_labels = [str(chosen[index].get("label", "objeto")) for index in valid_indices]
     label = max(set(selected_labels), key=selected_labels.count)
     valid_confidences = [raw_confidences[index] for index in valid_indices]
+    appearance_rows = [
+        chosen[index].get("appearance")
+        for index in valid_indices
+        if chosen[index] is not None
+        and isinstance(chosen[index].get("appearance"), (list, tuple))
+        and len(chosen[index].get("appearance")) == 16
+    ]
+    appearance_signature = []
+    if len(appearance_rows) >= 2:
+        try:
+            appearance_signature = [
+                round(sum(float(row[dimension]) for row in appearance_rows) / len(appearance_rows), 5)
+                for dimension in range(16)
+            ]
+            if not all(math.isfinite(value) and value >= 0.0 for value in appearance_signature):
+                appearance_signature = []
+        except (TypeError, ValueError, OverflowError):
+            appearance_signature = []
+    appearance_confidence = (
+        round(
+            (len(appearance_rows) / max(1, len(valid_indices)))
+            * (sum(valid_confidences) / max(1, len(valid_confidences))),
+            3,
+        )
+        if appearance_signature else 0.0
+    )
     selected_summary = next((item for item in ranked_tracks if item["track_id"] == selected_track_id), {})
     try:
         from intelligent_composition import compose_subject_keyframes
@@ -767,6 +793,8 @@ def _track_detections(
         "track_temporal_coverage": float(selected_summary.get("temporal_coverage", 0.0)),
         "track_mean_confidence": float(selected_summary.get("mean_confidence", 0.0)),
         "track_selection_reason": "semantic_focus_plus_temporal_persistence",
+        "appearance_signature": appearance_signature,
+        "appearance_confidence": appearance_confidence,
         "composition": composition,
         "action_story": action_story,
     }

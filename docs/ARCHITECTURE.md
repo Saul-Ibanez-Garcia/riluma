@@ -43,3 +43,18 @@ Algunos módulos de `src/` exponen fachadas que mantienen contratos internos ent
 5. FFmpeg produce el archivo final y las verificaciones comprueban su integridad.
 
 Los detalles exactos del flujo pueden variar por las opciones de generación y los modelos disponibles. Consulta las pruebas de cada servicio como referencia ejecutable.
+
+
+## Continuidad audiovisual guiada por acción
+
+El seguimiento local de sujetos produce perfiles temporales prudentes por toma: tipo de movimiento, dirección, confianza de la trayectoria y compatibilidad básica con los verbos de la narración. El Action & Story Director compara los perfiles de planos adyacentes y diferencia:
+
+- continuidad de la acción y de la dirección;
+- acción que empieza o se resuelve;
+- inversión de dirección;
+- cambio de sujeto;
+- falta de evidencia o posible contradicción entre tracking y narración.
+
+El Transition Engine usa esa comparación después de obtener las trayectorias YOLOS. Cuando una acción medida continúa o se resuelve, puede sustituir efectos muy llamativos por un corte limpio sin alterar la duración de solapamiento reservada por el planificador. Una inversión de dirección se conserva como posible decisión narrativa, moderando solo los efectos agresivos. Una discrepancia entre la acción detectada y la narración se marca para revisión humana y no reescribe el contenido.
+
+Las señales requieren confianza mínima y cobertura temporal suficiente. Si YOLOS, Torch, Transformers o FFmpeg no están disponibles, el planificador mantiene su selección y transiciones habituales. Los cambios son parte de la propuesta de montaje y siguen siendo editables; no se infiere identidad persistente de una persona entre archivos distintos.

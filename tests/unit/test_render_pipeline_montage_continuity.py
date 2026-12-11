@@ -15,9 +15,18 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
     )
     plan = [{"path": Path("clip.mp4"), "take": 5.0, "score": 0.8}]
     transitions = [
-        {"action_continuity": "matching_direction", "action_continuity_score": 0.82},
-        {"action_continuity": "direction_change", "action_continuity_score": 0.22,
-         "private_path": "/private/source.mp4"},
+        {
+            "action_continuity": "matching_direction", "action_continuity_score": 0.82,
+            "action_progression": "action_continues", "action_progression_score": 0.86,
+            "visual_continuation": "carry_motion_direction",
+        },
+        {
+            "action_continuity": "direction_change", "action_continuity_score": 0.22,
+            "action_progression": "direction_reversal", "action_progression_score": 0.28,
+            "visual_continuation": "clean_cut_for_direction_change",
+            "action_review_recommended": True,
+            "private_path": "/private/source.mp4",
+        },
         {"action_continuity": "not_measurable", "action_continuity_score": None},
     ]
     monkeypatch.setattr(render_pipeline_montage, "plan_unique_montage", lambda *_a, **_k: (plan, 0.0, 5.0, 0.0))
@@ -34,6 +43,10 @@ def test_prepare_montage_persists_sanitized_action_continuity_summary(monkeypatc
     assert summary["status"] == "measured"
     assert summary["measured_boundary_count"] == 2
     assert summary["direction_change_count"] == 1
+    assert summary["action_progression_count"] == 2
+    assert summary["action_progression_counts"]["action_continues"] == 1
+    assert summary["visual_continuation_guidance_counts"]["carry_motion_direction"] == 1
+    assert summary["review_recommended_count"] == 1
     assert "/private/source.mp4" not in str(summary)
 
 

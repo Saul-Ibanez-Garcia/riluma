@@ -162,7 +162,13 @@ def test_evaluation_without_ffmpeg_is_non_destructive_and_private(tmp_path: Path
             "direction_change_count": 1, "not_measurable_count": 1,
             "measurement_coverage_ratio": 2 / 3,
             "matching_direction_ratio": 0.5, "mean_continuity_score": 0.52,
-            "interpretation": "Direcciones medidas con tracking.",
+            "action_progression_count": 2,
+            "action_progression_coverage_ratio": 2 / 3,
+            "action_progression_counts": {"action_continues": 1, "direction_reversal": 1},
+            "mean_action_progression_score": 0.57,
+            "visual_continuation_guidance_counts": {"carry_motion_direction": 1, "clean_cut_for_direction_change": 1},
+            "review_recommended_count": 1,
+            "interpretation": "Direcciones y progresión medidas con tracking.",
             "private_path": str(tmp_path / "private-source.mp4"),
         },
     }, 8.0, None)
@@ -173,6 +179,10 @@ def test_evaluation_without_ffmpeg_is_non_destructive_and_private(tmp_path: Path
     assert result["narrative"]["semantic_match_threshold"] == pytest.approx(0.25)
     assert result["action_continuity"]["status"] == "measured"
     assert result["action_continuity"]["direction_change_count"] == 1
+    assert result["action_continuity"]["action_progression_count"] == 2
+    assert result["action_continuity"]["action_progression_coverage_ratio"] == pytest.approx(2 / 3)
+    assert result["action_continuity"]["action_progression_counts"]["action_continues"] == 1
+    assert result["action_continuity"]["review_recommended_count"] == 1
     serialized = json.dumps(result, ensure_ascii=False)
     assert str(tmp_path) not in serialized
     assert "secreto" not in serialized
