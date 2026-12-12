@@ -23,6 +23,7 @@ El portapapeles es interno a la sesión y no se guarda en el proyecto. Los archi
 - **Ctrl+G** agrupa la selección.
 - **Ctrl+Mayús+G** desagrupa la selección.
 - Seleccionar, mover, copiar o eliminar un miembro representa al grupo completo.
+- Los clips que participan en una transición no se pueden agrupar ni mover como parte de un grupo hasta retirar esa transición.
 - El identificador de grupo se almacena en cada clip. Los proyectos anteriores se abren con el identificador vacío, sin migración manual.
 
 ## Eliminar y Ripple Delete
