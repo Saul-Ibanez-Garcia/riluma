@@ -785,3 +785,149 @@ def test_transition_clips_cannot_be_grouped_or_copied():
 
     assert editor.document == before
     assert editor._history_index == history_index
+
+
+
+def test_insert_clips_ripple_splits_existing_clips_and_moves_all_tracks_and_markers():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("audio-1", "asset-1", 4.0, 0.0, 8.0, clip_id="audio-under")
+    editor.add_marker(6.0, "corte")
+    incoming = TimelineClip(
+        "incoming", "asset-1", "video-1", 0.0, 0.0, 3.0,
+    )
+
+    inserted = editor.insert_clips_ripple((incoming,), 7.0)
+
+    assert len(inserted) == 1
+    video = sorted(editor._track("video-1").clips, key=lambda item: item.timeline_start)
+    assert [(clip.timeline_start, clip.timeline_end) for clip in video] == pytest.approx([
+        (5.0, 7.0), (7.0, 10.0), (10.0, 14.0),
+    ])
+    audio = sorted(editor._track("audio-1").clips, key=lambda item: item.timeline_start)
+    assert [(clip.timeline_start, clip.timeline_end) for clip in audio] == pytest.approx([
+        (4.0, 7.0), (10.0, 11.0),
+    ])
+    assert editor.document.markers[0].time_seconds == pytest.approx(9.0)
+    assert editor.undo()
+    assert editor._find_clip("clip-1")[1].duration == pytest.approx(8.0)
+    assert editor._find_clip("audio-under")[1].duration == pytest.approx(8.0)
+
+
+def test_insert_ripple_rejects_locked_affected_tracks_and_transition_cuts():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("audio-1", "asset-1", 12.0, 0.0, 2.0, clip_id="audio-later")
+    locked_audio = replace(editor._track("audio-1"), locked=True)
+    editor = TimelineEditor(replace(
+        editor.document,
+        tracks=(editor._track("video-1"), locked_audio),
+    ))
+    incoming = TimelineClip("incoming", "asset-1", "video-1", 0.0, 0.0, 2.0)
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.insert_clips_ripple((incoming,), 10.0)
+    assert editor.document == before
+    assert not editor.can_undo
+
+    transition_editor = make_editor()
+    transition_editor.insert_clip("video-1", "asset-1", 5.0, 0.0, 8.0, clip_id="out")
+    transition_editor.insert_clip("video-1", "asset-1", 13.0, 8.0, 16.0, clip_id="in")
+    transition_editor.add_transition("out", "in", 1.0)
+    with pytest.raises(TimelineEditError, match="transición"):
+        transition_editor.insert_clips_ripple(
+            (TimelineClip("other", "asset-1", "audio-1", 0.0, 0.0, 2.0),),
+            14.0,
+        )
+
+
+def test_overwrite_clips_preserves_uncovered_fragments_without_shifting_later_tracks():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("video-1", "asset-1", 20.0, 0.0, 4.0, clip_id="later")
+    editor.insert_clip("audio-1", "asset-1", 0.0, 0.0, 20.0, clip_id="audio-long")
+    incoming = TimelineClip("incoming", "asset-1", "video-1", 0.0, 0.0, 3.0)
+
+    inserted = editor.overwrite_clips((incoming,), 7.0)
+
+    assert len(inserted) == 1
+    video = sorted(editor._track("video-1").clips, key=lambda item: item.timeline_start)
+    assert [(clip.timeline_start, clip.timeline_end) for clip in video] == pytest.approx([
+        (5.0, 7.0), (7.0, 10.0), (20.0, 24.0),
+    ])
+    audio = editor._find_clip("audio-long")[1]
+    assert (audio.timeline_start, audio.timeline_end) == pytest.approx((0.0, 20.0))
+    assert editor.undo()
+    assert editor._find_clip("clip-1")[1].duration == pytest.approx(8.0)
+
+
+def test_global_ripple_delete_cuts_all_tracks_moves_markers_and_is_reversible():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("audio-1", "asset-1", 3.0, 0.0, 10.0, clip_id="audio-long")
+    editor.insert_clip("video-1", "asset-1", 20.0, 0.0, 4.0, clip_id="later")
+    editor.add_marker(24.0, "final")
+
+    removed = editor.ripple_delete_all_tracks(["clip-1"])
+
+    assert any(clip.clip_id == "clip-1" for clip in removed)
+    audio = sorted(editor._track("audio-1").clips, key=lambda item: item.timeline_start)
+    assert [(clip.timeline_start, clip.timeline_end) for clip in audio] == pytest.approx([
+        (3.0, 5.0),
+    ])
+    assert editor._find_clip("later")[1].timeline_start == pytest.approx(12.0)
+    assert editor.document.markers[0].time_seconds == pytest.approx(16.0)
+    assert editor.undo()
+    assert editor._find_clip("audio-long")[1].duration == pytest.approx(10.0)
+    assert editor._find_clip("later")[1].timeline_start == pytest.approx(20.0)
+    assert editor.document.markers[0].time_seconds == pytest.approx(24.0)
+
+
+def test_global_ripple_delete_rejects_locked_tracks_and_transition_overlap_atomically():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("audio-1", "asset-1", 20.0, 0.0, 3.0, clip_id="later-audio")
+    locked_audio = replace(editor._track("audio-1"), locked=True)
+    editor = TimelineEditor(replace(
+        editor.document,
+        tracks=(editor._track("video-1"), locked_audio),
+    ))
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.ripple_delete_all_tracks(["clip-1"])
+    assert editor.document == before
+    assert not editor.can_undo
+
+    transition_editor = make_editor()
+    transition_editor.insert_clip("video-1", "asset-1", 5.0, 0.0, 8.0, clip_id="out")
+    transition_editor.insert_clip("video-1", "asset-1", 13.0, 8.0, 16.0, clip_id="in")
+    transition_editor.add_transition("out", "in", 1.0)
+    with pytest.raises(TimelineEditError, match="transiciones"):
+        transition_editor.ripple_delete_all_tracks(["clip-1"])
+
+
+
+def test_insert_overwrite_and_global_ripple_commands_are_exposed(qapp, tmp_path: Path, monkeypatch):
+    source = tmp_path / "timeline-source.mp4"
+    source.write_bytes(b"fake media")
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (10.0, {"video"}))
+    window = RilumaEditorWindow()
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    window._selected_asset_id = asset.asset_id
+    window._playhead_seconds = 0.0
+    window._insert_selected_asset()
+    first = window._selected_clip()
+    assert first is not None
+
+    window._playhead_seconds = 2.0
+    window._insert_selected_asset()
+    assert window._selected_clip() is not None
+    assert window._selected_clip().timeline_start == pytest.approx(2.0)
+    assert window.edit_actions["insert"].isEnabled()
+    assert window.edit_actions["overwrite"].isEnabled()
+    assert window.edit_actions["ripple_delete_global"].isEnabled()
+
+    window._overwrite_selected_asset()
+    assert window._selected_clip() is not None
+    window.close()
