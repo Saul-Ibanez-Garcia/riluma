@@ -81,13 +81,21 @@ class TimelineEditor:
         return updated
 
     def add_track(
-        self, name: str, kind: str, *, track_id: str | None = None,
+        self,
+        name: str,
+        kind: str,
+        *,
+        track_id: str | None = None,
+        order: int | None = None,
     ) -> TimelineTrack:
         track = TimelineTrack(
             track_id=track_id or str(uuid4()),
             name=name,
             kind=kind,
-            order=max((item.order for item in self._document.tracks), default=-1) + 1,
+            order=(
+                max((item.order for item in self._document.tracks), default=-1) + 1
+                if order is None else int(order)
+            ),
         )
         self._commit(replace(self._document, tracks=(*self._document.tracks, track)))
         return track
