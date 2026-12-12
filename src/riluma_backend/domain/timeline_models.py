@@ -634,6 +634,8 @@ class TimelineDocument:
             if outgoing.clip_id in transition_clip_ids or incoming.clip_id in transition_clip_ids:
                 raise ValueError("Un clip solo puede participar en una transición en esta versión.")
             transition_clip_ids.update((outgoing.clip_id, incoming.clip_id))
+            if outgoing.asset_id not in assets_by_id or incoming.asset_id not in assets_by_id:
+                raise ValueError("La transición referencia un medio inexistente.")
             if outgoing.track_id != incoming.track_id:
                 raise ValueError("Los clips de una transición deben pertenecer a la misma pista.")
             transition_track = tracks_by_id[outgoing.track_id]
