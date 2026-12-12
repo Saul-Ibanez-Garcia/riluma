@@ -463,6 +463,8 @@ def test_editor_creates_and_edits_title_clip_from_timeline_controls(
         track, clip = window._find_clip(window._selected_clip_id)
         asset = next(item for item in window.timeline_document.assets if item.asset_id == clip.asset_id)
         assert track.kind == "overlay"
+        video_track = next(item for item in window.timeline_document.tracks if item.kind == "video")
+        assert track.order < video_track.order
         assert asset.media_type == "text"
         assert asset.text_content == "Título inicial"
         assert clip.duration == pytest.approx(3.5)
