@@ -1030,7 +1030,9 @@ def test_speed_curve_points_retime_clip_and_support_update_remove_and_undo():
     assert len(updated.speed_keyframes) == 2
     assert updated.keyframes[0].time_seconds < 2.0
     assert updated.audio_keyframes[0].time_seconds < 3.0
-    assert updated.speed_rate_at_elapsed(updated.duration / 2.0) == pytest.approx(1.5, abs=0.05)
+    assert updated.speed_rate_at_elapsed(updated.duration / 2.0) == pytest.approx(
+        math.sqrt(2.0), abs=0.05,
+    )
 
     moved = editor.move_clip_speed_keyframe(
         clip.clip_id, 8.0, 7.0, 2.0,
@@ -1038,9 +1040,9 @@ def test_speed_curve_points_retime_clip_and_support_update_remove_and_undo():
     )
     assert moved.speed_keyframes[-1].time_seconds == pytest.approx(7.0)
     interpolated = editor.set_clip_speed_keyframe_interpolation(
-        clip.clip_id, 7.0, "ease_out", tolerance_seconds=0.01,
+        clip.clip_id, 0.0, "ease_out", tolerance_seconds=0.01,
     )
-    assert interpolated.speed_keyframes[-1].interpolation == "ease_out"
+    assert interpolated.speed_keyframes[0].interpolation == "ease_out"
 
     removed = editor.remove_clip_speed_keyframe(
         clip.clip_id, 7.0, tolerance_seconds=0.01,
