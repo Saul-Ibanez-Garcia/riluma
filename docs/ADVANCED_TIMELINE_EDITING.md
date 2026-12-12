@@ -47,3 +47,6 @@ Para evitar desincronizaciones, Ripple Delete se limita a clips de una misma pis
 - **Sobrescribir medio** (`Ctrl+Shift+O`): reemplaza únicamente el intervalo y la pista ocupados por el medio insertado. Los fragmentos no cubiertos de los clips existentes se conservan; el contenido posterior no se desplaza.
 - **Ripple Delete global** (`Ctrl+Shift+Delete`): elimina temporalmente en todas las pistas los intervalos definidos por la selección, recorta los clips que atraviesan esos intervalos y desplaza el contenido posterior junto con los marcadores.
 - Las tres operaciones se registran como una sola acción de deshacer/rehacer. Las operaciones globales se rechazan sin modificar el proyecto si necesitan cambiar una pista bloqueada o cortar un clip participante en una transición.
+
+- **Pegar con inserción** (`Ctrl+Shift+V`): inserta el contenido del portapapeles y desplaza de forma sincronizada las pistas que quedan después del punto de pegado.
+- **Pegar sobrescribiendo** (`Ctrl+Alt+V`): sustituye los intervalos correspondientes en las pistas incluidas en el portapapeles, sin mover clips posteriores.
