@@ -687,24 +687,8 @@ class TimelineEditor:
                 raise ValueError("La velocidad del clip debe estar entre 0.1x y 16x.")
         except (TypeError, ValueError, OverflowError) as exc:
             raise TimelineEditError(str(exc)) from exc
-        new_duration = (clip.source_end - clip.source_start) / new_rate
-        time_scale = new_duration / clip.duration
-        keyframes = tuple(
-            replace(frame, time_seconds=frame.time_seconds * time_scale)
-            for frame in clip.keyframes
-        )
-        audio_keyframes = tuple(
-            replace(frame, time_seconds=frame.time_seconds * time_scale)
-            for frame in clip.audio_keyframes
-        )
-        updated_clip = replace(
-            clip,
-            playback_rate=new_rate,
-            speed_keyframes=(),
-            keyframes=keyframes,
-            audio_keyframes=audio_keyframes,
-            fade_in_seconds=clip.fade_in_seconds * time_scale,
-            fade_out_seconds=clip.fade_out_seconds * time_scale,
+        updated_clip = self._retime_speed_curve(
+            clip, (), playback_rate=new_rate,
         )
         self._replace_clip(track, updated_clip)
         return updated_clip
@@ -714,29 +698,43 @@ class TimelineEditor:
     def _retime_speed_curve(
         clip: TimelineClip,
         speed_keyframes: tuple[SpeedKeyframe, ...],
+        *,
+        playback_rate: float | None = None,
     ) -> TimelineClip:
-        """Ajusta los keyframes locales cuando cambia la duración de una curva."""
+        """Mantiene cada automatización ligada a su posición en el medio fuente."""
         candidate = replace(
             clip,
+            playback_rate=(
+                clip.playback_rate if playback_rate is None else playback_rate
+            ),
             speed_keyframes=speed_keyframes,
             keyframes=(),
             audio_keyframes=(),
             fade_in_seconds=0.0,
             fade_out_seconds=0.0,
         )
-        time_scale = candidate.duration / clip.duration
+
+        def map_local_time(local_time: float) -> float:
+            source_offset = clip.source_offset_at_timeline_time(local_time)
+            return candidate.timeline_time_at_source_offset(source_offset)
+
+        keyframes = tuple(
+            replace(frame, time_seconds=map_local_time(frame.time_seconds))
+            for frame in clip.keyframes
+        )
+        audio_keyframes = tuple(
+            replace(frame, time_seconds=map_local_time(frame.time_seconds))
+            for frame in clip.audio_keyframes
+        )
+        fade_in = map_local_time(clip.fade_in_seconds)
+        fade_out_start = max(0.0, clip.duration - clip.fade_out_seconds)
+        fade_out = candidate.duration - map_local_time(fade_out_start)
         return replace(
             candidate,
-            keyframes=tuple(
-                replace(frame, time_seconds=frame.time_seconds * time_scale)
-                for frame in clip.keyframes
-            ),
-            audio_keyframes=tuple(
-                replace(frame, time_seconds=frame.time_seconds * time_scale)
-                for frame in clip.audio_keyframes
-            ),
-            fade_in_seconds=clip.fade_in_seconds * time_scale,
-            fade_out_seconds=clip.fade_out_seconds * time_scale,
+            keyframes=keyframes,
+            audio_keyframes=audio_keyframes,
+            fade_in_seconds=min(candidate.duration, max(0.0, fade_in)),
+            fade_out_seconds=min(candidate.duration, max(0.0, fade_out)),
         )
 
     def set_clip_speed_keyframe(
