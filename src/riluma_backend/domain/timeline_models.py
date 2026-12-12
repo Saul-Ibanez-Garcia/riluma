@@ -462,7 +462,6 @@ class TimelineClip:
         object.__setattr__(self, "source_start", source_start)
         object.__setattr__(self, "source_end", source_end)
         object.__setattr__(self, "playback_rate", playback_rate)
-        object.__setattr__(self, "speed_keyframes", speed_keyframes)
         object.__setattr__(self, "position_x", position_x)
         object.__setattr__(self, "position_y", position_y)
         object.__setattr__(self, "scale_x", scale_x)
@@ -478,6 +477,7 @@ class TimelineClip:
         speed_keyframes = tuple(sorted(
             speed_keyframes, key=lambda frame: frame.time_seconds,
         ))
+        object.__setattr__(self, "speed_keyframes", speed_keyframes)
         source_duration = source_end - source_start
         for index, frame in enumerate(speed_keyframes):
             if frame.time_seconds > source_duration + 1e-6:
