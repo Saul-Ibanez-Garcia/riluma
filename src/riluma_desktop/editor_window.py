@@ -177,6 +177,7 @@ class TimelineCanvas(QWidget):
         self._drag_speed_keyframe_offset: float | None = None
         self._drag_speed_keyframe_target_offset: float | None = None
         self._drag_speed_keyframe_target_rate = 1.0
+        self._drag_speed_keyframe_original_rate = 1.0
         self._roll_left_clip_id = ""
         self._roll_right_clip_id = ""
         self._marquee_active = False
@@ -980,6 +981,7 @@ class TimelineCanvas(QWidget):
             self._drag_speed_keyframe_offset = speed_frame.time_seconds
             self._drag_speed_keyframe_target_offset = speed_frame.time_seconds
             self._drag_speed_keyframe_target_rate = speed_frame.playback_rate
+            self._drag_speed_keyframe_original_rate = speed_frame.playback_rate
             self._drag_delta_seconds = 0.0
             self._snap_guide_seconds = None
             self.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -1211,6 +1213,7 @@ class TimelineCanvas(QWidget):
         speed_keyframe_old = self._drag_speed_keyframe_offset
         speed_keyframe_new = self._drag_speed_keyframe_target_offset
         speed_keyframe_rate = self._drag_speed_keyframe_target_rate
+        speed_keyframe_original_rate = self._drag_speed_keyframe_original_rate
         roll_left = self._roll_left_clip_id
         roll_right = self._roll_right_clip_id
         preview_track_id = self._drag_target_track_id
@@ -1246,7 +1249,9 @@ class TimelineCanvas(QWidget):
                 and speed_keyframe_new is not None
                 and (
                     abs(speed_keyframe_new - speed_keyframe_old) > 1e-6
-                    or abs(speed_keyframe_rate - 1.0) > 1e-6
+                    or abs(
+                        speed_keyframe_rate - speed_keyframe_original_rate
+                    ) > 1e-4
                 )
             ):
                 self.clip_speed_keyframe_move_requested.emit(
@@ -2123,6 +2128,11 @@ class RilumaEditorWindow(QMainWindow):
         speed_form.addRow("Curva al siguiente", self.speed_interpolation_combo)
         layout.addLayout(speed_form)
         speed_actions = QHBoxLayout()
+        self.apply_global_speed_button = QPushButton("Aplicar global")
+        self.apply_global_speed_button.clicked.connect(
+            self._apply_global_clip_speed
+        )
+        speed_actions.addWidget(self.apply_global_speed_button)
         self.add_speed_keyframe_button = QPushButton("◇ Añadir punto")
         self.add_speed_keyframe_button.setObjectName("accentButton")
         self.add_speed_keyframe_button.clicked.connect(
@@ -3667,6 +3677,7 @@ class RilumaEditorWindow(QMainWindow):
             )
             self.speed_interpolation_combo.setCurrentIndex(max(0, interpolation_index))
             self.speed_interpolation_combo.blockSignals(False)
+            self.apply_global_speed_button.setEnabled(True)
             self.add_speed_keyframe_button.setEnabled(True)
             self.add_speed_keyframe_button.setText(
                 "◇ Actualizar punto" if speed_frame else "◇ Añadir punto"
@@ -3680,6 +3691,7 @@ class RilumaEditorWindow(QMainWindow):
         else:
             self.speed_rate_spin.setEnabled(False)
             self.speed_interpolation_combo.setEnabled(False)
+            self.apply_global_speed_button.setEnabled(False)
             self.add_speed_keyframe_button.setEnabled(False)
             self.remove_speed_keyframe_button.setEnabled(False)
             self.speed_keyframe_count_label.setText("Selecciona vídeo o audio")
@@ -4191,6 +4203,27 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
         self.statusBar().showMessage(
             "Curva de interpolación actualizada.", 3500,
+        )
+
+    def _apply_global_clip_speed(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            self._editor.set_clip_speed(
+                clip.clip_id,
+                self.speed_rate_spin.value(),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo cambiar la velocidad: {exc}", 4500,
+            )
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            "Velocidad constante aplicada; se han quitado los puntos de curva.",
+            3500,
         )
 
     def _add_current_speed_keyframe(self) -> None:
