@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from riluma_backend.application.audio_stem_separation import (
+from riluma_backend.infrastructure.audio_stem_separation import (
     AudioStemSeparationError,
     separate_vocals,
 )
