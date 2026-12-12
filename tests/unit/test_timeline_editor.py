@@ -467,13 +467,13 @@ def test_clips_in_a_transition_cannot_be_moved_or_trimmed_until_transition_is_re
         editor.trim_clip("clip-2", 10.5, 15.0)
 
 
-def test_crossfade_rejects_non_adjacent_clips_and_a_locked_track():
+def test_crossfade_rejects_a_gap_between_clips_and_a_locked_track():
     editor = make_editor()
     outgoing = add_clip(editor)
     editor.insert_clip(
         "video-1", "asset-1", 15.0, 10.0, 15.0, clip_id="clip-2",
     )
-    with pytest.raises(TimelineEditError, match="consecutivos"):
+    with pytest.raises(TimelineEditError, match="contiguos"):
         editor.add_transition("clip-1", "clip-2", 0.5)
 
     locked = make_editor(locked=True)
