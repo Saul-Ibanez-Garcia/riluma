@@ -519,6 +519,18 @@ def test_editor_creates_edits_and_removes_crossfade_from_timeline_toolbar(
         assert window.edit_transition_button.isEnabled()
         assert window.remove_transition_button.isEnabled()
 
+        window._selected_transition_id = ""
+        window.timeline.set_selected_transition("")
+        window.timeline.update()
+        qapp.processEvents()
+        transition_rect = window.timeline._transition_rects[transition.transition_id]
+        QTest.mouseClick(
+            window.timeline,
+            Qt.MouseButton.LeftButton,
+            pos=transition_rect.center().toPoint(),
+        )
+        assert window._selected_transition_id == transition.transition_id
+
         monkeypatch.setattr(
             editor_window.QInputDialog, "getDouble",
             lambda *_args, **_kwargs: (1.0, True),
