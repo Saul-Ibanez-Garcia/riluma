@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T03:49:00Z",
+  "updated_at_utc": "2026-12-12T03:50:30Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -34,15 +34,7 @@
     "branch": "docs/roadmap-and-work-continuity",
     "status": "review",
     "pull_request": 36,
-    "head_sha": "c552aac3e3c1768fa9cfbda3420969bdd3db6d4a",
-    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/36",
-    "validation": {
-      "workflow_run_id": 48927164834,
-      "ci_status": "queued",
-      "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T03:48:20Z",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48927164834"
-    }
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/36"
   },
   "current_focus": {
     "id": "FX-001",
@@ -112,7 +104,6 @@
       "title": "Añadir hoja de ruta y continuidad persistente del desarrollo",
       "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/36",
       "branch": "docs/roadmap-and-work-continuity",
-      "head_sha": "c552aac3e3c1768fa9cfbda3420969bdd3db6d4a",
       "status": "open",
       "draft": true
     }
