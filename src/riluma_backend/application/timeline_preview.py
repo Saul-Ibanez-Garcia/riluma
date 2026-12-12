@@ -407,17 +407,41 @@ def render_timeline_preview_incremental(
         for clip in track.clips
         if clip.enabled and not track.hidden
     )
-    if document.transitions or has_timed_audio_effects:
-        report = log or (lambda _message: None)
-        reason = (
-            "transiciones o automatización/fundidos de audio"
-            if has_timed_audio_effects and document.transitions
-            else "automatización/fundidos de audio"
-            if has_timed_audio_effects
-            else "transiciones"
+    has_clip_audio_processing = any(
+        clip.audio_normalize
+        or clip.audio_noise_reduction > 0.0
+        or bool(clip.voice_denoise_model_path)
+        for track in document.tracks
+        for clip in track.clips
+        if clip.enabled and not track.hidden
+    )
+    has_ducking_mix = (
+        any(track.audio_role == "voice" and not track.muted and not track.hidden
+            for track in document.tracks)
+        and any(
+            track.audio_role == "music" and track.ducking_enabled
+            and not track.muted and not track.hidden
+            for track in document.tracks
         )
+    )
+    if (
+        document.transitions
+        or has_timed_audio_effects
+        or has_clip_audio_processing
+        or has_ducking_mix
+    ):
+        report = log or (lambda _message: None)
+        reasons = []
+        if document.transitions:
+            reasons.append("transiciones")
+        if has_timed_audio_effects:
+            reasons.append("automatización/fundidos de audio")
+        if has_clip_audio_processing:
+            reasons.append("procesamiento de audio")
+        if has_ducking_mix:
+            reasons.append("ducking entre voz y música")
         report(
-            f"El proyecto contiene {reason}; se generará una previsualización completa "
+            f"El proyecto contiene {', '.join(reasons)}; se generará una previsualización completa "
             "para conservar exactamente los efectos entre bloques."
         )
         return render_timeline_preview(

@@ -433,7 +433,7 @@ def test_render_graph_applies_alpha_fade_to_the_incoming_crossfade_clip(tmp_path
 
     assert "fade=t=in:st=3.4:d=0.6:alpha=1" in graph
     assert "afade=t=out:st=3.4:d=0.6:curve=tri" in graph
-    assert "afade=t=in:st=3.4:d=0.6:curve=tri" in graph
+    assert "afade=t=in:st=0:d=0.6:curve=tri" in graph
     assert graph.index("[0:v:0]") < graph.index("[1:v:0]")
 
 def test_audio_clip_and_track_volume_fades_and_automation_are_rendered(tmp_path: Path):
@@ -469,7 +469,93 @@ def test_audio_clip_and_track_volume_fades_and_automation_are_rendered(tmp_path:
     graph = command[command.index("-filter_complex") + 1]
 
     assert "[3:a:0]" in graph
-    assert "volume='if(lt((t-0),0.5),0.4," in graph
+    assert "volume='if(lt(t,0.5),0.4," in graph
     assert "afade=t=in:st=0:d=1:curve=tri" in graph
     assert "afade=t=out:st=6:d=2:curve=tri" in graph
     assert "amix=inputs=4" in graph
+
+def test_renderer_applies_noise_reduction_normalization_and_neural_voice_denoising(
+    tmp_path: Path,
+):
+    document = make_document(tmp_path)
+    model = tmp_path / "rnnoise.rnnn"
+    model.write_bytes(b"local-model")
+    audio_track = document.tracks[2]
+    music, narration = audio_track.clips
+    music = replace(
+        music,
+        audio_normalize=True,
+        audio_target_lufs=-14.0,
+        audio_noise_reduction=0.5,
+        voice_denoise_model_path=str(model),
+    )
+    audio_track = replace(audio_track, clips=(music, narration))
+    document = replace(
+        document,
+        tracks=(*document.tracks[:2], audio_track),
+    )
+
+    command = build_timeline_render_command(
+        document, tmp_path / "processed-audio.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "afftdn=nr=15:nf=-30:tn=1" in graph
+    assert f"arnndn=m='{str(model)}'" in graph
+    assert "loudnorm=I=-14:TP=-1.5:LRA=11" in graph
+    assert "alimiter=limit=0.95" in graph
+
+
+def test_renderer_builds_voice_sidechain_for_music_tracks(tmp_path: Path):
+    document = make_document(tmp_path)
+    audio_track = document.tracks[2]
+    music, narration = audio_track.clips
+    music_track = TimelineTrack(
+        "music-track", "Música", "audio", 2,
+        (replace(music, track_id="music-track"),),
+        audio_role="music",
+        ducking_enabled=True,
+        ducking_threshold=0.03,
+        ducking_ratio=6.0,
+        ducking_attack_ms=28,
+        ducking_release_ms=520,
+    )
+    voice_track = TimelineTrack(
+        "voice-track", "Narración", "audio", 3,
+        (replace(narration, track_id="voice-track"),),
+        audio_role="voice",
+    )
+    document = replace(
+        document,
+        tracks=(*document.tracks[:2], music_track, voice_track),
+    )
+
+    command = build_timeline_render_command(
+        document, tmp_path / "ducked-mix.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "sidechaincompress=threshold=0.03:ratio=6:attack=28:release=520:makeup=1:mix=0.748811357" in graph
+    assert "amix=inputs=2" in graph
+    assert "alimiter=limit=0.95" in graph
+
+
+def test_renderer_does_not_duck_music_without_a_voice_bus(tmp_path: Path):
+    document = make_document(tmp_path)
+    music_track = replace(
+        document.tracks[2],
+        audio_role="music",
+        ducking_enabled=True,
+    )
+    document = replace(
+        document,
+        tracks=(*document.tracks[:2], music_track),
+    )
+    command = build_timeline_render_command(
+        document, tmp_path / "music-only.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+    assert "sidechaincompress=" not in graph

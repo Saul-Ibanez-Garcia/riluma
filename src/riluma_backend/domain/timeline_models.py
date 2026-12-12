@@ -284,6 +284,10 @@ class TimelineClip:
     fade_in_seconds: float = 0.0
     fade_out_seconds: float = 0.0
     audio_keyframes: tuple[AudioKeyframe, ...] = field(default_factory=tuple)
+    audio_normalize: bool = False
+    audio_target_lufs: float = -16.0
+    audio_noise_reduction: float = 0.0
+    voice_denoise_model_path: str = ""
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -306,6 +310,17 @@ class TimelineClip:
         fade_out_seconds = _finite_number(
             self.fade_out_seconds, "fundido de salida", minimum=0.0,
         )
+        audio_target_lufs = _finite_number(
+            self.audio_target_lufs, "objetivo de normalización LUFS",
+        )
+        audio_noise_reduction = _finite_number(
+            self.audio_noise_reduction, "reducción de ruido", minimum=0.0,
+        )
+        if not -24.0 <= audio_target_lufs <= -9.0:
+            raise ValueError("La normalización de audio debe estar entre -24 y -9 LUFS.")
+        if audio_noise_reduction > 1.0:
+            raise ValueError("La reducción de ruido debe estar entre 0 y 100 %.")
+        voice_denoise_model_path = str(self.voice_denoise_model_path or "").strip()
         if volume > 1.0:
             raise ValueError("El volumen del clip debe estar entre 0 y 100 %.")
         if abs(position_x) > 20000 or abs(position_y) > 20000:
@@ -359,6 +374,10 @@ class TimelineClip:
         object.__setattr__(self, "fade_in_seconds", fade_in_seconds)
         object.__setattr__(self, "fade_out_seconds", fade_out_seconds)
         object.__setattr__(self, "audio_keyframes", audio_keyframes)
+        object.__setattr__(self, "audio_normalize", bool(self.audio_normalize))
+        object.__setattr__(self, "audio_target_lufs", audio_target_lufs)
+        object.__setattr__(self, "audio_noise_reduction", audio_noise_reduction)
+        object.__setattr__(self, "voice_denoise_model_path", voice_denoise_model_path)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
 
@@ -516,6 +535,10 @@ class TimelineClip:
             audio_keyframes=tuple(
                 AudioKeyframe.from_mapping(item) for item in raw_audio_keyframes
             ),
+            audio_normalize=value.get("audio_normalize", False),
+            audio_target_lufs=value.get("audio_target_lufs", -16.0),
+            audio_noise_reduction=value.get("audio_noise_reduction", 0.0),
+            voice_denoise_model_path=value.get("voice_denoise_model_path", ""),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -542,6 +565,10 @@ class TimelineClip:
             "audio_keyframes": [
                 frame.to_mapping() for frame in self.audio_keyframes
             ],
+            "audio_normalize": self.audio_normalize,
+            "audio_target_lufs": self.audio_target_lufs,
+            "audio_noise_reduction": self.audio_noise_reduction,
+            "voice_denoise_model_path": self.voice_denoise_model_path,
         }
 
 
@@ -558,6 +585,13 @@ class TimelineTrack:
     hidden: bool = False
     locked: bool = False
     volume: float = 1.0
+    audio_role: str = "standard"
+    ducking_enabled: bool = False
+    ducking_threshold: float = 0.025
+    ducking_ratio: float = 5.0
+    ducking_attenuation_db: float = 12.0
+    ducking_attack_ms: int = 24
+    ducking_release_ms: int = 440
 
     def __post_init__(self) -> None:
         track_id = _identifier(self.track_id, "pista")
@@ -571,6 +605,33 @@ class TimelineTrack:
         if any(not isinstance(clip, TimelineClip) for clip in clips):
             raise ValueError("La pista contiene un clip no válido.")
         volume = _finite_number(self.volume, "volumen de pista", minimum=0.0)
+        audio_role = str(self.audio_role or "standard").strip().lower()
+        ducking_threshold = _finite_number(
+            self.ducking_threshold, "umbral de ducking", minimum=0.001,
+        )
+        ducking_ratio = _finite_number(
+            self.ducking_ratio, "ratio de ducking", minimum=1.0,
+        )
+        ducking_attenuation_db = _finite_number(
+            self.ducking_attenuation_db, "atenuación de ducking", minimum=0.0,
+        )
+        try:
+            ducking_attack_ms = int(self.ducking_attack_ms)
+            ducking_release_ms = int(self.ducking_release_ms)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Los tiempos de ataque/liberación del ducking no son válidos.") from exc
+        if audio_role not in {"standard", "voice", "music", "effects"}:
+            raise ValueError("El rol de audio debe ser general, voz, música o efectos.")
+        if not 0.001 <= ducking_threshold <= 0.2:
+            raise ValueError("El umbral de ducking debe estar entre 0.001 y 0.2.")
+        if ducking_ratio > 20.0:
+            raise ValueError("El ratio de ducking no puede superar 20:1.")
+        if ducking_attenuation_db > 30.0:
+            raise ValueError("La atenuación de ducking no puede superar 30 dB.")
+        if not 1 <= ducking_attack_ms <= 1000:
+            raise ValueError("El ataque de ducking debe estar entre 1 y 1000 ms.")
+        if not 10 <= ducking_release_ms <= 5000:
+            raise ValueError("La liberación de ducking debe estar entre 10 y 5000 ms.")
         if volume > 1.0:
             raise ValueError("El volumen de la pista debe estar entre 0 y 100 %.")
         if any(clip.track_id != track_id for clip in clips):
@@ -587,6 +648,13 @@ class TimelineTrack:
         object.__setattr__(self, "hidden", bool(self.hidden))
         object.__setattr__(self, "locked", bool(self.locked))
         object.__setattr__(self, "volume", volume)
+        object.__setattr__(self, "audio_role", audio_role)
+        object.__setattr__(self, "ducking_enabled", bool(self.ducking_enabled))
+        object.__setattr__(self, "ducking_threshold", ducking_threshold)
+        object.__setattr__(self, "ducking_ratio", ducking_ratio)
+        object.__setattr__(self, "ducking_attenuation_db", ducking_attenuation_db)
+        object.__setattr__(self, "ducking_attack_ms", ducking_attack_ms)
+        object.__setattr__(self, "ducking_release_ms", ducking_release_ms)
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineTrack":
@@ -603,6 +671,13 @@ class TimelineTrack:
             hidden=value.get("hidden", False),
             locked=value.get("locked", False),
             volume=value.get("volume", 1.0),
+            audio_role=value.get("audio_role", "standard"),
+            ducking_enabled=value.get("ducking_enabled", False),
+            ducking_threshold=value.get("ducking_threshold", 0.025),
+            ducking_ratio=value.get("ducking_ratio", 5.0),
+            ducking_attenuation_db=value.get("ducking_attenuation_db", 12.0),
+            ducking_attack_ms=value.get("ducking_attack_ms", 24),
+            ducking_release_ms=value.get("ducking_release_ms", 440),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -616,6 +691,13 @@ class TimelineTrack:
             "hidden": self.hidden,
             "locked": self.locked,
             "volume": self.volume,
+            "audio_role": self.audio_role,
+            "ducking_enabled": self.ducking_enabled,
+            "ducking_threshold": self.ducking_threshold,
+            "ducking_ratio": self.ducking_ratio,
+            "ducking_attenuation_db": self.ducking_attenuation_db,
+            "ducking_attack_ms": self.ducking_attack_ms,
+            "ducking_release_ms": self.ducking_release_ms,
         }
 
 

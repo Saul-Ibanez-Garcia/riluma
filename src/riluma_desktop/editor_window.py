@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget, QComboBox, QInputDialog, QMenu, QDialog,
     QDialogButtonBox, QFontComboBox, QLineEdit, QPlainTextEdit, QSpinBox,
+    QCheckBox,
 )
 
 try:
@@ -44,6 +45,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
 )
 from .preview_worker import TimelinePreviewWorker
+from .audio_separation_worker import AudioSeparationWorker
 from .timeline_media_previews import (
     TimelineAssetPreviewTask,
     asset_preview_fingerprint,
@@ -1190,6 +1192,7 @@ class RilumaEditorWindow(QMainWindow):
         self._render_worker: TimelineRenderWorker | None = None
         self._export_progress: QProgressDialog | None = None
         self._preview_worker: TimelinePreviewWorker | None = None
+        self._audio_separation_tasks: set[AudioSeparationWorker] = set()
         self._preview_progress: QProgressDialog | None = None
         self._preview_temp_dir: tempfile.TemporaryDirectory | None = None
         self._preview_path = ""
@@ -1617,7 +1620,63 @@ class RilumaEditorWindow(QMainWindow):
         audio_form.addRow("Volumen de pista", self.audio_track_volume_spin)
         audio_form.addRow("Fundido de entrada", self.audio_fade_in_spin)
         audio_form.addRow("Fundido de salida", self.audio_fade_out_spin)
+        self.audio_role_combo = QComboBox()
+        self.audio_role_combo.addItem("General", "standard")
+        self.audio_role_combo.addItem("Voz / narración", "voice")
+        self.audio_role_combo.addItem("Música", "music")
+        self.audio_role_combo.addItem("Efectos", "effects")
+        audio_form.addRow("Función de pista", self.audio_role_combo)
+        self.audio_ducking_check = QCheckBox("Atenuar música cuando habla la voz")
+        audio_form.addRow("", self.audio_ducking_check)
+        self.audio_ducking_threshold_spin = self._make_transform_spin(
+            0.001, 0.2, 0.025, 0.005, "",
+        )
+        self.audio_ducking_ratio_spin = self._make_transform_spin(
+            1.0, 20.0, 5.0, 0.5, ":1",
+        )
+        self.audio_ducking_attack_spin = self._make_transform_spin(
+            1.0, 1000.0, 24.0, 5.0, " ms",
+        )
+        self.audio_ducking_release_spin = self._make_transform_spin(
+            10.0, 5000.0, 440.0, 25.0, " ms",
+        )
+        self.audio_ducking_attenuation_spin = self._make_transform_spin(
+            0.0, 30.0, 12.0, 1.0, " dB",
+        )
+        audio_form.addRow("Umbral de voz", self.audio_ducking_threshold_spin)
+        audio_form.addRow("Ratio de ducking", self.audio_ducking_ratio_spin)
+        audio_form.addRow("Ataque", self.audio_ducking_attack_spin)
+        audio_form.addRow("Liberación", self.audio_ducking_release_spin)
+        audio_form.addRow("Reducción máxima", self.audio_ducking_attenuation_spin)
+        self.audio_normalize_check = QCheckBox("Normalizar volumen del clip")
+        audio_form.addRow("", self.audio_normalize_check)
+        self.audio_target_lufs_spin = self._make_transform_spin(
+            -24.0, -9.0, -16.0, 0.5, " LUFS",
+        )
+        self.audio_noise_reduction_spin = self._make_transform_spin(
+            0.0, 100.0, 0.0, 5.0, " %",
+        )
+        audio_form.addRow("Objetivo de volumen", self.audio_target_lufs_spin)
+        audio_form.addRow("Reducción de ruido", self.audio_noise_reduction_spin)
+        self.voice_denoise_model_edit = QLineEdit()
+        self.voice_denoise_model_edit.setReadOnly(True)
+        self.voice_denoise_model_edit.setPlaceholderText("Modelo RNNoise opcional (.rnnn)")
+        self.voice_denoise_model_button = QPushButton("Elegir modelo…")
+        voice_model_row = QHBoxLayout()
+        voice_model_row.addWidget(self.voice_denoise_model_edit, 1)
+        voice_model_row.addWidget(self.voice_denoise_model_button)
+        audio_form.addRow("Mejora neuronal de voz", voice_model_row)
         layout.addLayout(audio_form)
+
+        self.audio_separate_voice_button = QPushButton("Separar voz con IA (Demucs)")
+        self.audio_separate_voice_button.setObjectName("accentButton")
+        self.audio_separate_voice_button.setToolTip(
+            "Separa la voz localmente. La primera ejecución puede descargar el modelo Demucs."
+        )
+        self.audio_separate_voice_button.clicked.connect(
+            self._separate_selected_clip_vocals
+        )
+        layout.addWidget(self.audio_separate_voice_button)
 
         audio_keyframe_row = QHBoxLayout()
         self.audio_keyframe_button = QPushButton("◇ Añadir punto de volumen")
@@ -1649,10 +1708,39 @@ class RilumaEditorWindow(QMainWindow):
         self.audio_track_volume_spin.editingFinished.connect(
             self._apply_track_audio_volume
         )
+        self.audio_role_combo.currentIndexChanged.connect(
+            lambda _index: self._apply_track_audio_routing()
+        )
+        self.audio_ducking_check.toggled.connect(
+            lambda _checked: self._apply_track_audio_routing()
+        )
+        self.audio_ducking_threshold_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_ratio_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_attack_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_release_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_attenuation_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_normalize_check.toggled.connect(
+            lambda _checked: self._apply_clip_audio()
+        )
+        self.audio_target_lufs_spin.editingFinished.connect(self._apply_clip_audio)
+        self.audio_noise_reduction_spin.editingFinished.connect(self._apply_clip_audio)
+        self.voice_denoise_model_button.clicked.connect(self._browse_voice_denoise_model)
 
         help_text = QLabel(
             "Arrastra el marco del monitor para mover, escalar o rotar. "
-            "Los ajustes son no destructivos y se conservan en el proyecto."
+            "Los ajustes son no destructivos y se conservan en el proyecto. "
+            "El ducking se refleja en vivo; normalización y filtros de ruido se "
+            "procesan en la exportación."
         )
         help_text.setObjectName("muted")
         help_text.setWordWrap(True)
@@ -1682,6 +1770,19 @@ class RilumaEditorWindow(QMainWindow):
             self.audio_keyframe_interpolation_combo,
             self.audio_keyframe_button,
             self.remove_audio_keyframe_button,
+            self.audio_role_combo,
+            self.audio_ducking_check,
+            self.audio_ducking_threshold_spin,
+            self.audio_ducking_ratio_spin,
+            self.audio_ducking_attack_spin,
+            self.audio_ducking_release_spin,
+            self.audio_ducking_attenuation_spin,
+            self.audio_normalize_check,
+            self.audio_target_lufs_spin,
+            self.audio_noise_reduction_spin,
+            self.voice_denoise_model_edit,
+            self.voice_denoise_model_button,
+            self.audio_separate_voice_button,
         ):
             control.setEnabled(False)
         scroll = QScrollArea()
@@ -2765,15 +2866,39 @@ class RilumaEditorWindow(QMainWindow):
             self.audio_fade_in_spin,
             self.audio_fade_out_spin,
             self.audio_keyframe_button,
+            self.audio_normalize_check,
+            self.audio_target_lufs_spin,
+            self.audio_noise_reduction_spin,
+            self.voice_denoise_model_button,
         ):
             control.setEnabled(can_edit)
-        self.audio_track_volume_spin.setEnabled(
-            bool(track is not None and has_audio and not track.locked)
+        can_edit_track = bool(track is not None and has_audio and not track.locked)
+        self.audio_track_volume_spin.setEnabled(can_edit_track)
+        self.audio_role_combo.setEnabled(can_edit_track)
+        self.audio_ducking_check.setEnabled(
+            can_edit_track and track.audio_role == "music"
         )
+        self.audio_ducking_threshold_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_ducking_ratio_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_ducking_attack_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_ducking_release_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_ducking_attenuation_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_separate_voice_button.setEnabled(can_edit)
         if not has_audio:
             self.remove_audio_keyframe_button.setEnabled(False)
             self.audio_keyframe_interpolation_combo.setEnabled(False)
             self.audio_keyframe_count_label.setText("Sin automatización")
+            self.voice_denoise_model_edit.clear()
             return
 
         local_time = self._clip_local_time(clip)
@@ -2783,10 +2908,28 @@ class RilumaEditorWindow(QMainWindow):
             (self.audio_track_volume_spin, track.volume * 100.0),
             (self.audio_fade_in_spin, clip.fade_in_seconds),
             (self.audio_fade_out_spin, clip.fade_out_seconds),
+            (self.audio_target_lufs_spin, clip.audio_target_lufs),
+            (self.audio_noise_reduction_spin, clip.audio_noise_reduction * 100.0),
+            (self.audio_ducking_threshold_spin, track.ducking_threshold),
+            (self.audio_ducking_ratio_spin, track.ducking_ratio),
+            (self.audio_ducking_attack_spin, track.ducking_attack_ms),
+            (self.audio_ducking_release_spin, track.ducking_release_ms),
+            (self.audio_ducking_attenuation_spin, track.ducking_attenuation_db),
         ):
             spin.blockSignals(True)
             spin.setValue(value)
             spin.blockSignals(False)
+        self.audio_normalize_check.blockSignals(True)
+        self.audio_normalize_check.setChecked(clip.audio_normalize)
+        self.audio_normalize_check.blockSignals(False)
+        self.voice_denoise_model_edit.setText(clip.voice_denoise_model_path)
+        self.audio_role_combo.blockSignals(True)
+        role_index = self.audio_role_combo.findData(track.audio_role)
+        self.audio_role_combo.setCurrentIndex(max(0, role_index))
+        self.audio_role_combo.blockSignals(False)
+        self.audio_ducking_check.blockSignals(True)
+        self.audio_ducking_check.setChecked(track.ducking_enabled)
+        self.audio_ducking_check.blockSignals(False)
         self.audio_keyframe_count_label.setText(
             f"{len(clip.audio_keyframes)} punto(s) · {self._format_time(local_time)}"
         )
@@ -2845,6 +2988,13 @@ class RilumaEditorWindow(QMainWindow):
                 fade_in_seconds=fade_in,
                 fade_out_seconds=fade_out,
             )
+            self._editor.set_clip_audio_processing(
+                clip.clip_id,
+                normalize=self.audio_normalize_check.isChecked(),
+                target_lufs=self.audio_target_lufs_spin.value(),
+                noise_reduction=self.audio_noise_reduction_spin.value() / 100.0,
+                voice_denoise_model_path=self.voice_denoise_model_edit.text().strip(),
+            )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo ajustar el audio: {exc}", 5000)
             self._refresh_timeline()
@@ -2868,6 +3018,152 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._refresh_timeline()
         self.statusBar().showMessage("Volumen de pista actualizado.", 3500)
+
+    def _apply_track_audio_routing(self) -> None:
+        track, clip = self._find_clip(self._selected_clip_id)
+        if track is None or clip is None:
+            return
+        role = str(self.audio_role_combo.currentData() or "standard")
+        try:
+            self._editor.set_track_audio_routing(
+                track.track_id,
+                role=role,
+                ducking_enabled=(
+                    self.audio_ducking_check.isChecked() and role == "music"
+                ),
+                ducking_threshold=self.audio_ducking_threshold_spin.value(),
+                ducking_ratio=self.audio_ducking_ratio_spin.value(),
+                ducking_attenuation_db=self.audio_ducking_attenuation_spin.value(),
+                ducking_attack_ms=round(self.audio_ducking_attack_spin.value()),
+                ducking_release_ms=round(self.audio_ducking_release_spin.value()),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo ajustar la mezcla: {exc}", 5000)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Función y ducking de pista actualizados.", 3500)
+
+    def _browse_voice_denoise_model(self) -> None:
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar modelo de reducción neuronal de ruido",
+            "",
+            "Modelos RNNoise (*.rnnn);;Todos los archivos (*.*)",
+        )
+        if not path:
+            return
+        self.voice_denoise_model_edit.setText(path)
+        self._apply_clip_audio()
+
+    def _separate_selected_clip_vocals(self) -> None:
+        clip = self._selected_clip()
+        track, _ = self._find_clip(self._selected_clip_id)
+        if clip is None or track is None or track.locked:
+            return
+        asset = next(
+            (item for item in self._editor.document.assets if item.asset_id == clip.asset_id),
+            None,
+        )
+        if asset is None or asset.media_type not in {"audio", "video"}:
+            self.statusBar().showMessage(
+                "Selecciona un clip de audio o vídeo con sonido para separar la voz.",
+                4500,
+            )
+            return
+        if any(task.clip_id == clip.clip_id for task in self._audio_separation_tasks):
+            self.statusBar().showMessage("La separación de este clip ya está en proceso.", 4000)
+            return
+        destination = (
+            self._recovery_directory.parent
+            / "audio-stems"
+            / uuid4().hex
+        )
+        worker = AudioSeparationWorker(clip.clip_id, asset.path, destination)
+        worker.signals.completed.connect(self._on_audio_separation_completed)
+        worker.signals.failed.connect(self._on_audio_separation_failed)
+        self._audio_separation_tasks.add(worker)
+        QThreadPool.globalInstance().start(worker)
+        self.audio_separate_voice_button.setEnabled(False)
+        self.statusBar().showMessage(
+            "Separando voz localmente con Demucs… el original no se modificará.",
+        )
+
+    def _discard_audio_separation_task(self, clip_id: str) -> None:
+        self._audio_separation_tasks = {
+            task for task in self._audio_separation_tasks
+            if task.clip_id != clip_id
+        }
+
+    def _on_audio_separation_failed(self, clip_id: str, message: str) -> None:
+        self._discard_audio_separation_task(clip_id)
+        self._refresh_timeline()
+        QMessageBox.warning(
+            self,
+            "No se pudo separar la voz",
+            message,
+        )
+
+    def _on_audio_separation_completed(self, clip_id: str, vocals_path: str) -> None:
+        self._discard_audio_separation_task(clip_id)
+        source_track, source_clip = self._find_clip(clip_id)
+        if source_clip is None or source_track is None:
+            self.statusBar().showMessage(
+                "La separación terminó, pero el clip de origen ya no está en el montaje.",
+                6000,
+            )
+            return
+        path = Path(vocals_path)
+        try:
+            self._register_asset(path)
+            asset = next(
+                item for item in self._editor.document.assets
+                if Path(item.path).resolve(strict=False) == path.resolve(strict=False)
+            )
+            source_duration = float(asset.duration_seconds or 0.0)
+            source_start = min(source_clip.source_start, max(0.0, source_duration - 0.05))
+            source_end = min(source_clip.source_end, source_duration)
+            if source_end <= source_start:
+                raise ValueError("La pista vocal generada no cubre el fragmento seleccionado.")
+            voice_track = next(
+                (
+                    item for item in self._editor.document.tracks
+                    if item.kind == "audio" and item.audio_role == "voice" and not item.locked
+                ),
+                None,
+            )
+            if voice_track is None:
+                voice_track = self._editor.add_track("Voz aislada", "audio")
+                voice_track = self._editor.set_track_audio_routing(
+                    voice_track.track_id, role="voice",
+                )
+            isolated_clip = self._editor.insert_clip(
+                voice_track.track_id,
+                asset.asset_id,
+                source_clip.timeline_start,
+                source_start,
+                source_end,
+                playback_rate=source_clip.playback_rate,
+                label=f"Voz aislada · {source_clip.label or path.stem}",
+            )
+        except (OSError, TypeError, ValueError, TimelineEditError) as exc:
+            QMessageBox.warning(
+                self,
+                "No se pudo insertar la voz",
+                f"El WAV se generó, pero no se añadió a la línea de tiempo: {exc}",
+            )
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_asset_list()
+        self._selected_asset_id = asset.asset_id
+        self._selected_clip_id = isolated_clip.clip_id
+        self._playhead_seconds = isolated_clip.timeline_start
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            "Voz aislada añadida en una pista de narración; el audio original sigue intacto.",
+            6000,
+        )
 
     def _add_current_audio_keyframe(self) -> None:
         clip = self._selected_clip()

@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
-    TimelineTransition,
+    AudioKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    TimelineMarker, TimelineTrack, TimelineTransition,
 )
 
 
@@ -446,3 +446,93 @@ def test_audio_model_rejects_invalid_levels_fades_and_keyframes():
         )
     with pytest.raises(ValueError, match="volumen"):
         TimelineTrack("audio-1", "Audio", "audio", 0, volume=1.2)
+
+def test_audio_processing_and_track_roles_round_trip_with_legacy_defaults():
+    document = make_document()
+    original_track = document.tracks[0]
+    original_clip = original_track.clips[0]
+    processed_clip = TimelineClip(
+        original_clip.clip_id,
+        original_clip.asset_id,
+        original_clip.track_id,
+        original_clip.timeline_start,
+        original_clip.source_start,
+        original_clip.source_end,
+        volume=0.7,
+        audio_normalize=True,
+        audio_target_lufs=-14.5,
+        audio_noise_reduction=0.45,
+        voice_denoise_model_path="/models/voice.rnnn",
+        audio_keyframes=(AudioKeyframe(0.5, 0.4),),
+    )
+    processed_track = TimelineTrack(
+        original_track.track_id,
+        original_track.name,
+        original_track.kind,
+        original_track.order,
+        (processed_clip,),
+        audio_role="music",
+        ducking_enabled=True,
+        ducking_threshold=0.03,
+        ducking_ratio=6.0,
+        ducking_attenuation_db=14.0,
+        ducking_attack_ms=30,
+        ducking_release_ms=520,
+    )
+    project = TimelineDocument(
+        document.name, assets=document.assets, tracks=(processed_track,),
+    )
+
+    restored = TimelineDocument.from_payload(project.to_payload())
+    assert restored == project
+    assert restored.tracks[0].audio_role == "music"
+    assert restored.tracks[0].ducking_enabled is True
+    assert restored.tracks[0].ducking_attenuation_db == pytest.approx(14.0)
+    assert restored.tracks[0].clips[0].audio_normalize is True
+    assert restored.tracks[0].clips[0].audio_target_lufs == pytest.approx(-14.5)
+    assert restored.tracks[0].clips[0].audio_noise_reduction == pytest.approx(0.45)
+    assert restored.tracks[0].clips[0].voice_denoise_model_path == "/models/voice.rnnn"
+
+    legacy_payload = project.to_payload()
+    old_track = legacy_payload["tracks"][0]
+    old_clip = old_track["clips"][0]
+    for key in (
+        "audio_normalize", "audio_target_lufs",
+        "audio_noise_reduction", "voice_denoise_model_path",
+    ):
+        old_clip.pop(key)
+    for key in (
+        "audio_role", "ducking_enabled", "ducking_threshold", "ducking_ratio",
+        "ducking_attenuation_db", "ducking_attack_ms", "ducking_release_ms",
+    ):
+        old_track.pop(key)
+    legacy = TimelineDocument.from_payload(legacy_payload)
+    assert legacy.tracks[0].audio_role == "standard"
+    assert legacy.tracks[0].ducking_enabled is False
+    assert legacy.tracks[0].clips[0].audio_normalize is False
+    assert legacy.tracks[0].clips[0].audio_noise_reduction == 0.0
+    assert legacy.tracks[0].clips[0].voice_denoise_model_path == ""
+
+
+def test_audio_processing_and_routing_models_reject_invalid_values():
+    document = make_document()
+    clip = document.tracks[0].clips[0]
+    with pytest.raises(ValueError, match="LUFS"):
+        TimelineClip(
+            clip.clip_id, clip.asset_id, clip.track_id,
+            clip.timeline_start, clip.source_start, clip.source_end,
+            audio_target_lufs=-30.0,
+        )
+    with pytest.raises(ValueError, match="reducción de ruido"):
+        TimelineClip(
+            clip.clip_id, clip.asset_id, clip.track_id,
+            clip.timeline_start, clip.source_start, clip.source_end,
+            audio_noise_reduction=1.5,
+        )
+    with pytest.raises(ValueError, match="rol de audio"):
+        TimelineTrack("music", "Música", "audio", 1, audio_role="background")
+    with pytest.raises(ValueError, match="atenuación"):
+        TimelineTrack(
+            "music", "Música", "audio", 1,
+            ducking_attenuation_db=40.0,
+        )
