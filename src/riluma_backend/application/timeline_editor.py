@@ -533,8 +533,9 @@ class TimelineEditor:
         ):
             raise TimelineEditError("Otro clip ocupa el espacio de la transición en esta pista.")
 
+        shift_amount = incoming.timeline_start - transition_start
         shifted = tuple(
-            replace(item, timeline_start=item.timeline_start - duration)
+            replace(item, timeline_start=item.timeline_start - shift_amount)
             if item.timeline_start >= incoming.timeline_start - 1e-6
             else item
             for item in from_track.clips
