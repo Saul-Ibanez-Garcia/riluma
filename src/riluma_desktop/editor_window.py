@@ -42,7 +42,8 @@ from project_recovery import ProjectRecoveryService
 from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
+    SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    TimelineMarker, TimelineTrack,
 )
 from .preview_worker import TimelinePreviewWorker
 from .audio_separation_worker import AudioSeparationWorker
@@ -2091,6 +2092,44 @@ class RilumaEditorWindow(QMainWindow):
         self.transform_clip_label.setWordWrap(True)
         layout.addWidget(self.transform_clip_label)
 
+        speed_heading = QLabel("Velocidad")
+        speed_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
+        layout.addWidget(speed_heading)
+        speed_form = QFormLayout()
+        speed_form.setContentsMargins(0, 0, 0, 0)
+        speed_form.setHorizontalSpacing(8)
+        speed_form.setVerticalSpacing(6)
+        self.speed_rate_spin = self._make_transform_spin(
+            0.1, 16.0, 1.0, 0.1, "x",
+        )
+        self.speed_interpolation_combo = QComboBox()
+        self.speed_interpolation_combo.addItem("Lineal", "linear")
+        self.speed_interpolation_combo.addItem("Acelerar", "ease_in")
+        self.speed_interpolation_combo.addItem("Desacelerar", "ease_out")
+        self.speed_interpolation_combo.addItem("Suave", "ease_in_out")
+        self.speed_interpolation_combo.currentIndexChanged.connect(
+            self._set_current_speed_keyframe_interpolation
+        )
+        speed_form.addRow("Velocidad del punto", self.speed_rate_spin)
+        speed_form.addRow("Curva al siguiente", self.speed_interpolation_combo)
+        layout.addLayout(speed_form)
+        speed_actions = QHBoxLayout()
+        self.add_speed_keyframe_button = QPushButton("◇ Añadir punto")
+        self.add_speed_keyframe_button.setObjectName("accentButton")
+        self.add_speed_keyframe_button.clicked.connect(
+            self._add_current_speed_keyframe
+        )
+        self.remove_speed_keyframe_button = QPushButton("Quitar")
+        self.remove_speed_keyframe_button.clicked.connect(
+            self._remove_current_speed_keyframe
+        )
+        speed_actions.addWidget(self.add_speed_keyframe_button, 1)
+        speed_actions.addWidget(self.remove_speed_keyframe_button)
+        layout.addLayout(speed_actions)
+        self.speed_keyframe_count_label = QLabel("Velocidad constante")
+        self.speed_keyframe_count_label.setObjectName("muted")
+        layout.addWidget(self.speed_keyframe_count_label)
+
         self.inspector_tabs = QTabWidget()
         self.inspector_tabs.setDocumentMode(True)
         video_page = QWidget()
@@ -2811,6 +2850,14 @@ class RilumaEditorWindow(QMainWindow):
             self._move_clips_between_tracks
         )
         self.timeline.clip_trim_requested.connect(self._trim_clip)
+        self.timeline.clip_keyframe_move_requested.connect(
+            self._move_clip_keyframe
+        )
+        self.timeline.clip_speed_keyframe_move_requested.connect(
+            self._move_clip_speed_keyframe
+        )
+        self.timeline.clip_slip_requested.connect(self._slip_clip)
+        self.timeline.clip_roll_requested.connect(self._roll_edit)
         self.timeline.marker_selected.connect(self._select_timeline_marker)
         self.timeline.marker_rename_requested.connect(self._rename_timeline_marker)
         self.timeline.marker_delete_requested.connect(self._delete_timeline_marker)
