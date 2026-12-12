@@ -438,6 +438,7 @@ def build_timeline_render_command(
             graph.append(
                 f"{''.join(f'[{label}]' for label in segment_labels)}"
                 f"concat=n={len(segment_labels)}:v=1:a=0,"
+                f"trim=duration={_number(clip.duration)},"
                 f"setpts=PTS-STARTPTS+{_number(clip.timeline_start)}/TB"
                 f"[{speed_concat_label}]"
             )
@@ -552,6 +553,7 @@ def build_timeline_render_command(
             graph.append(
                 f"{''.join(f'[{label}]' for label in segment_labels)}"
                 f"concat=n={len(segment_labels)}:v=0:a=1,"
+                f"atrim=duration={_number(clip.duration)},"
                 f"asetpts=PTS-STARTPTS[{speed_concat_label}]"
             )
             audio_input = f"[{speed_concat_label}]"
