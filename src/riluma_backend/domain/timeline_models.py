@@ -589,6 +589,7 @@ class TimelineTrack:
     ducking_enabled: bool = False
     ducking_threshold: float = 0.025
     ducking_ratio: float = 5.0
+    ducking_attenuation_db: float = 12.0
     ducking_attack_ms: int = 24
     ducking_release_ms: int = 440
 
@@ -611,6 +612,9 @@ class TimelineTrack:
         ducking_ratio = _finite_number(
             self.ducking_ratio, "ratio de ducking", minimum=1.0,
         )
+        ducking_attenuation_db = _finite_number(
+            self.ducking_attenuation_db, "atenuación de ducking", minimum=0.0,
+        )
         try:
             ducking_attack_ms = int(self.ducking_attack_ms)
             ducking_release_ms = int(self.ducking_release_ms)
@@ -622,6 +626,8 @@ class TimelineTrack:
             raise ValueError("El umbral de ducking debe estar entre 0.001 y 0.2.")
         if ducking_ratio > 20.0:
             raise ValueError("El ratio de ducking no puede superar 20:1.")
+        if ducking_attenuation_db > 30.0:
+            raise ValueError("La atenuación de ducking no puede superar 30 dB.")
         if not 1 <= ducking_attack_ms <= 1000:
             raise ValueError("El ataque de ducking debe estar entre 1 y 1000 ms.")
         if not 10 <= ducking_release_ms <= 5000:
@@ -646,6 +652,7 @@ class TimelineTrack:
         object.__setattr__(self, "ducking_enabled", bool(self.ducking_enabled))
         object.__setattr__(self, "ducking_threshold", ducking_threshold)
         object.__setattr__(self, "ducking_ratio", ducking_ratio)
+        object.__setattr__(self, "ducking_attenuation_db", ducking_attenuation_db)
         object.__setattr__(self, "ducking_attack_ms", ducking_attack_ms)
         object.__setattr__(self, "ducking_release_ms", ducking_release_ms)
 
@@ -668,6 +675,7 @@ class TimelineTrack:
             ducking_enabled=value.get("ducking_enabled", False),
             ducking_threshold=value.get("ducking_threshold", 0.025),
             ducking_ratio=value.get("ducking_ratio", 5.0),
+            ducking_attenuation_db=value.get("ducking_attenuation_db", 12.0),
             ducking_attack_ms=value.get("ducking_attack_ms", 24),
             ducking_release_ms=value.get("ducking_release_ms", 440),
         )
@@ -687,6 +695,7 @@ class TimelineTrack:
             "ducking_enabled": self.ducking_enabled,
             "ducking_threshold": self.ducking_threshold,
             "ducking_ratio": self.ducking_ratio,
+            "ducking_attenuation_db": self.ducking_attenuation_db,
             "ducking_attack_ms": self.ducking_attack_ms,
             "ducking_release_ms": self.ducking_release_ms,
         }
