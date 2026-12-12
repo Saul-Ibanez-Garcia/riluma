@@ -764,3 +764,55 @@ def test_timeline_canvas_drag_moves_speed_curve_point_and_slip_roll_gestures(qap
     assert roll_events[-1][0:2] == ("roll-left", "roll-right")
     assert roll_events[-1][2] == pytest.approx(1.0)
     canvas.close()
+
+
+
+def test_color_grading_controls_apply_to_video_and_request_rendered_preview(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "graded-shot.mp4"
+    source.write_bytes(b"fake video")
+    monkeypatch.setattr(
+        editor_window, "probe_media",
+        lambda _path, _stream: (8.0, {"video", "audio"}),
+    )
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    preview_requests = []
+    monkeypatch.setattr(
+        window, "_prepare_timeline_preview",
+        lambda: preview_requests.append(True),
+    )
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    clip = window._editor.insert_clip(
+        "video-1", asset.asset_id, 0.0, 0.0, 8.0,
+    )
+    window._select_clip(clip.clip_id)
+
+    assert window.inspector_tabs.currentIndex() == 0
+    assert window.color_exposure_spin.isEnabled()
+    assert window.color_contrast_spin.isEnabled()
+    window.color_exposure_spin.setValue(1.2)
+    window.color_contrast_spin.setValue(1.25)
+    window.color_saturation_spin.setValue(1.1)
+    window._apply_clip_color_grading()
+
+    updated = window._selected_clip()
+    assert updated.exposure_ev == pytest.approx(1.2)
+    assert updated.contrast == pytest.approx(1.25)
+    assert updated.saturation == pytest.approx(1.1)
+    assert updated.has_color_grading
+    assert preview_requests == [True]
+    assert window.color_temperature_spin.isEnabled()
+
+    window.reset_color_button.click()
+    reset_clip = window._selected_clip()
+    assert not reset_clip.has_color_grading
+    assert reset_clip.contrast == pytest.approx(1.0)
+    assert reset_clip.saturation == pytest.approx(1.0)
+    assert window.color_exposure_spin.value() == pytest.approx(0.0)
+
+    window.close()

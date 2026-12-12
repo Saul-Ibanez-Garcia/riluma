@@ -408,6 +408,13 @@ class TimelineClip:
     voice_denoise_model_path: str = ""
     group_id: str = ""
     speed_keyframes: tuple[SpeedKeyframe, ...] = field(default_factory=tuple)
+    exposure_ev: float = 0.0
+    contrast: float = 1.0
+    saturation: float = 1.0
+    temperature: float = 0.0
+    tint: float = 0.0
+    highlights: float = 0.0
+    shadows: float = 0.0
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -436,10 +443,25 @@ class TimelineClip:
         audio_noise_reduction = _finite_number(
             self.audio_noise_reduction, "reducción de ruido", minimum=0.0,
         )
+        exposure_ev = _finite_number(self.exposure_ev, "exposición")
+        contrast = _finite_number(self.contrast, "contraste", minimum=0.0)
+        saturation = _finite_number(self.saturation, "saturación", minimum=0.0)
+        temperature = _finite_number(self.temperature, "temperatura")
+        tint = _finite_number(self.tint, "matiz")
+        highlights = _finite_number(self.highlights, "luces")
+        shadows = _finite_number(self.shadows, "sombras")
         if not -24.0 <= audio_target_lufs <= -9.0:
             raise ValueError("La normalización de audio debe estar entre -24 y -9 LUFS.")
         if audio_noise_reduction > 1.0:
             raise ValueError("La reducción de ruido debe estar entre 0 y 100 %.")
+        if not -3.0 <= exposure_ev <= 3.0:
+            raise ValueError("La exposición debe estar entre -3 y +3 EV.")
+        if not 0.0 <= contrast <= 2.0 or not 0.0 <= saturation <= 2.0:
+            raise ValueError("Contraste y saturación deben estar entre 0 y 200 %.")
+        if any(not -100.0 <= value <= 100.0 for value in (
+            temperature, tint, highlights, shadows,
+        )):
+            raise ValueError("Temperatura, matiz, luces y sombras deben estar entre -100 y +100.")
         voice_denoise_model_path = str(self.voice_denoise_model_path or "").strip()
         group_id = str(self.group_id or "").strip()
         if len(group_id) > 128:
@@ -507,6 +529,13 @@ class TimelineClip:
             if index and frame.time_seconds - audio_keyframes[index - 1].time_seconds <= 1e-6:
                 raise ValueError("Un clip no puede contener dos fotogramas de audio en el mismo instante.")
         object.__setattr__(self, "opacity", opacity)
+        object.__setattr__(self, "exposure_ev", exposure_ev)
+        object.__setattr__(self, "contrast", contrast)
+        object.__setattr__(self, "saturation", saturation)
+        object.__setattr__(self, "temperature", temperature)
+        object.__setattr__(self, "tint", tint)
+        object.__setattr__(self, "highlights", highlights)
+        object.__setattr__(self, "shadows", shadows)
         object.__setattr__(self, "keyframes", keyframes)
         object.__setattr__(self, "volume", volume)
         object.__setattr__(self, "fade_in_seconds", fade_in_seconds)
@@ -526,6 +555,18 @@ class TimelineClip:
             0.0, self.source_end - self.source_start,
             self.playback_rate, self.speed_keyframes,
         )
+
+    @property
+    def has_color_grading(self) -> bool:
+        return any((
+            abs(self.exposure_ev) > 1e-9,
+            abs(self.contrast - 1.0) > 1e-9,
+            abs(self.saturation - 1.0) > 1e-9,
+            abs(self.temperature) > 1e-9,
+            abs(self.tint) > 1e-9,
+            abs(self.highlights) > 1e-9,
+            abs(self.shadows) > 1e-9,
+        ))
 
     def playback_rate_at_source_offset(self, source_offset: float) -> float:
         offset = min(
@@ -773,6 +814,13 @@ class TimelineClip:
             audio_noise_reduction=value.get("audio_noise_reduction", 0.0),
             voice_denoise_model_path=value.get("voice_denoise_model_path", ""),
             group_id=value.get("group_id", ""),
+            exposure_ev=value.get("exposure_ev", 0.0),
+            contrast=value.get("contrast", 1.0),
+            saturation=value.get("saturation", 1.0),
+            temperature=value.get("temperature", 0.0),
+            tint=value.get("tint", 0.0),
+            highlights=value.get("highlights", 0.0),
+            shadows=value.get("shadows", 0.0),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -807,6 +855,13 @@ class TimelineClip:
             "audio_noise_reduction": self.audio_noise_reduction,
             "voice_denoise_model_path": self.voice_denoise_model_path,
             "group_id": self.group_id,
+            "exposure_ev": self.exposure_ev,
+            "contrast": self.contrast,
+            "saturation": self.saturation,
+            "temperature": self.temperature,
+            "tint": self.tint,
+            "highlights": self.highlights,
+            "shadows": self.shadows,
         }
 
 

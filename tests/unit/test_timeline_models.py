@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -600,3 +601,64 @@ def test_speed_curve_rejects_duplicate_points_and_points_outside_source_range():
             "outside-speed", "asset-1", "video-1", 0.0, 0.0, 8.0,
             speed_keyframes=(SpeedKeyframe(9.0, 2.0),),
         )
+
+
+
+def test_color_grading_round_trips_and_legacy_projects_default_to_neutral():
+    document = make_document()
+    clip = replace(
+        document.tracks[0].clips[0],
+        exposure_ev=1.25,
+        contrast=1.35,
+        saturation=0.8,
+        temperature=42.0,
+        tint=-18.0,
+        highlights=25.0,
+        shadows=-30.0,
+    )
+    track = replace(document.tracks[0], clips=(clip,))
+    project = replace(document, tracks=(track,))
+    restored = TimelineDocument.from_payload(project.to_payload())
+    restored_clip = restored.tracks[0].clips[0]
+    assert restored_clip.has_color_grading
+    assert (
+        restored_clip.exposure_ev, restored_clip.contrast,
+        restored_clip.saturation, restored_clip.temperature,
+        restored_clip.tint, restored_clip.highlights, restored_clip.shadows,
+    ) == pytest.approx((1.25, 1.35, 0.8, 42.0, -18.0, 25.0, -30.0))
+
+    legacy_payload = project.to_payload()
+    raw_clip = legacy_payload["tracks"][0]["clips"][0]
+    for key in (
+        "exposure_ev", "contrast", "saturation", "temperature",
+        "tint", "highlights", "shadows",
+    ):
+        raw_clip.pop(key)
+    legacy_clip = TimelineDocument.from_payload(legacy_payload).tracks[0].clips[0]
+    assert not legacy_clip.has_color_grading
+    assert (
+        legacy_clip.exposure_ev, legacy_clip.contrast, legacy_clip.saturation,
+        legacy_clip.temperature, legacy_clip.tint,
+        legacy_clip.highlights, legacy_clip.shadows,
+    ) == (0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"exposure_ev": 3.1},
+        {"exposure_ev": -3.1},
+        {"contrast": 2.1},
+        {"contrast": -0.1},
+        {"saturation": 2.1},
+        {"saturation": -0.1},
+        {"temperature": 101.0},
+        {"tint": -101.0},
+        {"highlights": 101.0},
+        {"shadows": -101.0},
+    ],
+)
+def test_color_grading_rejects_values_outside_supported_ranges(values):
+    clip = make_document().tracks[0].clips[0]
+    with pytest.raises(ValueError):
+        replace(clip, **values)

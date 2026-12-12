@@ -2266,6 +2266,62 @@ class RilumaEditorWindow(QMainWindow):
         )
         video_layout.addWidget(self.reset_transform_button)
 
+        color_heading = QLabel("Corrección de color")
+        color_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
+        video_layout.addWidget(color_heading)
+        color_form = QFormLayout()
+        color_form.setContentsMargins(0, 0, 0, 0)
+        color_form.setHorizontalSpacing(8)
+        color_form.setVerticalSpacing(7)
+        self.color_exposure_spin = self._make_transform_spin(
+            -3.0, 3.0, 0.0, 0.1, " EV",
+        )
+        self.color_contrast_spin = self._make_transform_spin(
+            0.0, 2.0, 1.0, 0.05, "",
+        )
+        self.color_saturation_spin = self._make_transform_spin(
+            0.0, 2.0, 1.0, 0.05, "",
+        )
+        self.color_temperature_spin = self._make_transform_spin(
+            -100.0, 100.0, 0.0, 1.0, "",
+        )
+        self.color_tint_spin = self._make_transform_spin(
+            -100.0, 100.0, 0.0, 1.0, "",
+        )
+        self.color_highlights_spin = self._make_transform_spin(
+            -100.0, 100.0, 0.0, 1.0, "",
+        )
+        self.color_shadows_spin = self._make_transform_spin(
+            -100.0, 100.0, 0.0, 1.0, "",
+        )
+        for spin in (
+            self.color_exposure_spin, self.color_contrast_spin,
+            self.color_saturation_spin, self.color_temperature_spin,
+            self.color_tint_spin, self.color_highlights_spin,
+            self.color_shadows_spin,
+        ):
+            spin.setDecimals(2)
+        color_form.addRow("Exposición", self.color_exposure_spin)
+        color_form.addRow("Contraste", self.color_contrast_spin)
+        color_form.addRow("Saturación", self.color_saturation_spin)
+        color_form.addRow("Temperatura", self.color_temperature_spin)
+        color_form.addRow("Matiz", self.color_tint_spin)
+        color_form.addRow("Luces", self.color_highlights_spin)
+        color_form.addRow("Sombras", self.color_shadows_spin)
+        video_layout.addLayout(color_form)
+
+        color_note = QLabel(
+            "Ajustes no destructivos por clip. El monitor usa una previsualización "
+            "renderizada para mostrar el color con precisión."
+        )
+        color_note.setObjectName("muted")
+        color_note.setWordWrap(True)
+        video_layout.addWidget(color_note)
+        self.reset_color_button = QPushButton("Restablecer color")
+        self.reset_color_button.clicked.connect(self._reset_clip_color_grading)
+        self.reset_color_button.setEnabled(False)
+        video_layout.addWidget(self.reset_color_button)
+
         audio_heading = QLabel("Audio")
         audio_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
         audio_layout.addWidget(audio_heading)
@@ -2457,6 +2513,18 @@ class RilumaEditorWindow(QMainWindow):
         )
         for spin in self._transform_spins:
             spin.editingFinished.connect(self._apply_clip_transform)
+            spin.setEnabled(False)
+        self._color_grading_spins = (
+            self.color_exposure_spin,
+            self.color_contrast_spin,
+            self.color_saturation_spin,
+            self.color_temperature_spin,
+            self.color_tint_spin,
+            self.color_highlights_spin,
+            self.color_shadows_spin,
+        )
+        for spin in self._color_grading_spins:
+            spin.editingFinished.connect(self._apply_clip_color_grading)
             spin.setEnabled(False)
         self.keyframe_button.setEnabled(False)
         self.remove_keyframe_button.setEnabled(False)
@@ -3749,6 +3817,26 @@ class RilumaEditorWindow(QMainWindow):
         for spin in self._transform_spins:
             spin.setEnabled(can_transform)
         self.reset_transform_button.setEnabled(can_transform)
+        can_color_grade = bool(
+            has_visual_clip
+            and asset.media_type in ("video", "image")
+            and not track.locked
+        )
+        color_values = (
+            clip.exposure_ev if clip else 0.0,
+            clip.contrast if clip else 1.0,
+            clip.saturation if clip else 1.0,
+            clip.temperature if clip else 0.0,
+            clip.tint if clip else 0.0,
+            clip.highlights if clip else 0.0,
+            clip.shadows if clip else 0.0,
+        )
+        for spin, value in zip(self._color_grading_spins, color_values):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+            spin.setEnabled(can_color_grade)
+        self.reset_color_button.setEnabled(can_color_grade)
         self.keyframe_button.setEnabled(can_transform)
         self.remove_keyframe_button.setEnabled(can_transform)
 
@@ -4450,6 +4538,63 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._refresh_timeline()
         self.statusBar().showMessage("Fotograma clave eliminado.", 3500)
+
+    def _reset_clip_color_grading(self) -> None:
+        defaults = (0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+        for spin, value in zip(self._color_grading_spins, defaults):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self._apply_clip_color_grading()
+
+    def _apply_clip_color_grading(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        track, _selected = self._find_clip(clip.clip_id)
+        asset = next(
+            (item for item in self._editor.document.assets if item.asset_id == clip.asset_id),
+            None,
+        )
+        if (
+            track is None or track.kind not in ("video", "overlay")
+            or asset is None or asset.media_type not in ("video", "image")
+        ):
+            return
+        try:
+            updated = self._editor.set_clip_color_grading(
+                clip.clip_id,
+                exposure_ev=self.color_exposure_spin.value(),
+                contrast=self.color_contrast_spin.value(),
+                saturation=self.color_saturation_spin.value(),
+                temperature=self.color_temperature_spin.value(),
+                tint=self.color_tint_spin.value(),
+                highlights=self.color_highlights_spin.value(),
+                shadows=self.color_shadows_spin.value(),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo corregir el color: {exc}", 5000,
+            )
+            self._refresh_transform_inspector()
+            return
+        if updated == clip:
+            return
+        self._stop_live_timeline_monitor()
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        if any(
+            item.has_color_grading
+            for candidate in self._editor.document.tracks
+            for item in candidate.clips
+        ):
+            self._prepare_timeline_preview()
+        else:
+            self._start_live_timeline_monitor()
+        self.statusBar().showMessage(
+            "Corrección de color guardada en el clip; se actualizó la previsualización.",
+            5000,
+        )
 
     def _apply_clip_transform(self) -> None:
         clip = self._selected_clip()
@@ -5477,18 +5622,30 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.activateWindow()
 
     def _start_live_timeline_monitor(self) -> None:
-        if self._live_compositor is None or self.video_widget is None:
-            self.statusBar().showMessage(
-                "El monitor multipista requiere Qt Multimedia (PySide6-Addons).",
-                6000,
-            )
-            return
         if self._render_worker is not None and self._render_worker.isRunning():
             self.statusBar().showMessage("Espera a que termine la exportación.", 4000)
             return
         document = self._editor.document
         if document.duration <= 0:
             self.statusBar().showMessage("La línea de tiempo está vacía.", 3500)
+            return
+        if any(
+            clip.has_color_grading
+            for track in document.tracks
+            for clip in track.clips
+            if clip.enabled and not track.hidden
+        ):
+            self.statusBar().showMessage(
+                "El color se muestra mediante la previsualización renderizada para conservar los ajustes.",
+                5000,
+            )
+            self._prepare_timeline_preview()
+            return
+        if self._live_compositor is None or self.video_widget is None:
+            self.statusBar().showMessage(
+                "El monitor multipista requiere Qt Multimedia (PySide6-Addons).",
+                6000,
+            )
             return
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self._cancel_timeline_preview()

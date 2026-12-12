@@ -83,7 +83,8 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 ### Etapa 5 — Acabado profesional
 
 - Keyframes, rampas de velocidad, mezcla de audio y automatización.
-- Corrección de color y efectos configurables.
+- [x] Corrección de color básica no destructiva por clip: exposición, contraste, saturación, temperatura, matiz, luces y sombras; controles en el inspector y filtros aplicados al render FFmpeg.
+- [ ] Biblioteca de LUT, scopes de color, comparación antes/después y efectos configurables.
 - Proxies, caché de fotogramas y optimización para GPU.
 - Gestión de fuentes offline, relink y paquetes portables de proyecto.
 
@@ -140,3 +141,8 @@ Las transformaciones y sus fotogramas clave se almacenan en cada clip y se inclu
 
 
 Consulta [Edición avanzada de la línea de tiempo](ADVANCED_TIMELINE_EDITING.md) para los atajos y las restricciones de estas operaciones.
+
+
+### Corrección de color por clip — primera entrega
+
+Cada clip de vídeo o imagen puede guardar exposición (-3 a +3 EV), contraste y saturación (0–200 %), temperatura y matiz (-100 a +100), y ajustes de luces y sombras. Los valores son no destructivos, se serializan dentro del clip, conservan compatibilidad con proyectos anteriores y participan en undo/redo. El inspector de Vídeo presenta los siete controles. FFmpeg aplica exposición, ecualización, balance de color y curvas tonales durante la exportación y al generar la previsualización del montaje. Cuando hay ajustes de color, el monitor utiliza la previsualización renderizada en lugar del compositor Qt en vivo, para que la imagen mostrada coincida con los filtros de exportación. La biblioteca de LUT, los scopes, el antes/después y los efectos apilables quedan para una etapa posterior.
