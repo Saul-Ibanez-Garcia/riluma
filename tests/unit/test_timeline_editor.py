@@ -1252,3 +1252,51 @@ def test_roll_clamps_incoming_audio_fades_to_the_shortened_clip():
     assert right_after.fade_in_seconds == pytest.approx(0.0)
     assert right_after.fade_out_seconds == pytest.approx(3.25)
     assert right_after.fade_in_seconds + right_after.fade_out_seconds <= right_after.duration + 1e-6
+
+
+
+def test_clip_color_grading_is_non_destructive_and_reversible():
+    editor = make_editor()
+    clip = add_clip(editor)
+
+    updated = editor.set_clip_color_grading(
+        clip.clip_id,
+        exposure_ev=1.0,
+        contrast=1.2,
+        saturation=1.15,
+        temperature=25.0,
+        tint=-10.0,
+        highlights=18.0,
+        shadows=-22.0,
+    )
+
+    assert updated.has_color_grading
+    assert updated.exposure_ev == pytest.approx(1.0)
+    assert editor.can_undo
+    assert editor.undo()
+    restored = editor.document.tracks[0].clips[0]
+    assert not restored.has_color_grading
+    assert editor.redo()
+    assert editor.document.tracks[0].clips[0] == updated
+
+
+def test_clip_color_grading_rejects_audio_assets_and_locked_tracks():
+    editor = make_editor()
+    clip = add_clip(editor)
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        locked_editor = make_editor(locked=True)
+        locked_editor.set_clip_color_grading(clip.clip_id, exposure_ev=1.0)
+
+    audio_asset = TimelineAsset("audio", "/media/sound.wav", "audio", 12.0)
+    audio_track = TimelineTrack("audio-track", "Audio", "audio", 2)
+    document = editor.document
+    editor._commit(replace(
+        document,
+        assets=(*document.assets, audio_asset),
+        tracks=(*document.tracks, replace(
+            audio_track,
+            clips=(TimelineClip("audio-clip", "audio", "audio-track", 0.0, 0.0, 5.0),),
+        )),
+    ))
+    with pytest.raises(TimelineEditError, match="vídeo e imágenes"):
+        editor.set_clip_color_grading("audio-clip", exposure_ev=1.0)

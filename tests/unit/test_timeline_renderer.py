@@ -601,3 +601,37 @@ def test_renderer_segments_variable_video_and_audio_speed_curves(tmp_path: Path)
     assert "concat=n=12:v=0:a=1" in graph
     assert "atempo=" in graph
     assert "setpts=PTS-STARTPTS+0/TB" in graph
+
+
+
+def test_render_graph_applies_per_clip_color_grading_filters(tmp_path: Path):
+    document = make_document(tmp_path)
+    video_track = document.tracks[0]
+    graded_clip = replace(
+        video_track.clips[0],
+        exposure_ev=1.5,
+        contrast=1.25,
+        saturation=1.4,
+        temperature=35.0,
+        tint=-20.0,
+        highlights=30.0,
+        shadows=-25.0,
+    )
+    graded_document = replace(
+        document,
+        tracks=(
+            replace(video_track, clips=(graded_clip, *video_track.clips[1:])),
+            *document.tracks[1:],
+        ),
+    )
+    command = build_timeline_render_command(
+        graded_document,
+        tmp_path / "graded.mp4",
+        ffmpeg_path="ffmpeg",
+        audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+    assert "exposure=exposure=1.5:black=0" in graph
+    assert "eq=contrast=1.25:saturation=1.4" in graph
+    assert "colorbalance=" in graph
+    assert "curves=all='0/0 0.25/0.2125 0.5/0.5 0.75/0.795 1/1'" in graph

@@ -99,6 +99,46 @@ def _ffmpeg_color(value: str) -> str:
     return "0x" + value.lstrip("#").upper()
 
 
+def _color_grading_filters(clip: TimelineClip) -> list[str]:
+    """Construye filtros FFmpeg para la corrección de color por clip."""
+    filters: list[str] = []
+    if abs(clip.exposure_ev) > 1e-9:
+        filters.append(
+            f"exposure=exposure={_number(clip.exposure_ev)}:black=0"
+        )
+    if (
+        abs(clip.contrast - 1.0) > 1e-9
+        or abs(clip.saturation - 1.0) > 1e-9
+    ):
+        filters.append(
+            f"eq=contrast={_number(clip.contrast)}:"
+            f"saturation={_number(clip.saturation)}"
+        )
+    if abs(clip.temperature) > 1e-9 or abs(clip.tint) > 1e-9:
+        warmth = clip.temperature / 100.0 * 0.30
+        magenta = clip.tint / 100.0 * 0.24
+        red = warmth + magenta * 0.5
+        green = -magenta
+        blue = -warmth + magenta * 0.5
+        filters.append(
+            "colorbalance="
+            f"rs={_number(red * 0.8)}:gs={_number(green * 0.8)}:bs={_number(blue * 0.8)}:"
+            f"rm={_number(red)}:gm={_number(green)}:bm={_number(blue)}:"
+            f"rh={_number(red * 0.8)}:gh={_number(green * 0.8)}:bh={_number(blue * 0.8)}:pl=1"
+        )
+    if abs(clip.highlights) > 1e-9 or abs(clip.shadows) > 1e-9:
+        shadow_output = 0.25 + clip.shadows / 100.0 * 0.15
+        highlight_output = 0.75 + clip.highlights / 100.0 * 0.15
+        filters.append(
+            "curves=all='0/0 "
+            f"0.25/{_number(shadow_output)} "
+            f"0.5/0.5 "
+            f"0.75/{_number(highlight_output)} "
+            "1/1'"
+        )
+    return filters
+
+
 def _text_filter(clip: TimelineClip, asset: TimelineAsset) -> str:
     content = asset.text_content
     if not content and asset.path:
@@ -453,6 +493,7 @@ def build_timeline_render_command(
             *initial_setpts,
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "setsar=1",
+            *_color_grading_filters(clip),
         ]
         scale_x_animated = _property_is_animated(clip, "scale_x")
         scale_y_animated = _property_is_animated(clip, "scale_y")

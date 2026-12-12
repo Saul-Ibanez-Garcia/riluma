@@ -1133,6 +1133,44 @@ class TimelineEditor:
         self._replace_clip(track, updated_clip)
         return updated_clip
 
+    def set_clip_color_grading(
+        self,
+        clip_id: str,
+        *,
+        exposure_ev: float | None = None,
+        contrast: float | None = None,
+        saturation: float | None = None,
+        temperature: float | None = None,
+        tint: float | None = None,
+        highlights: float | None = None,
+        shadows: float | None = None,
+    ) -> TimelineClip:
+        """Aplica corrección de color no destructiva a un clip visual."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        asset = self._asset(clip.asset_id)
+        if asset.media_type not in {"video", "image"}:
+            raise TimelineEditError("La corrección de color solo se aplica a vídeo e imágenes.")
+        changes = {
+            key: value for key, value in {
+                "exposure_ev": exposure_ev,
+                "contrast": contrast,
+                "saturation": saturation,
+                "temperature": temperature,
+                "tint": tint,
+                "highlights": highlights,
+                "shadows": shadows,
+            }.items() if value is not None
+        }
+        if not changes:
+            return clip
+        try:
+            updated_clip = replace(clip, **changes)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return updated_clip
+
     def set_clip_audio_properties(
         self,
         clip_id: str,
