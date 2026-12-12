@@ -477,4 +477,6 @@ def test_insert_overwrite_and_global_ripple_commands_are_exposed(qapp, tmp_path:
 
     window._overwrite_selected_asset()
     assert window._selected_clip() is not None
+    window._ripple_delete_all_tracks_selected_clips()
+    assert not window._selected_clip_ids
     window.close()
