@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
-from riluma_backend.application.audio_stem_separation import separate_vocals
+from riluma_backend.infrastructure.audio_stem_separation import separate_vocals
 
 
 class AudioSeparationSignals(QObject):
