@@ -525,7 +525,10 @@ class TimelineEditor:
                             time_seconds=frame.time_seconds - removed_output_time,
                         )
                         for frame in right.keyframes
-                        if frame.time_seconds > removed_output_time + 1e-6
+                        if (
+                            frame.time_seconds > removed_output_time + 1e-6
+                            and frame.time_seconds <= right.duration - removed_output_time + 1e-6
+                        )
                     )
                 ) if right.keyframes else ()
                 if right.audio_keyframes:
@@ -539,7 +542,10 @@ class TimelineEditor:
                                 time_seconds=frame.time_seconds - removed_output_time,
                             )
                             for frame in right.audio_keyframes
-                            if frame.time_seconds > removed_output_time + 1e-6
+                            if (
+                                frame.time_seconds > removed_output_time + 1e-6
+                                and frame.time_seconds <= right.duration - removed_output_time + 1e-6
+                            )
                         ),
                     )
                 right_changes["fade_in_seconds"] = max(
