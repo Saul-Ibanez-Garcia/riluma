@@ -407,7 +407,29 @@ def render_timeline_preview_incremental(
         for clip in track.clips
         if clip.enabled and not track.hidden
     )
-    if document.transitions or has_timed_audio_effects:
+    has_clip_audio_processing = any(
+        clip.audio_normalize
+        or clip.audio_noise_reduction > 0.0
+        or bool(clip.voice_denoise_model_path)
+        for track in document.tracks
+        for clip in track.clips
+        if clip.enabled and not track.hidden
+    )
+    has_ducking_mix = (
+        any(track.audio_role == "voice" and not track.muted and not track.hidden
+            for track in document.tracks)
+        and any(
+            track.audio_role == "music" and track.ducking_enabled
+            and not track.muted and not track.hidden
+            for track in document.tracks
+        )
+    )
+    if (
+        document.transitions
+        or has_timed_audio_effects
+        or has_clip_audio_processing
+        or has_ducking_mix
+    ):
         report = log or (lambda _message: None)
         reason = (
             "transiciones o automatización/fundidos de audio"
