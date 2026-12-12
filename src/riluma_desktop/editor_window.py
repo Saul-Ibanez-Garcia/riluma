@@ -2916,6 +2916,8 @@ class RilumaEditorWindow(QMainWindow):
         )
         if incoming_asset is None or incoming_asset.media_type not in {"video", "image"}:
             return None
+        if min(clip.duration, incoming.duration) <= 2.0 / self._editor.document.frame_rate:
+            return None
         if any(
             transition.from_clip_id in {clip.clip_id, incoming.clip_id}
             or transition.to_clip_id in {clip.clip_id, incoming.clip_id}
@@ -2937,8 +2939,8 @@ class RilumaEditorWindow(QMainWindow):
             )
             return
         _track, outgoing, incoming = pair
-        maximum = min(outgoing.duration, incoming.duration, 10.0)
-        minimum = min(maximum, 1.0 / self._editor.document.frame_rate)
+        minimum = 1.0 / self._editor.document.frame_rate
+        maximum = min(outgoing.duration, incoming.duration, 10.0) - minimum
         duration, accepted = QInputDialog.getDouble(
             self, "Disolución cruzada", "Duración de la transición (segundos):",
             min(0.5, maximum), minimum, maximum, 2,
@@ -2983,8 +2985,8 @@ class RilumaEditorWindow(QMainWindow):
         incoming = self._find_clip(transition.to_clip_id)[1]
         if outgoing is None or incoming is None:
             return
-        maximum = min(outgoing.duration, incoming.duration, 10.0)
-        minimum = min(maximum, 1.0 / self._editor.document.frame_rate)
+        minimum = 1.0 / self._editor.document.frame_rate
+        maximum = min(outgoing.duration, incoming.duration, 10.0) - minimum
         duration, accepted = QInputDialog.getDouble(
             self, "Duración de la transición", "Duración en segundos:",
             transition.duration_seconds, minimum, maximum, 2,
