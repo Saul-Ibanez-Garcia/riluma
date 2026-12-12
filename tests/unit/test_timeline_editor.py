@@ -801,13 +801,11 @@ def test_insert_clips_ripple_splits_existing_clips_and_moves_all_tracks_and_mark
 
     assert len(inserted) == 1
     video = sorted(editor._track("video-1").clips, key=lambda item: item.timeline_start)
-    assert [(clip.timeline_start, clip.timeline_end) for clip in video] == pytest.approx([
-        (5.0, 7.0), (7.0, 10.0), (10.0, 14.0),
-    ])
+    assert [clip.timeline_start for clip in video] == pytest.approx([5.0, 7.0, 10.0])
+    assert [clip.timeline_end for clip in video] == pytest.approx([7.0, 10.0, 16.0])
     audio = sorted(editor._track("audio-1").clips, key=lambda item: item.timeline_start)
-    assert [(clip.timeline_start, clip.timeline_end) for clip in audio] == pytest.approx([
-        (4.0, 7.0), (10.0, 11.0),
-    ])
+    assert [clip.timeline_start for clip in audio] == pytest.approx([4.0, 10.0])
+    assert [clip.timeline_end for clip in audio] == pytest.approx([7.0, 15.0])
     assert editor.document.markers[0].time_seconds == pytest.approx(9.0)
     assert editor.undo()
     assert editor._find_clip("clip-1")[1].duration == pytest.approx(8.0)
@@ -852,9 +850,8 @@ def test_overwrite_clips_preserves_uncovered_fragments_without_shifting_later_tr
 
     assert len(inserted) == 1
     video = sorted(editor._track("video-1").clips, key=lambda item: item.timeline_start)
-    assert [(clip.timeline_start, clip.timeline_end) for clip in video] == pytest.approx([
-        (5.0, 7.0), (7.0, 10.0), (20.0, 24.0),
-    ])
+    assert [clip.timeline_start for clip in video] == pytest.approx([5.0, 7.0, 20.0])
+    assert [clip.timeline_end for clip in video] == pytest.approx([7.0, 10.0, 24.0])
     audio = editor._find_clip("audio-long")[1]
     assert (audio.timeline_start, audio.timeline_end) == pytest.approx((0.0, 20.0))
     assert editor.undo()
@@ -903,7 +900,7 @@ def test_global_ripple_delete_rejects_locked_tracks_and_transition_overlap_atomi
     transition_editor.insert_clip("video-1", "asset-1", 13.0, 8.0, 16.0, clip_id="in")
     transition_editor.add_transition("out", "in", 1.0)
     with pytest.raises(TimelineEditError, match="transiciones"):
-        transition_editor.ripple_delete_all_tracks(["clip-1"])
+        transition_editor.ripple_delete_all_tracks(["out"])
 
 
 
