@@ -2319,6 +2319,7 @@ class RilumaEditorWindow(QMainWindow):
         video_layout.addWidget(color_note)
         self.reset_color_button = QPushButton("Restablecer color")
         self.reset_color_button.clicked.connect(self._reset_clip_color_grading)
+        self.reset_color_button.setEnabled(False)
         video_layout.addWidget(self.reset_color_button)
 
         audio_heading = QLabel("Audio")
