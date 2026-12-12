@@ -16,3 +16,12 @@ Registro acumulativo de entregas fusionadas en `main`. El trabajo en revisión s
 - **Cambios:** hoja de ruta priorizada, estado persistente, protocolo de inicio/cierre, instrucciones persistentes y validador de continuidad en CI.
 - **CI:** ejecución asociada a la fusión `48927923879` figuraba como `queued` en la última consulta.
 
+
+## 2026-12-12 — PR #37: Motor base no destructivo de efectos
+- **Estado:** fusionada en `main`.
+- **Commit de implementación:** `8c834d369bb055c08813a6ffdbadbf4937b7f073`.
+- **Commit de fusión:** `40b62b86bcd1835e323c08815ab99364c8d41977`.
+- **Cambios:** modelo `TimelineEffect`, pila por clip, operaciones reversibles y diez filtros conectados al renderer FFmpeg.
+- **CI:** ejecución `48928516217` seguía `queued` en la última consulta; no se registra como aprobada.
+- **Siguiente foco:** panel de efectos en el inspector (PR #38).
+

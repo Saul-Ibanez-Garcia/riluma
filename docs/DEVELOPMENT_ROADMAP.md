@@ -10,7 +10,7 @@ La paridad no se mide por cantidad de botones. Una función está terminada cuan
 ## Estado de partida
 Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fusionadas: comparación antes/después de color y continuidad persistente del desarrollo.
 
-**Ya existe:** editor oscuro con biblioteca, monitor, inspector y timeline multipista; edición no destructiva; selección múltiple, grupos, ripple, slip/roll y snapping básico; miniaturas, formas de onda y preview incremental; transformaciones, keyframes y curvas de velocidad; títulos/subtítulos editables; disolución cruzada; mezcla/procesamiento de audio; corrección básica de color y comparación antes/después; autosave, recuperación, undo/redo y exportación MP4 multipista. Hay motores de IA para transcripción, análisis semántico, tracking, composición y dirección editorial. Lo pendiente es completar e integrar los flujos en el editor, no duplicar esos motores.
+**Ya existe:** editor oscuro con biblioteca, monitor, inspector y timeline multipista; edición no destructiva; selección múltiple, grupos, ripple, slip/roll y snapping básico; miniaturas, formas de onda y preview incremental; transformaciones, keyframes y curvas de velocidad; títulos/subtítulos editables; disolución cruzada; mezcla/procesamiento de audio; corrección de color y comparación antes/después; motor de efectos por clip con diez filtros básicos; autosave, recuperación, undo/redo y exportación MP4 multipista. Hay motores de IA para transcripción, análisis semántico, tracking, composición y dirección editorial. Lo pendiente es completar e integrar los flujos en el editor, no duplicar esos motores.
 
 ## Principios de aceptación
 1. Un solo documento de proyecto para edición manual, IA, texto, audio, efectos y exportación.
@@ -30,13 +30,13 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - **Hecho:** ya está en `main`.
 
 ## Fase 0 — Continuidad y calidad de entrega
-**Estado:** en implementación en esta entrega.
+**Estado:** integrado en `main`.
 - [x] Hoja de ruta única de producto.
 - [x] Estado persistente legible por máquina.
 - [x] Protocolo de inicio/cierre por conversación y entrega.
 - [x] Instrucciones persistentes para agentes.
 - [x] Validación automática del estado en CI.
-- [ ] Fusionar esta entrega y sincronizar el SHA en el siguiente inicio.
+- [x] Fusión de PR #36 y reconciliación del SHA en el siguiente inicio.
 
 **Salida:** una nueva sesión identifica último commit, entrega, PR abiertas, validación pendiente y próxima tarea sin recordar un chat anterior.
 
@@ -48,10 +48,10 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - [x] Operaciones reversibles para añadir, modificar, activar/desactivar, reordenar y eliminar.
 - [x] Primeros efectos conectados a FFmpeg: desenfoque gaussiano, nitidez, viñeta, escala de grises, sepia, grano, tono, inversión y volteo horizontal/vertical.
 - [x] Preview y exportación usan el mismo renderer y conservan el orden de la pila.
-- [ ] Panel funcional en el inspector, presets visuales y duplicación de efectos.
-- [ ] Ampliar la biblioteca con glow, máscaras y efectos de composición multi-capa.
+- [ ] Panel funcional en el inspector con biblioteca, pila editable, parámetros y operaciones de duplicación (en implementación en PR #38).
+- [ ] Añadir presets visuales y ampliar la biblioteca con glow, máscaras y efectos de composición multi-capa.
 
-**Aceptación:** clips tienen pilas independientes; orden y parámetros se serializan; undo/redo restaura; preview/export ejecutan la misma pila; el original no cambia; pruebas de modelo, editor y filtergraph.
+**Aceptación:** clips tienen pilas independientes; orden y parámetros se serializan; undo/redo restaura; el monitor renderizado y la exportación ejecutan la misma pila; la UI impide editar pistas bloqueadas o clips no visuales; el original no cambia; pruebas de modelo, editor, UI y filtergraph.
 
 ### 1.2 Biblioteca de transiciones — P1
 - Barridos, deslizamientos, zoom, cortinillas y transiciones con máscaras.
@@ -148,10 +148,10 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - Versiones beta con notas y limitaciones conocidas.
 
 ## Orden inmediato
-1. Crear el panel funcional de Efectos/Filtros e integrarlo con el inspector de Vídeo.
-2. Añadir presets y duplicación/reordenación visual de efectos.
-3. Ampliar los efectos con glow y máscaras.
-4. Continuar con subtítulos palabra por palabra desde la timeline.
-5. Incorporar más transiciones y perfiles de exportación.
+1. Terminar revisión e integrar el panel de Efectos/Filtros de la PR #38.
+2. Añadir presets visuales y efectos de composición como glow y máscaras.
+3. Conectar subtítulos sincronizados por palabra a la timeline.
+4. Ampliar transiciones y perfiles de exportación.
+5. Mejorar proxies, caché y aceleración por hardware.
 
 No se inicia otra fase por añadir controles visuales si la anterior no tiene persistencia, preview, render y pruebas.

@@ -84,7 +84,7 @@ EFFECT_PARAMETER_LABELS = {
 def _document_requires_rendered_preview(document: TimelineDocument) -> bool:
     """Los ajustes FFmpeg necesitan el mismo compositor en monitor y exportación."""
     return any(
-        clip.has_color_grading or any(effect.enabled for effect in clip.effects)
+        clip.has_color_grading or bool(clip.effects)
         for track in document.tracks
         if not track.hidden
         for clip in track.clips
