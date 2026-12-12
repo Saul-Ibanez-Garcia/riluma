@@ -183,6 +183,14 @@ def _audio_volume_expression(clip: TimelineClip, track_volume: float) -> str:
     )
 
 
+def _escape_filter_path(value: str) -> str:
+    """Escapa rutas locales para usarlas como valor dentro de un filtergraph FFmpeg."""
+    escaped = str(value).replace("\\", "\\\\")
+    for character in (":", "'", ",", "[", "]", ";"):
+        escaped = escaped.replace(character, "\\" + character)
+    return escaped
+
+
 def _atempo_filters(playback_rate: float) -> list[str]:
     """Divide velocidades fuera del rango individual admitido por atempo."""
     remaining = float(playback_rate)
@@ -475,6 +483,8 @@ def build_timeline_render_command(
     graph.append(f"[{current_base}]trim=duration={duration},setpts=PTS-STARTPTS[vout]")
 
     audio_labels: list[str] = []
+    voice_labels: list[str] = []
+    ducking_sources: list[tuple[str, TimelineTrack]] = []
     for audio_index, (input_index, track, clip, _asset) in enumerate(audio_sources, start=1):
         source_duration = _number(clip.source_end - clip.source_start)
         delay_ms = max(0, round(clip.timeline_start * 1000))
@@ -482,19 +492,30 @@ def build_timeline_render_command(
             f"atrim=duration={source_duration}",
             "asetpts=PTS-STARTPTS",
             *_atempo_filters(clip.playback_rate),
-            f"adelay=delays={delay_ms}:all=1",
-            f"volume='{_audio_volume_expression(clip, track.volume)}':eval=frame",
         ]
+        if clip.audio_noise_reduction > 0.0:
+            reduction_db = _number(clip.audio_noise_reduction * 30.0)
+            filters.append(f"afftdn=nr={reduction_db}:nf=-30:tn=1")
+        if clip.voice_denoise_model_path:
+            model_path = Path(clip.voice_denoise_model_path).expanduser()
+            if not model_path.is_file():
+                raise TimelineRenderError(
+                    f"No se encuentra el modelo RNNoise de '{clip.label or clip.clip_id}': {model_path}"
+                )
+            filters.append(f"arnndn=m='{_escape_filter_path(str(model_path.resolve()))}'")
+        filters.append(
+            f"volume='{_audio_volume_expression(clip, track.volume)}':eval=frame"
+        )
         if clip.fade_in_seconds > 0.0:
             filters.append(
                 "afade=t=in:"
-                f"st={_number(clip.timeline_start)}:"
+                f"st=0:"
                 f"d={_number(clip.fade_in_seconds)}:curve=tri"
             )
         if clip.fade_out_seconds > 0.0:
             filters.append(
                 "afade=t=out:"
-                f"st={_number(clip.timeline_end - clip.fade_out_seconds)}:"
+                f"st={_number(clip.duration - clip.fade_out_seconds)}:"
                 f"d={_number(clip.fade_out_seconds)}:curve=tri"
             )
         incoming_transition = transitions_by_incoming.get(clip.clip_id)
@@ -509,21 +530,65 @@ def build_timeline_render_command(
             fade_start = clip.timeline_end - outgoing_transition.duration_seconds
             filters.append(
                 "afade=t=out:"
-                f"st={_number(fade_start)}:"
+                f"st={_number(fade_start - clip.timeline_start)}:"
                 f"d={_number(outgoing_transition.duration_seconds)}:curve=tri"
             )
+        if clip.audio_normalize:
+            filters.append(
+                f"loudnorm=I={_number(clip.audio_target_lufs)}:TP=-1.5:LRA=11"
+            )
         filters.extend([
+            f"adelay=delays={delay_ms}:all=1",
             "apad",
             f"atrim=duration={duration}",
             "asetpts=PTS-STARTPTS",
         ])
         label = f"aclip{audio_index}"
         graph.append(f"[{input_index}:a:0]{','.join(filters)}[{label}]")
-        audio_labels.append(f"[{label}]")
+        audio_labels.append(label)
+        if track.audio_role == "voice":
+            voice_labels.append(label)
+        if track.audio_role == "music" and track.ducking_enabled:
+            ducking_sources.append((label, track))
+
+    if voice_labels and ducking_sources:
+        voice_source = voice_labels[0]
+        if len(voice_labels) > 1:
+            graph.append(
+                f"{''.join(f'[{label}]' for label in voice_labels)}"
+                f"amix=inputs={len(voice_labels)}:duration=longest:normalize=0[voicebus]"
+            )
+            voice_source = "voicebus"
+        sidechain_labels = [f"voiceside{index}" for index in range(len(ducking_sources))]
+        voice_main = "voicemain"
+        split_labels = [voice_main, *sidechain_labels]
+        graph.append(
+            f"[{voice_source}]asplit={len(split_labels)}"
+            + "".join(f"[{label}]" for label in split_labels)
+        )
+        ducked_labels: dict[str, str] = {}
+        for index, (music_label, music_track) in enumerate(ducking_sources):
+            ducked = f"duckedmusic{index}"
+            graph.append(
+                f"[{music_label}][{sidechain_labels[index]}]"
+                "sidechaincompress="
+                f"threshold={_number(music_track.ducking_threshold)}:"
+                f"ratio={_number(music_track.ducking_ratio)}:"
+                f"attack={music_track.ducking_attack_ms}:"
+                f"release={music_track.ducking_release_ms}:"
+                f"makeup=1[{ducked}]"
+            )
+            ducked_labels[music_label] = ducked
+        audio_labels = [
+            ducked_labels.get(label, label)
+            for label in audio_labels if label not in voice_labels
+        ]
+        audio_labels.append(voice_main)
 
     if audio_labels:
         graph.append(
-            f"{''.join(audio_labels)}amix=inputs={len(audio_labels)}:"
+            f"{''.join(f'[{label}]' for label in audio_labels)}"
+            f"amix=inputs={len(audio_labels)}:"
             f"duration=longest:normalize=0,alimiter=limit=0.95,"
             f"atrim=duration={duration},asetpts=PTS-STARTPTS[aout]"
         )
