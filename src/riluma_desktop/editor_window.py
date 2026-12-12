@@ -2395,6 +2395,8 @@ class RilumaEditorWindow(QMainWindow):
         edit_specs = (
             ("Copiar clips", "copy", self._copy_selected_clips, "Ctrl+C"),
             ("Pegar clips", "paste", self._paste_selected_clips, "Ctrl+V"),
+            ("Pegar con inserción", "paste_insert", self._paste_clips_with_insert, "Ctrl+Shift+V"),
+            ("Pegar sobrescribiendo", "paste_overwrite", self._paste_clips_overwrite, "Ctrl+Alt+V"),
             ("Insertar medio · ripple", "insert", self._insert_selected_asset, "Ctrl+Shift+I"),
             ("Sobrescribir medio", "overwrite", self._overwrite_selected_asset, "Ctrl+Shift+O"),
             ("Duplicar selección", "duplicate", self._duplicate_selected_clips, "Ctrl+D"),
@@ -4079,6 +4081,52 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
         self.statusBar().showMessage(f"{len(removed)} clip(s) eliminados.", 3000)
 
+    def _paste_clips_with_insert(self) -> None:
+        if not self._clipboard_clips:
+            self.statusBar().showMessage("El portapapeles de Riluma está vacío.", 3000)
+            return
+        try:
+            inserted = self._editor.insert_clips_ripple(
+                self._clipboard_clips, self._playhead_seconds,
+            )
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in inserted}
+        self._selected_clip_id = min(
+            inserted, key=lambda item: (item.timeline_start, item.clip_id)
+        ).clip_id
+        self._playhead_seconds = min(clip.timeline_start for clip in inserted)
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"{len(inserted)} clip(s) pegados con inserción multipista.",
+            3500,
+        )
+
+    def _paste_clips_overwrite(self) -> None:
+        if not self._clipboard_clips:
+            self.statusBar().showMessage("El portapapeles de Riluma está vacío.", 3000)
+            return
+        try:
+            inserted = self._editor.overwrite_clips(
+                self._clipboard_clips, self._playhead_seconds,
+            )
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in inserted}
+        self._selected_clip_id = min(
+            inserted, key=lambda item: (item.timeline_start, item.clip_id)
+        ).clip_id
+        self._playhead_seconds = min(clip.timeline_start for clip in inserted)
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"{len(inserted)} clip(s) pegados sobrescribiendo sus intervalos.",
+            3500,
+        )
+
     def _ripple_delete_selected_clips(self) -> None:
         clip_ids = self._selected_clip_ids_for_edit()
         if not clip_ids:
@@ -4142,7 +4190,10 @@ class RilumaEditorWindow(QMainWindow):
         self.edit_actions["ripple_delete"].setEnabled(
             has_selection and same_track and not selection_has_transition
         )
-        self.edit_actions["paste"].setEnabled(bool(self._clipboard_clips))
+        has_clipboard = bool(self._clipboard_clips)
+        self.edit_actions["paste"].setEnabled(has_clipboard)
+        self.edit_actions["paste_insert"].setEnabled(has_clipboard)
+        self.edit_actions["paste_overwrite"].setEnabled(has_clipboard)
         has_selected_asset = any(
             asset.asset_id == self._selected_asset_id
             for asset in self._editor.document.assets
