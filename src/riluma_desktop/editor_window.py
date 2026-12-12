@@ -1286,7 +1286,21 @@ class TimelineCanvas(QWidget):
             event.accept()
             return
         if mode == "slip":
-            delta_source = delta * clip.speed_rate_at_elapsed(clip.duration / 2.0)
+            reference_time = clip.duration / 2.0
+            target_time = reference_time + delta
+            reference_source = clip.source_offset_at_timeline_time(reference_time)
+            if target_time < 0.0:
+                target_source = target_time * clip.playback_rate_at_source_offset(0.0)
+            elif target_time > clip.duration:
+                source_duration = clip.source_end - clip.source_start
+                target_source = (
+                    source_duration
+                    + (target_time - clip.duration)
+                    * clip.playback_rate_at_source_offset(source_duration)
+                )
+            else:
+                target_source = clip.source_offset_at_timeline_time(target_time)
+            delta_source = target_source - reference_source
             if abs(delta_source) > 1e-6:
                 self.clip_slip_requested.emit(clip.clip_id, delta_source)
             self.update()
