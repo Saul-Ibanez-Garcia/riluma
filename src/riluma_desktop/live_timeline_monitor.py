@@ -391,17 +391,51 @@ class LiveTimelineCompositor(QObject):
             )
         item.setOpacity(transform.opacity * transition_opacity)
 
+    def _ducking_gain_at(self, music_track: TimelineTrack, position: float) -> float:
+        """Atenúa música alrededor de clips de voz para reflejar el sidechain en vivo."""
+        if music_track.audio_role != "music" or not music_track.ducking_enabled:
+            return 1.0
+        target_gain = 10.0 ** (-music_track.ducking_attenuation_db / 20.0)
+        gain = 1.0
+        attack = music_track.ducking_attack_ms / 1000.0
+        release = music_track.ducking_release_ms / 1000.0
+        for voice_layer in self._layers.values():
+            voice_track = voice_layer.spec.track
+            voice_clip = voice_layer.spec.clip
+            if (
+                voice_track.audio_role != "voice"
+                or voice_track.muted
+                or voice_track.hidden
+                or not voice_clip.enabled
+            ):
+                continue
+            start = voice_clip.timeline_start
+            end = voice_clip.timeline_end
+            if start <= position <= end:
+                return target_gain
+            if attack > 0.0 and start - attack < position < start:
+                progress = (position - (start - attack)) / attack
+                gain = min(gain, 1.0 - ((1.0 - target_gain) * progress))
+            if release > 0.0 and end < position < end + release:
+                progress = (position - end) / release
+                gain = min(gain, target_gain + ((1.0 - target_gain) * progress))
+        return max(target_gain, min(1.0, gain))
+
     def _update_layer_audio_gain(self, layer: _LiveLayer, position: float) -> None:
-        """Mantiene el nivel de audio de Qt alineado con la mezcla del render."""
+        """Mantiene volumen, fundidos y ducking alineados con la mezcla."""
         if layer.audio_output is None:
             return
         clip = layer.spec.clip
+        track = layer.spec.track
         local_time = max(0.0, min(clip.duration, position - clip.timeline_start))
-        layer.audio_output.setVolume(clip.audio_gain_at(
+        base_gain = clip.audio_gain_at(
             local_time,
-            track_volume=layer.spec.track.volume,
-            muted=layer.spec.track.muted,
-        ))
+            track_volume=track.volume,
+            muted=track.muted,
+        )
+        layer.audio_output.setVolume(
+            max(0.0, min(1.0, base_gain * self._ducking_gain_at(track, position)))
+        )
 
     def _sync_layers(self, *, force_seek: bool = False) -> None:
         position = self._position
