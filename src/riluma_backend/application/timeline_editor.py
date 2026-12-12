@@ -521,8 +521,9 @@ class TimelineEditor:
             )
         except (TypeError, ValueError, OverflowError) as exc:
             raise TimelineEditError(str(exc)) from exc
-        if duration > min(outgoing.duration, incoming.duration) + 1e-6:
-            raise TimelineEditError("La transición no puede superar la duración de ninguno de los clips.")
+        maximum_duration = min(outgoing.duration, incoming.duration) - (1.0 / self._document.frame_rate)
+        if duration > maximum_duration + 1e-6:
+            raise TimelineEditError("La transición debe dejar al menos un fotograma visible de cada clip.")
         transition_start = outgoing.timeline_end - duration
         if any(
             item.clip_id not in {from_clip_id, to_clip_id}
@@ -566,8 +567,9 @@ class TimelineEditor:
             updated = replace(current, duration_seconds=duration_seconds)
         except (TypeError, ValueError) as exc:
             raise TimelineEditError(str(exc)) from exc
-        if updated.duration_seconds > min(outgoing.duration, incoming.duration) + 1e-6:
-            raise TimelineEditError("La transición no puede superar la duración de ninguno de los clips.")
+        maximum_duration = min(outgoing.duration, incoming.duration) - (1.0 / self._document.frame_rate)
+        if updated.duration_seconds > maximum_duration + 1e-6:
+            raise TimelineEditError("La transición debe dejar al menos un fotograma visible de cada clip.")
         next_start = outgoing.timeline_end - updated.duration_seconds
         previous_start = incoming.timeline_start
         delta = previous_start - next_start
