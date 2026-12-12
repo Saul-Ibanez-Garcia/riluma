@@ -223,6 +223,44 @@ class TransformKeyframe:
 
 
 @dataclass(frozen=True, slots=True)
+class AudioKeyframe:
+    """Nivel de volumen automatizado en el tiempo local de un clip."""
+
+    time_seconds: float
+    volume: float = 1.0
+    interpolation: str = "linear"
+
+    def __post_init__(self) -> None:
+        time_seconds = _finite_number(
+            self.time_seconds, "tiempo del fotograma de audio", minimum=0.0,
+        )
+        volume = _finite_number(self.volume, "volumen del fotograma de audio", minimum=0.0)
+        interpolation = str(self.interpolation or "").strip().lower()
+        if volume > 1.0:
+            raise ValueError("El volumen debe estar entre 0 y 100 %.")
+        if interpolation not in KEYFRAME_INTERPOLATIONS:
+            raise ValueError("La curva del fotograma de audio no es válida.")
+        object.__setattr__(self, "time_seconds", time_seconds)
+        object.__setattr__(self, "volume", volume)
+        object.__setattr__(self, "interpolation", interpolation)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "AudioKeyframe":
+        return cls(
+            time_seconds=value.get("time_seconds", 0.0),
+            volume=value.get("volume", 1.0),
+            interpolation=value.get("interpolation", "linear"),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "time_seconds": self.time_seconds,
+            "volume": self.volume,
+            "interpolation": self.interpolation,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class TimelineClip:
     """Instancia editable de un medio dentro de una pista."""
 
@@ -242,6 +280,10 @@ class TimelineClip:
     rotation_degrees: float = 0.0
     opacity: float = 1.0
     keyframes: tuple[TransformKeyframe, ...] = field(default_factory=tuple)
+    volume: float = 1.0
+    fade_in_seconds: float = 0.0
+    fade_out_seconds: float = 0.0
+    audio_keyframes: tuple[AudioKeyframe, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -257,6 +299,15 @@ class TimelineClip:
         scale_y = _finite_number(self.scale_y, "escala vertical", minimum=0.01)
         rotation_degrees = _finite_number(self.rotation_degrees, "rotación")
         opacity = _finite_number(self.opacity, "opacidad", minimum=0.0)
+        volume = _finite_number(self.volume, "volumen del clip", minimum=0.0)
+        fade_in_seconds = _finite_number(
+            self.fade_in_seconds, "fundido de entrada", minimum=0.0,
+        )
+        fade_out_seconds = _finite_number(
+            self.fade_out_seconds, "fundido de salida", minimum=0.0,
+        )
+        if volume > 1.0:
+            raise ValueError("El volumen del clip debe estar entre 0 y 100 %.")
         if abs(position_x) > 20000 or abs(position_y) > 20000:
             raise ValueError("La posición del clip debe estar entre -20000 y 20000 píxeles.")
         if scale_x > 10 or scale_y > 10:
@@ -291,8 +342,23 @@ class TimelineClip:
                 raise ValueError("Un fotograma clave supera la duración del clip.")
             if index and frame.time_seconds - keyframes[index - 1].time_seconds <= 1e-6:
                 raise ValueError("Un clip no puede contener dos fotogramas clave en el mismo instante.")
+        if fade_in_seconds + fade_out_seconds > clip_duration + 1e-6:
+            raise ValueError("Los fundidos de audio combinados no pueden superar la duración del clip.")
+        audio_keyframes = tuple(self.audio_keyframes)
+        if any(not isinstance(frame, AudioKeyframe) for frame in audio_keyframes):
+            raise ValueError("El clip contiene un fotograma de audio no válido.")
+        audio_keyframes = tuple(sorted(audio_keyframes, key=lambda frame: frame.time_seconds))
+        for index, frame in enumerate(audio_keyframes):
+            if frame.time_seconds > clip_duration + 1e-6:
+                raise ValueError("Un fotograma de audio supera la duración del clip.")
+            if index and frame.time_seconds - audio_keyframes[index - 1].time_seconds <= 1e-6:
+                raise ValueError("Un clip no puede contener dos fotogramas de audio en el mismo instante.")
         object.__setattr__(self, "opacity", opacity)
         object.__setattr__(self, "keyframes", keyframes)
+        object.__setattr__(self, "volume", volume)
+        object.__setattr__(self, "fade_in_seconds", fade_in_seconds)
+        object.__setattr__(self, "fade_out_seconds", fade_out_seconds)
+        object.__setattr__(self, "audio_keyframes", audio_keyframes)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
 
@@ -303,6 +369,57 @@ class TimelineClip:
     @property
     def timeline_end(self) -> float:
         return self.timeline_start + self.duration
+
+    def audio_volume_at(self, time_seconds: float) -> float:
+        """Evalúa el volumen en el tiempo local del clip con interpolación suave."""
+        current_time = _finite_number(
+            time_seconds, "tiempo de evaluación de audio", minimum=0.0,
+        )
+        current_time = min(current_time, self.duration)
+        if not self.audio_keyframes or current_time < self.audio_keyframes[0].time_seconds:
+            return self.volume
+        matching = next(
+            (
+                frame for frame in self.audio_keyframes
+                if math.isclose(frame.time_seconds, current_time, abs_tol=1e-9)
+            ),
+            None,
+        )
+        if matching is not None:
+            return matching.volume
+        for left, right in zip(self.audio_keyframes, self.audio_keyframes[1:]):
+            if current_time <= right.time_seconds:
+                progress = (
+                    (current_time - left.time_seconds)
+                    / (right.time_seconds - left.time_seconds)
+                )
+                if left.interpolation == "ease_in":
+                    progress *= progress
+                elif left.interpolation == "ease_out":
+                    progress = 1.0 - (1.0 - progress) ** 2
+                elif left.interpolation == "ease_in_out":
+                    progress = (
+                        2.0 * progress * progress
+                        if progress < 0.5
+                        else 1.0 - 2.0 * (1.0 - progress) ** 2
+                    )
+                return left.volume + (right.volume - left.volume) * progress
+        return self.audio_keyframes[-1].volume
+
+    def audio_gain_at(
+        self, time_seconds: float, *, track_volume: float = 1.0, muted: bool = False,
+    ) -> float:
+        """Devuelve la ganancia lineal efectiva, incluidos fundidos y silencio."""
+        if muted:
+            return 0.0
+        current_time = min(self.duration, max(0.0, float(time_seconds)))
+        gain = self.audio_volume_at(current_time) * min(1.0, max(0.0, float(track_volume)))
+        if self.fade_in_seconds > 0.0:
+            gain *= min(1.0, current_time / self.fade_in_seconds)
+        if self.fade_out_seconds > 0.0:
+            remaining = self.duration - current_time
+            gain *= min(1.0, max(0.0, remaining / self.fade_out_seconds))
+        return min(1.0, max(0.0, gain))
 
     def transform_at(self, time_seconds: float) -> TransformKeyframe:
         """Evalúa la transformación con la curva definida en el keyframe inicial."""
@@ -365,11 +482,17 @@ class TimelineClip:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineClip":
         raw_keyframes = value.get("keyframes", [])
+        raw_audio_keyframes = value.get("audio_keyframes", [])
         if (
             not isinstance(raw_keyframes, (list, tuple))
             or any(not isinstance(item, Mapping) for item in raw_keyframes)
         ):
             raise ValueError("La lista de fotogramas clave del clip no es válida.")
+        if (
+            not isinstance(raw_audio_keyframes, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_audio_keyframes)
+        ):
+            raise ValueError("La lista de fotogramas de audio no es válida.")
         return cls(
             clip_id=value.get("clip_id", ""),
             asset_id=value.get("asset_id", ""),
@@ -387,6 +510,12 @@ class TimelineClip:
             rotation_degrees=value.get("rotation_degrees", 0.0),
             opacity=value.get("opacity", 1.0),
             keyframes=tuple(TransformKeyframe.from_mapping(item) for item in raw_keyframes),
+            volume=value.get("volume", 1.0),
+            fade_in_seconds=value.get("fade_in_seconds", 0.0),
+            fade_out_seconds=value.get("fade_out_seconds", 0.0),
+            audio_keyframes=tuple(
+                AudioKeyframe.from_mapping(item) for item in raw_audio_keyframes
+            ),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -407,6 +536,12 @@ class TimelineClip:
             "rotation_degrees": self.rotation_degrees,
             "opacity": self.opacity,
             "keyframes": [frame.to_mapping() for frame in self.keyframes],
+            "volume": self.volume,
+            "fade_in_seconds": self.fade_in_seconds,
+            "fade_out_seconds": self.fade_out_seconds,
+            "audio_keyframes": [
+                frame.to_mapping() for frame in self.audio_keyframes
+            ],
         }
 
 
@@ -422,6 +557,7 @@ class TimelineTrack:
     muted: bool = False
     hidden: bool = False
     locked: bool = False
+    volume: float = 1.0
 
     def __post_init__(self) -> None:
         track_id = _identifier(self.track_id, "pista")
@@ -434,6 +570,9 @@ class TimelineTrack:
         clips = tuple(self.clips)
         if any(not isinstance(clip, TimelineClip) for clip in clips):
             raise ValueError("La pista contiene un clip no válido.")
+        volume = _finite_number(self.volume, "volumen de pista", minimum=0.0)
+        if volume > 1.0:
+            raise ValueError("El volumen de la pista debe estar entre 0 y 100 %.")
         if any(clip.track_id != track_id for clip in clips):
             raise ValueError("Cada clip debe referenciar la pista que lo contiene.")
         clip_ids = [clip.clip_id for clip in clips]
@@ -447,6 +586,7 @@ class TimelineTrack:
         object.__setattr__(self, "muted", bool(self.muted))
         object.__setattr__(self, "hidden", bool(self.hidden))
         object.__setattr__(self, "locked", bool(self.locked))
+        object.__setattr__(self, "volume", volume)
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineTrack":
@@ -462,6 +602,7 @@ class TimelineTrack:
             muted=value.get("muted", False),
             hidden=value.get("hidden", False),
             locked=value.get("locked", False),
+            volume=value.get("volume", 1.0),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -474,6 +615,7 @@ class TimelineTrack:
             "muted": self.muted,
             "hidden": self.hidden,
             "locked": self.locked,
+            "volume": self.volume,
         }
 
 
@@ -766,5 +908,5 @@ class TimelineDocument:
 __all__ = [
     "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
     "TimelineClip", "TimelineDocument", "TimelineMarker", "TimelineTrack",
-    "TimelineTransition", "TransformKeyframe",
+    "TimelineTransition", "TransformKeyframe", "AudioKeyframe",
 ]
