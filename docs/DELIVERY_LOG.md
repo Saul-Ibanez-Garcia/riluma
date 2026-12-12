@@ -25,3 +25,12 @@ Registro acumulativo de entregas fusionadas en `main`. El trabajo en revisión s
 - **CI:** ejecución `48928516217` seguía `queued` en la última consulta; no se registra como aprobada.
 - **Siguiente foco:** panel de efectos en el inspector (PR #38).
 
+
+## 2026-12-12 — PR #38: Panel de efectos en el inspector
+- **Estado:** fusionada en `main`.
+- **Commit de implementación:** `7dc26abcdb725e383b4a6db874f3bdd9b94a663e`.
+- **Commit de fusión:** `e099510d6b58387d4094cadf4e2441829db4667c`.
+- **Cambios:** biblioteca visual de diez efectos; pila por clip; edición de parámetros, activación, reordenación, duplicación y eliminación; routing del monitor al renderer FFmpeg cuando hay procesamiento.
+- **CI:** la ejecución principal `48930122999` estaba `in_progress` al reconciliar esta entrega; no se registra como aprobada.
+- **Siguiente foco:** presets visuales no destructivos (PR #39).
+

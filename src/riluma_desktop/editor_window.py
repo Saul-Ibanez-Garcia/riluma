@@ -42,6 +42,7 @@ from project_recovery import ProjectRecoveryService
 from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.application.timeline_preview import build_ungraded_document
+from riluma_backend.domain.timeline_visual_presets import CLIP_VISUAL_PRESETS
 from riluma_backend.domain.timeline_models import (
     EFFECT_PARAMETER_SPECS, SpeedKeyframe, TimelineAsset, TimelineClip,
     TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack,
@@ -2863,8 +2864,12 @@ class RilumaEditorWindow(QMainWindow):
             "Añade efectos visuales al clip seleccionado. Cada efecto se guarda en el "
             "proyecto y se puede modificar o deshacer desde el inspector.",
         )
+        library_heading = QLabel("Efectos individuales")
+        library_heading.setObjectName("sectionHeading")
+        layout.addWidget(library_heading)
         self.effect_library_list = QListWidget()
         self.effect_library_list.setObjectName("effectLibraryList")
+        self.effect_library_list.setMaximumHeight(180)
         for kind, label in EFFECT_DISPLAY_NAMES.items():
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, kind)
@@ -2889,6 +2894,39 @@ class RilumaEditorWindow(QMainWindow):
         self.effect_library_status.setObjectName("muted")
         self.effect_library_status.setWordWrap(True)
         layout.addWidget(self.effect_library_status)
+
+        preset_heading = QLabel("Presets visuales")
+        preset_heading.setObjectName("sectionHeading")
+        layout.addWidget(preset_heading)
+        self.effect_preset_list = QListWidget()
+        self.effect_preset_list.setObjectName("effectPresetList")
+        self.effect_preset_list.setMaximumHeight(165)
+        for preset in CLIP_VISUAL_PRESETS:
+            item = QListWidgetItem(preset.name)
+            item.setData(Qt.ItemDataRole.UserRole, preset.preset_id)
+            item.setToolTip(preset.description)
+            self.effect_preset_list.addItem(item)
+        self.effect_preset_list.setCurrentRow(0)
+        layout.addWidget(self.effect_preset_list)
+
+        self.effect_preset_apply_button = QPushButton("Aplicar preset · reemplazar acabado")
+        self.effect_preset_apply_button.setObjectName("accentButton")
+        self.effect_preset_apply_button.setToolTip(
+            "Reemplaza la corrección de color y la pila actual como una sola operación. "
+            "Deshacer restaura el acabado anterior."
+        )
+        self.effect_preset_apply_button.clicked.connect(
+            self._apply_selected_clip_visual_preset
+        )
+        self.effect_preset_apply_button.setEnabled(False)
+        layout.addWidget(self.effect_preset_apply_button)
+
+        self.effect_preset_status = QLabel(
+            "Selecciona un clip de vídeo o imagen para aplicar un preset."
+        )
+        self.effect_preset_status.setObjectName("muted")
+        self.effect_preset_status.setWordWrap(True)
+        layout.addWidget(self.effect_preset_status)
 
         note = QLabel(
             "La pila y sus parámetros se administran en la pestaña Efectos "
@@ -4148,6 +4186,16 @@ class RilumaEditorWindow(QMainWindow):
                 if can_view else
                 "Selecciona un clip compatible para añadir efectos."
             )
+        if hasattr(self, "effect_preset_apply_button"):
+            self.effect_preset_apply_button.setEnabled(
+                can_edit and self.effect_preset_list.currentItem() is not None
+            )
+            self.effect_preset_status.setText(
+                "Al aplicar, reemplaza la corrección y la pila actuales. "
+                "El monitor mostrará el resultado; Deshacer restaura el acabado anterior."
+                if can_edit else
+                "Selecciona un clip de vídeo o imagen en una pista desbloqueada."
+            )
         self.effect_stack_list.blockSignals(True)
         self.effect_stack_list.clear()
         selected_row = -1
@@ -4261,6 +4309,34 @@ class RilumaEditorWindow(QMainWindow):
         self._after_clip_effect_edit()
         self.statusBar().showMessage(
             f"Efecto añadido: {EFFECT_DISPLAY_NAMES.get(kind, kind)}.", 3500,
+        )
+
+    def _apply_selected_clip_visual_preset(self) -> None:
+        clip = self._selected_clip()
+        item = self.effect_preset_list.currentItem()
+        if clip is None or item is None:
+            return
+        preset_id = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        try:
+            updated_clip = self._editor.apply_clip_visual_preset(
+                clip.clip_id, preset_id,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo aplicar el preset visual: {exc}", 5000,
+            )
+            return
+        self._effect_selected_id = (
+            updated_clip.effects[0].effect_id if updated_clip.effects else ""
+        )
+        self._after_clip_effect_edit()
+        preset_name = next(
+            (preset.name for preset in CLIP_VISUAL_PRESETS if preset.preset_id == preset_id),
+            preset_id,
+        )
+        self.statusBar().showMessage(
+            f"Preset «{preset_name}» aplicado. Usa Deshacer para comparar o restaurar.",
+            5000,
         )
 
     def _apply_selected_effect_parameter(self, parameter: str) -> None:

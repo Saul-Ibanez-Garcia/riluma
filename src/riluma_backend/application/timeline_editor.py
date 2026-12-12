@@ -6,6 +6,7 @@ from dataclasses import replace
 import math
 from uuid import uuid4
 
+from ..domain.timeline_visual_presets import get_clip_visual_preset
 from ..domain.timeline_models import (
     TRACK_MEDIA_TYPES, AudioKeyframe, TimelineAsset, TimelineClip,
     TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack, TimelineTransition,
@@ -1229,6 +1230,35 @@ class TimelineEditor:
             replace(clip, effects=tuple(item for item in clip.effects if item.effect_id != effect_id)),
         )
         return effect
+
+    def apply_clip_visual_preset(self, clip_id: str, preset_id: str) -> TimelineClip:
+        """Reemplaza color y pila de efectos con un preset en una sola operación reversible."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        if self._asset(clip.asset_id).media_type not in {"video", "image"}:
+            raise TimelineEditError("Los presets visuales solo se aplican a vídeo e imágenes.")
+        preset = get_clip_visual_preset(preset_id)
+        if preset is None:
+            raise TimelineEditError(f"No existe el preset visual '{preset_id}'.")
+
+        effects = tuple(
+            TimelineEffect(
+                effect_id=uuid4().hex,
+                kind=kind,
+                parameters=parameters,
+            )
+            for kind, parameters in preset.effect_recipes
+        )
+        try:
+            updated_clip = replace(
+                clip,
+                **preset.color_grading_values,
+                effects=effects,
+            )
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return updated_clip
 
     def set_clip_color_grading(
         self,

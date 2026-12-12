@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from riluma_desktop import editor_window
 from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
+from riluma_backend.domain.timeline_visual_presets import CLIP_VISUAL_PRESETS
 from riluma_backend.domain.timeline_models import (
     SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
     TimelineTrack, TransformKeyframe,
@@ -991,5 +992,58 @@ def test_effects_inspector_tracks_selected_clip_not_the_clip_playing_in_monitor(
     assert window._selected_clip().clip_id == first_clip.clip_id
     assert window.effect_stack_list.count() == 1
     assert window.effect_stack_list.item(0).data(Qt.ItemDataRole.UserRole) == effect.effect_id
+
+    window.close()
+
+
+
+def test_visual_preset_replaces_current_finish_and_refreshes_rendered_preview(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "preset-shot.mp4"
+    source.write_bytes(b"fake video")
+    monkeypatch.setattr(
+        editor_window, "probe_media",
+        lambda _path, _stream: (8.0, {"video"}),
+    )
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    preview_requests = []
+    monkeypatch.setattr(
+        window, "_prepare_timeline_preview",
+        lambda: preview_requests.append(True),
+    )
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    clip = window._editor.insert_clip(
+        "video-1", asset.asset_id, 0.0, 0.0, 8.0,
+    )
+    window._editor.set_clip_color_grading(
+        clip.clip_id, exposure_ev=0.7, saturation=0.6,
+    )
+    window._editor.add_clip_effect(clip.clip_id, "invert")
+    window._select_clip(clip.clip_id)
+    window._select_tool("Efectos")
+
+    assert window.effect_preset_list.count() == len(CLIP_VISUAL_PRESETS)
+    assert window.effect_preset_apply_button.isEnabled()
+    preset_row = next(
+        index for index in range(window.effect_preset_list.count())
+        if window.effect_preset_list.item(index).data(Qt.ItemDataRole.UserRole) == "monochrome"
+    )
+    window.effect_preset_list.setCurrentRow(preset_row)
+    window.effect_preset_apply_button.click()
+
+    updated = window._selected_clip()
+    assert updated.saturation == pytest.approx(0.0)
+    assert [effect.kind for effect in updated.effects] == ["vignette", "film_grain"]
+    assert preview_requests == [True]
+
+    assert window._editor.undo()
+    restored = window._selected_clip()
+    assert restored.saturation == pytest.approx(0.6)
+    assert [effect.kind for effect in restored.effects] == ["invert"]
 
     window.close()

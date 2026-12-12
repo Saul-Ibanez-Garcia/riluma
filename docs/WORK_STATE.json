@@ -1,68 +1,68 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:21:00Z",
+  "updated_at_utc": "2026-12-12T04:24:09Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
-    "main_sha": "40b62b86bcd1835e323c08815ab99364c8d41977",
-    "main_commit_message": "Merge PR #37: Implementar motor base no destructivo de efectos por clip",
-    "main_updated_at_utc": "2026-12-12T04:09:48Z"
+    "main_sha": "e099510d6b58387d4094cadf4e2441829db4667c",
+    "main_commit_message": "Merge pull request #38: Añadir panel de efectos al inspector del editor",
+    "main_updated_at_utc": "2026-12-12T04:19:55Z"
   },
   "last_delivery": {
-    "id": "DELIVERY-0037",
-    "title": "Motor base no destructivo de efectos por clip",
+    "id": "DELIVERY-0038",
+    "title": "Panel de efectos en el inspector",
     "status": "merged",
-    "pull_request": 37,
-    "implementation_commit": "8c834d369bb055c08813a6ffdbadbf4937b7f073",
-    "merge_commit": "40b62b86bcd1835e323c08815ab99364c8d41977",
-    "merged_at_utc": "2026-12-12T04:09:48Z",
+    "pull_request": 38,
+    "implementation_commit": "7dc26abcdb725e383b4a6db874f3bdd9b94a663e",
+    "merge_commit": "e099510d6b58387d4094cadf4e2441829db4667c",
+    "merged_at_utc": "2026-12-12T04:19:55Z",
     "summary": [
-      "Modelo TimelineEffect con parámetros validados y pila persistente por clip.",
-      "Operaciones de añadir, modificar, activar/desactivar, reordenar y eliminar con undo/redo.",
-      "Diez efectos visuales conectados a preview y exportación FFmpeg."
+      "Biblioteca de diez efectos y panel contextual Efectos en el inspector.",
+      "Edición de parámetros, activar/desactivar, reordenar, duplicar y eliminar la pila por clip.",
+      "Las operaciones respetan clips visuales, pistas bloqueadas, selección actual y undo/redo.",
+      "El monitor usa el renderer FFmpeg cuando hay procesamiento visual para mantener coherencia con exportación."
     ],
     "validation": {
-      "workflow_run_id": 48928516217,
-      "ci_status": "queued",
+      "workflow_run_id": 48930122999,
+      "ci_status": "in_progress",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:13:00Z",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48928516217"
+      "checked_at_utc": "2026-12-12T04:24:09Z",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930122999",
+      "pull_request_workflow_run_id": 48929927432,
+      "pull_request_ci_status": "queued"
     }
   },
   "active_delivery": {
-    "title": "Panel funcional de efectos y filtros en el inspector",
-    "branch": "feat/effects-inspector-panel",
-    "status": "review",
-    "pull_request": 38,
-    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
+    "title": "Presets visuales no destructivos para clips",
+    "branch": "feat/visual-effect-presets",
+    "status": "in_progress",
+    "pull_request": null,
+    "url": null,
     "validation": {
-      "workflow_run_id": 48929883961,
-      "ci_status": "queued",
+      "ci_status": "unknown",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:20:00Z",
-      "checked_head_sha": "5c6cde28353b68c1772d58d434d8d4933e32ca45",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48929883961",
+      "checked_at_utc": "2026-12-12T04:24:09Z",
       "local_tests": "not_run: checkout was unavailable because this workspace could not resolve github.com"
     }
   },
   "current_focus": {
-    "id": "FX-003",
-    "title": "Panel funcional de Efectos y Filtros",
+    "id": "FX-004",
+    "title": "Presets visuales no destructivos",
     "priority": "P0",
     "status": "in_progress",
-    "rationale": "Biblioteca, pila, edición de parámetros, activación, orden, duplicación, eliminación y routing a preview FFmpeg están en PR #38; falta CI y fusión.",
+    "rationale": "Catálogo de cinco presets validado sobre los efectos y parámetros de color actuales; aplicación atómica que reemplaza el acabado y permite undo/redo. Glow y máscaras requieren el siguiente compositor multi-rama.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
     {
-      "id": "FX-004",
-      "title": "Añadir presets visuales y efectos de composición",
-      "goal": "Crear combinaciones reutilizables y ampliar el motor más allá de filtros de un solo flujo.",
+      "id": "FX-005",
+      "title": "Compositor multi-rama para glow y máscaras",
+      "goal": "Extender el procesamiento por clip más allá de una cadena lineal sin divergir entre monitor y exportación.",
       "acceptance_criteria": [
-        "Cada preset declara solo tipos y parámetros disponibles.",
-        "Aplicar un preset crea una operación reversible.",
-        "El usuario puede previsualizar y reemplazar un preset sin duplicar involuntariamente la pila.",
-        "Glow y máscaras tienen resultado coherente en preview y exportación."
+        "El modelo representa operaciones con varias entradas/salidas o capas auxiliares y valida sus referencias.",
+        "Glow combina la fuente y una rama desenfocada con un modo de mezcla real, no un simple blur.",
+        "Las máscaras tienen recursos, geometría y parámetros validados, con edición no destructiva.",
+        "Preview y exportación usan el mismo grafo de composición y sus pruebas FFmpeg/FFprobe."
       ]
     },
     {
@@ -89,22 +89,14 @@
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "PR #37 está fusionada; la ejecución CI 48928516217 seguía queued en la última consulta.",
-    "El panel de efectos de la PR #38 aún debe pasar revisión y CI antes de marcarse como terminado.",
-    "Los diez efectos actuales son filtros de clip de vídeo/imagen; no procesan audio ni usan composición multi-capa.",
-    "La pestaña Efectos usa preview FFmpeg si hay corrección de color o efectos en el documento.",
+    "La PR #38 está fusionada; CI del commit main e099510d6b58387d4094cadf4e2441829db4667c se encontraba in_progress en la última consulta.",
+    "La entrega de presets visuales está en desarrollo en feat/visual-effect-presets; pruebas locales no ejecutadas porque el entorno no pudo resolver github.com.",
+    "Los cinco presets solo combinan los controles de color y los diez filtros ya soportados; no añaden glow ni máscaras.",
+    "El renderer de clips usa actualmente una cadena de filtros FFmpeg lineal; glow y máscaras requieren una arquitectura de composición multi-rama.",
+    "La pestaña Efectos utiliza preview FFmpeg cuando hay corrección de color o efectos habilitados.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
-  "open_pull_requests": [
-    {
-      "number": 38,
-      "title": "Añadir panel de efectos al inspector del editor",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
-      "branch": "feat/effects-inspector-panel",
-      "status": "open",
-      "draft": true
-    }
-  ],
+  "open_pull_requests": [],
   "resume_rules": [
     "Leer AGENTS.md y WORK_CONTINUITY.md antes de editar.",
     "Comparar baseline.main_sha con main y reconciliar diferencias.",

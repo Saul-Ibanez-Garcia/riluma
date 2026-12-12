@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from riluma_backend.application.timeline_editor import TimelineEditor
 from riluma_backend.application.timeline_renderer import (
     TimelineRenderError,
     _atempo_filters,
@@ -697,3 +698,21 @@ def test_renderer_can_export_flip_and_invert_effects_on_image_clips(tmp_path: Pa
     assert "vflip" in graph
     assert "negate" in graph
     assert "hue=h=-25" in graph
+
+
+
+def test_visual_preset_uses_existing_color_and_effect_render_chain(tmp_path: Path):
+    editor = TimelineEditor(make_document(tmp_path))
+    editor.apply_clip_visual_preset("clip-a", "warm_cinematic")
+
+    command = build_timeline_render_command(
+        editor.document,
+        tmp_path / "preset-output.mp4",
+        ffmpeg_path="ffmpeg",
+        audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "colorbalance=" in graph
+    assert "vignette=angle=" in graph
+    assert "unsharp=" in graph
