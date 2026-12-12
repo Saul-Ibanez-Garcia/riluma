@@ -386,7 +386,6 @@ class TimelineClip:
     source_start: float
     source_end: float
     playback_rate: float = 1.0
-    speed_keyframes: tuple[SpeedKeyframe, ...] = field(default_factory=tuple)
     enabled: bool = True
     label: str = ""
     position_x: float = 0.0
@@ -405,6 +404,7 @@ class TimelineClip:
     audio_noise_reduction: float = 0.0
     voice_denoise_model_path: str = ""
     group_id: str = ""
+    speed_keyframes: tuple[SpeedKeyframe, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
