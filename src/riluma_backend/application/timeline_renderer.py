@@ -151,7 +151,7 @@ def _audio_volume_expression(clip: TimelineClip, track_volume: float) -> str:
     if not clip.audio_keyframes:
         return _number(base)
 
-    local_time = f"(t-{_number(clip.timeline_start)})"
+    local_time = "t"
     expression = _number(clip.audio_keyframes[-1].volume * track_gain)
     for left, right in reversed(tuple(zip(clip.audio_keyframes, clip.audio_keyframes[1:]))):
         start_value = left.volume * track_gain
