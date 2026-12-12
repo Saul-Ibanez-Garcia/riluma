@@ -333,7 +333,7 @@ class LiveTimelineCompositor(QObject):
 
     def _clip_source_time(self, clip: TimelineClip, position: float) -> float:
         elapsed = min(clip.duration, max(0.0, position - clip.timeline_start))
-        return clip.source_start + elapsed * clip.playback_rate
+        return clip.source_position_at_elapsed(elapsed)
 
     def _clip_transform(self, clip: TimelineClip, position: float):
         local_time = min(clip.duration, max(0.0, position - clip.timeline_start))
@@ -456,12 +456,15 @@ class LiveTimelineCompositor(QObject):
 
             player = self._create_layer_player(layer)
             self._update_layer_audio_gain(layer, position)
+            local_time = min(
+                clip.duration, max(0.0, position - clip.timeline_start),
+            )
             source_time = self._clip_source_time(clip, position)
             expected_ms = max(0, round(source_time * 1000))
             actual_seconds = player.position() / 1000.0
             drift = abs(actual_seconds - source_time)
+            player.setPlaybackRate(clip.speed_rate_at_elapsed(local_time))
             if force_seek or not layer.active or drift > self.RESYNC_THRESHOLD_SECONDS:
-                player.setPlaybackRate(clip.playback_rate)
                 player.setPosition(expected_ms)
             if self._playing:
                 if player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
