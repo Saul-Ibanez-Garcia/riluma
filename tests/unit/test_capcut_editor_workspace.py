@@ -462,6 +462,10 @@ def test_insert_overwrite_and_global_ripple_commands_are_exposed(qapp, tmp_path:
     source = tmp_path / "timeline-source.mp4"
     source.write_bytes(b"fake media")
     monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (10.0, {"video"}))
+    monkeypatch.setattr(
+        RilumaEditorWindow, "_request_asset_preview",
+        lambda *_args, **_kwargs: None,
+    )
     window = RilumaEditorWindow()
     assert window._register_asset(source)
     asset = window.timeline_document.assets[0]
