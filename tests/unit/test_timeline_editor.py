@@ -1226,3 +1226,29 @@ def test_roll_uses_integrated_speed_curves_to_preserve_the_shared_edit_duration(
     assert right_after.speed_rate_at_elapsed(0.0) == pytest.approx(
         right.playback_rate_at_source_offset(source_delta), abs=1e-5,
     )
+
+
+
+def test_roll_clamps_incoming_audio_fades_to_the_shortened_clip():
+    editor = make_editor()
+    left = editor.insert_clip(
+        "video-1", "asset-1", 5.0, 2.0, 6.0, clip_id="fade-left",
+    )
+    right = editor.insert_clip(
+        "video-1", "asset-1", 9.0, 6.0, 10.0, clip_id="fade-right",
+    )
+    right_track = editor._track("video-1")
+    right = replace(right, fade_in_seconds=0.5, fade_out_seconds=3.5)
+    editor._replace_track(replace(
+        right_track,
+        clips=tuple(right if clip.clip_id == right.clip_id else clip for clip in right_track.clips),
+    ))
+
+    _left_after, right_after = editor.roll_edit(
+        left.clip_id, right.clip_id, 0.75,
+    )
+
+    assert right_after.duration == pytest.approx(3.25)
+    assert right_after.fade_in_seconds == pytest.approx(0.0)
+    assert right_after.fade_out_seconds == pytest.approx(3.25)
+    assert right_after.fade_in_seconds + right_after.fade_out_seconds <= right_after.duration + 1e-6
