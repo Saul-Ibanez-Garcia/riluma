@@ -378,6 +378,94 @@ def _integrate_speed_curve(
     return total_duration
 
 
+EFFECT_PARAMETER_SPECS: dict[str, dict[str, tuple[float, float, float]]] = {
+    "gaussian_blur": {"sigma": (0.0, 20.0, 5.0)},
+    "sharpen": {"amount": (0.0, 5.0, 1.0)},
+    "vignette": {"amount": (0.0, 1.0, 0.5)},
+    "grayscale": {"amount": (0.0, 1.0, 1.0)},
+    "sepia": {"amount": (0.0, 1.0, 1.0)},
+    "film_grain": {"amount": (0.0, 100.0, 12.0)},
+    "hue": {"degrees": (-180.0, 180.0, 0.0)},
+    "invert": {},
+    "horizontal_flip": {},
+    "vertical_flip": {},
+}
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineEffect:
+    """Instancia no destructiva de un efecto visual aplicado a un clip."""
+
+    effect_id: str
+    kind: str
+    parameters: Mapping[str, Any] | tuple[tuple[str, float], ...] = field(default_factory=tuple)
+    enabled: bool = True
+
+    def __post_init__(self) -> None:
+        effect_id = _identifier(self.effect_id, "efecto")
+        if len(effect_id) > 128:
+            raise ValueError("El identificador del efecto no puede superar 128 caracteres.")
+        kind = str(self.kind or "").strip().lower()
+        if kind not in EFFECT_PARAMETER_SPECS:
+            raise ValueError(f"Tipo de efecto no admitido: {kind}.")
+        if isinstance(self.parameters, Mapping):
+            raw = dict(self.parameters)
+        elif isinstance(self.parameters, (tuple, list)):
+            raw = {}
+            for pair in self.parameters:
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise ValueError("Los parámetros del efecto deben ser pares nombre/valor.")
+                key = str(pair[0])
+                if key in raw:
+                    raise ValueError(f"El parámetro '{key}' está duplicado.")
+                raw[key] = pair[1]
+        else:
+            raise ValueError("Los parámetros del efecto deben ser un objeto o una lista de pares.")
+        specs = EFFECT_PARAMETER_SPECS[kind]
+        unknown = sorted(set(raw) - set(specs))
+        if unknown:
+            raise ValueError(
+                f"Parámetro no admitido para el efecto '{kind}': {', '.join(unknown)}."
+            )
+        normalized: list[tuple[str, float]] = []
+        for name, (minimum, maximum, default) in specs.items():
+            value = _finite_number(raw.get(name, default), f"parámetro '{name}' del efecto '{kind}'")
+            if not minimum <= value <= maximum:
+                raise ValueError(
+                    f"El parámetro '{name}' del efecto '{kind}' debe estar "
+                    f"entre {minimum:g} y {maximum:g}."
+                )
+            normalized.append((name, value))
+        object.__setattr__(self, "effect_id", effect_id)
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "parameters", tuple(normalized))
+        object.__setattr__(self, "enabled", bool(self.enabled))
+
+    @property
+    def parameter_values(self) -> dict[str, float]:
+        return dict(self.parameters)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineEffect":
+        parameters = value.get("parameters", {})
+        if not isinstance(parameters, Mapping):
+            raise ValueError("Los parámetros serializados del efecto no son válidos.")
+        return cls(
+            effect_id=value.get("effect_id", ""),
+            kind=value.get("kind", ""),
+            parameters=parameters,
+            enabled=value.get("enabled", True),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "effect_id": self.effect_id,
+            "kind": self.kind,
+            "parameters": self.parameter_values,
+            "enabled": self.enabled,
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class TimelineClip:
     """Instancia editable de un medio dentro de una pista."""
@@ -415,6 +503,7 @@ class TimelineClip:
     tint: float = 0.0
     highlights: float = 0.0
     shadows: float = 0.0
+    effects: tuple[TimelineEffect, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -546,6 +635,13 @@ class TimelineClip:
         object.__setattr__(self, "audio_noise_reduction", audio_noise_reduction)
         object.__setattr__(self, "voice_denoise_model_path", voice_denoise_model_path)
         object.__setattr__(self, "group_id", group_id)
+        effects = tuple(self.effects)
+        if any(not isinstance(effect, TimelineEffect) for effect in effects):
+            raise ValueError("El clip contiene un efecto no válido.")
+        effect_ids = [effect.effect_id for effect in effects]
+        if len(effect_ids) != len(set(effect_ids)):
+            raise ValueError("Un clip no puede contener identificadores de efecto duplicados.")
+        object.__setattr__(self, "effects", effects)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
 
@@ -767,6 +863,7 @@ class TimelineClip:
         raw_keyframes = value.get("keyframes", [])
         raw_audio_keyframes = value.get("audio_keyframes", [])
         raw_speed_keyframes = value.get("speed_keyframes", [])
+        raw_effects = value.get("effects", [])
         if (
             not isinstance(raw_keyframes, (list, tuple))
             or any(not isinstance(item, Mapping) for item in raw_keyframes)
@@ -782,6 +879,11 @@ class TimelineClip:
             or any(not isinstance(item, Mapping) for item in raw_speed_keyframes)
         ):
             raise ValueError("La lista de puntos de velocidad no es válida.")
+        if (
+            not isinstance(raw_effects, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_effects)
+        ):
+            raise ValueError("La pila de efectos del clip no es válida.")
         return cls(
             clip_id=value.get("clip_id", ""),
             asset_id=value.get("asset_id", ""),
@@ -821,6 +923,7 @@ class TimelineClip:
             tint=value.get("tint", 0.0),
             highlights=value.get("highlights", 0.0),
             shadows=value.get("shadows", 0.0),
+            effects=tuple(TimelineEffect.from_mapping(item) for item in raw_effects),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -862,6 +965,7 @@ class TimelineClip:
             "tint": self.tint,
             "highlights": self.highlights,
             "shadows": self.shadows,
+            "effects": [effect.to_mapping() for effect in self.effects],
         }
 
 
@@ -1194,6 +1298,8 @@ class TimelineDocument:
                 asset = assets_by_id.get(clip.asset_id)
                 if asset is None:
                     raise ValueError(f"El clip '{clip.clip_id}' referencia un medio inexistente.")
+                if clip.effects and asset.media_type not in {"video", "image"}:
+                    raise ValueError("Los efectos visuales solo se admiten en clips de vídeo e imágenes.")
                 if asset.media_type not in TRACK_MEDIA_TYPES[track.kind]:
                     raise ValueError(
                         f"El medio '{asset.asset_id}' no es compatible con la pista '{track.name}'."
@@ -1284,4 +1390,5 @@ __all__ = [
     "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
     "TimelineClip", "TimelineDocument", "TimelineMarker", "TimelineTrack",
     "TimelineTransition", "TransformKeyframe", "AudioKeyframe", "SpeedKeyframe",
+    "TimelineEffect", "EFFECT_PARAMETER_SPECS",
 ]

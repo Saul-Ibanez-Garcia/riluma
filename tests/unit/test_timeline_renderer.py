@@ -15,7 +15,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
-    AudioKeyframe, SpeedKeyframe, TimelineTransition,
+    AudioKeyframe, SpeedKeyframe, TimelineTransition, TimelineEffect,
 )
 
 
@@ -635,3 +635,65 @@ def test_render_graph_applies_per_clip_color_grading_filters(tmp_path: Path):
     assert "eq=contrast=1.25:saturation=1.4" in graph
     assert "colorbalance=" in graph
     assert "curves=all='0/0 0.25/0.2125 0.5/0.5 0.75/0.795 1/1'" in graph
+
+
+def test_renderer_applies_clip_effects_in_stack_order_and_skips_disabled_effects(tmp_path: Path):
+    document = make_document(tmp_path)
+    track = document.tracks[0]
+    clip = replace(
+        track.clips[0],
+        effects=(
+            TimelineEffect("blur", "gaussian_blur", {"sigma": 3.0}),
+            TimelineEffect("sharpen", "sharpen", {"amount": 1.4}),
+            TimelineEffect("gray", "grayscale", {"amount": 0.75}),
+            TimelineEffect("sepia", "sepia", {"amount": 0.5}),
+            TimelineEffect("grain", "film_grain", {"amount": 8.0}),
+            TimelineEffect("vignette", "vignette", {"amount": 0.6}),
+            TimelineEffect("disabled", "invert", enabled=False),
+        ),
+    )
+    effected = replace(
+        document,
+        tracks=(replace(track, clips=(clip, *track.clips[1:])), *document.tracks[1:]),
+    )
+    command = build_timeline_render_command(
+        effected, tmp_path / "effects.mp4", ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+    ordered = [
+        "gblur=sigma=3:steps=2",
+        "unsharp=5:5:1.4:5:5:0.0",
+        "hue=s=0.25",
+        "colorchannelmixer=rr=",
+        "noise=alls=8:allf=t+u",
+        "vignette=angle=",
+    ]
+    positions = [graph.index(token) for token in ordered]
+    assert positions == sorted(positions)
+    assert "negate" not in graph
+
+
+def test_renderer_can_export_flip_and_invert_effects_on_image_clips(tmp_path: Path):
+    document = make_document(tmp_path)
+    overlay = document.tracks[1]
+    clip = replace(
+        overlay.clips[0],
+        effects=(
+            TimelineEffect("horizontal", "horizontal_flip"),
+            TimelineEffect("vertical", "vertical_flip"),
+            TimelineEffect("invert", "invert"),
+            TimelineEffect("hue", "hue", {"degrees": -25.0}),
+        ),
+    )
+    effected = replace(
+        document,
+        tracks=(document.tracks[0], replace(overlay, clips=(clip,)), document.tracks[2]),
+    )
+    command = build_timeline_render_command(
+        effected, tmp_path / "flipped.mp4", ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+    assert "hflip" in graph
+    assert "vflip" in graph
+    assert "negate" in graph
+    assert "hue=h=-25" in graph

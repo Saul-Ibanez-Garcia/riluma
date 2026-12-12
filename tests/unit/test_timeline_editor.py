@@ -8,7 +8,7 @@ import pytest
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
     AudioKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip,
-    TimelineDocument, TimelineMarker, TimelineTrack, TransformKeyframe,
+    TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack, TransformKeyframe,
 )
 
 
@@ -1313,3 +1313,74 @@ def test_clip_color_grading_rejects_audio_assets_and_locked_tracks():
     ))
     with pytest.raises(TimelineEditError, match="vídeo e imágenes"):
         editor.set_clip_color_grading("audio-clip", exposure_ev=1.0)
+
+
+def test_clip_effects_add_update_reorder_remove_and_undo_redo():
+    editor = make_editor()
+    clip = add_clip(editor)
+    blur = editor.add_clip_effect(clip.clip_id, "gaussian_blur", {"sigma": 2.5}, effect_id="blur")
+    mono = editor.add_clip_effect(clip.clip_id, "grayscale", {"amount": 0.8}, effect_id="mono")
+    assert [item.effect_id for item in editor.document.tracks[0].clips[0].effects] == ["blur", "mono"]
+
+    editor.move_clip_effect(clip.clip_id, "mono", 0)
+    assert [item.effect_id for item in editor.document.tracks[0].clips[0].effects] == ["mono", "blur"]
+    updated = editor.update_clip_effect(
+        clip.clip_id, "blur", parameters={"sigma": 4.0}, enabled=False,
+    )
+    assert updated.parameter_values == {"sigma": 4.0}
+    assert updated.enabled is False
+
+    removed = editor.remove_clip_effect(clip.clip_id, "mono")
+    assert removed == mono
+    assert [item.effect_id for item in editor.document.tracks[0].clips[0].effects] == ["blur"]
+    assert editor.undo()
+    assert [item.effect_id for item in editor.document.tracks[0].clips[0].effects] == ["mono", "blur"]
+    assert editor.undo()
+    assert editor.document.tracks[0].clips[0].effects[1].enabled is True
+    assert editor.redo()
+    assert editor.document.tracks[0].clips[0].effects[1].enabled is False
+
+
+def test_clip_effect_operations_reject_audio_clips_and_locked_tracks():
+    editor = make_editor()
+    add_clip(editor)
+    audio_asset = TimelineAsset("audio-effect", "/media/sound.wav", "audio", 12.0)
+    audio_track = TimelineTrack("audio-2", "Audio", "audio", 2)
+    document = editor.document
+    editor._commit(replace(
+        document,
+        assets=(*document.assets, audio_asset),
+        tracks=(*document.tracks, replace(
+            audio_track,
+            clips=(TimelineClip("audio-clip", "audio-effect", "audio-2", 0.0, 0.0, 5.0),),
+        )),
+    ))
+    with pytest.raises(TimelineEditError, match="vídeo e imágenes"):
+        editor.add_clip_effect("audio-clip", "invert")
+
+    locked_editor = make_editor(locked=True)
+    locked_clip = TimelineClip("locked-effect", "asset-1", "video-1", 0.0, 0.0, 5.0)
+    locked_editor._commit(replace(
+        locked_editor.document,
+        tracks=(replace(locked_editor.document.tracks[0], clips=(locked_clip,)),
+                locked_editor.document.tracks[1]),
+    ))
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        locked_editor.add_clip_effect("locked-effect", "invert")
+
+
+def test_clip_effect_edits_reject_unknown_ids_and_invalid_parameters():
+    editor = make_editor()
+    clip = add_clip(editor)
+    with pytest.raises(TimelineEditError, match="No existe el efecto"):
+        editor.update_clip_effect(clip.clip_id, "missing", enabled=False)
+    with pytest.raises(TimelineEditError, match="No existe el efecto"):
+        editor.remove_clip_effect(clip.clip_id, "missing")
+    with pytest.raises(TimelineEditError, match="posición del efecto"):
+        editor.move_clip_effect(clip.clip_id, "missing", 0)
+
+    effect = editor.add_clip_effect(clip.clip_id, "grayscale", effect_id="gray")
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="Parámetro no admitido"):
+        editor.update_clip_effect(clip.clip_id, effect.effect_id, parameters={"sigma": 2.0})
+    assert editor.document == before
