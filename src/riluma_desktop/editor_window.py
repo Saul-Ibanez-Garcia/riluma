@@ -304,9 +304,14 @@ class TimelineCanvas(QWidget):
                 self._clip_rects.get(clip.clip_id, (QRectF(), clip))[0]
             )
             graph_height = max(1.0, graph_bottom - graph_top)
-            progress = (graph_bottom - point.y()) / graph_height
+            vertical_delta = point.y() - self._drag_origin.y()
+            rate_delta = -vertical_delta * 15.9 / graph_height
             self._drag_speed_keyframe_target_rate = min(
-                16.0, max(0.1, 0.1 + progress * 15.9),
+                16.0,
+                max(
+                    0.1,
+                    self._drag_speed_keyframe_original_rate + rate_delta,
+                ),
             )
             self._drag_delta_seconds = target_time - origin_time
             self._snap_guide_seconds = None
