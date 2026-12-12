@@ -36,6 +36,9 @@ jobs:
       - name: Compile Python modules
         run: python -m compileall -q src tests tools
 
+      - name: Validate work continuity state
+        run: python tools/validate_work_state.py
+
       - name: Run tests
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
@@ -73,6 +76,9 @@ jobs:
 
       - name: Compile Python modules
         run: python -m compileall -q src tests tools
+
+      - name: Validate work continuity state
+        run: python tools/validate_work_state.py
 
       - name: Run tests
         env:
