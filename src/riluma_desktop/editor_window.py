@@ -2328,7 +2328,11 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._selected_clip_id = clip.clip_id
         self._selected_asset_id = asset.asset_id
-        self._show_asset_preview(asset)
+        self._playhead_seconds = clip.timeline_start
+        if self._live_compositor is not None:
+            self._start_live_timeline_monitor()
+        else:
+            self._show_asset_preview(asset)
         self._refresh_timeline()
         self.statusBar().showMessage(
             f"{'Subtítulo' if is_subtitle else 'Título'} añadido a la línea de tiempo.",
@@ -2359,11 +2363,13 @@ class RilumaEditorWindow(QMainWindow):
         if values is None or not values["text_content"].strip():
             return
         try:
-            self._editor.update_text_asset(asset.asset_id, **values)
+            updated_asset = self._editor.update_text_asset(asset.asset_id, **values)
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo actualizar el texto: {exc}", 5000)
             return
         self._invalidate_timeline_preview()
+        if not self._live_compositor_mode:
+            self._show_asset_preview(updated_asset)
         self._refresh_timeline()
         self.statusBar().showMessage("Texto actualizado.", 3000)
 
