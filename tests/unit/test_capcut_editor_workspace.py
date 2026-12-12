@@ -249,6 +249,19 @@ def test_inspector_changes_context_for_audio_and_text_clips(
     assert window.inspector_tabs.currentIndex() == 2
     assert window.inspector_edit_text_button.isEnabled()
     assert window.text_tool_edit_button.isEnabled()
+    assert not window.subtitle_tool_edit_button.isEnabled()
+
+    subtitle_asset = TimelineAsset(
+        "subtitle-asset", "", "text", text_content="Subtítulo de prueba",
+    )
+    window._editor.add_asset(subtitle_asset)
+    subtitle_track = window._editor.add_track("Subtítulos", "subtitle")
+    subtitle_clip = window._editor.insert_clip(
+        subtitle_track.track_id, subtitle_asset.asset_id, 0.0, 0.0, 3.0,
+    )
+    window._select_clip(subtitle_clip.clip_id)
+
+    assert window.inspector_tabs.currentIndex() == 2
     assert window.subtitle_tool_edit_button.isEnabled()
 
     window.close()
