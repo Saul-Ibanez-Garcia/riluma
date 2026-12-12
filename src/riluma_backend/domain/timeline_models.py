@@ -648,6 +648,8 @@ class TimelineDocument:
                 raise ValueError("La transición necesita dos clips visuales.")
             if outgoing.timeline_start >= incoming.timeline_start:
                 raise ValueError("El clip de destino debe comenzar después del clip de origen.")
+            if transition.duration_seconds + 1e-6 < 1.0 / frame_rate:
+                raise ValueError("La transición debe durar al menos un fotograma.")
             minimum_clip_duration = min(outgoing.duration, incoming.duration)
             maximum_transition_duration = minimum_clip_duration - (1.0 / frame_rate)
             if transition.duration_seconds > maximum_transition_duration + 1e-6:
