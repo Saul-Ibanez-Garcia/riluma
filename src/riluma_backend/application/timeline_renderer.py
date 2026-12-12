@@ -335,6 +335,9 @@ def build_timeline_render_command(
         f"color=c=black:s={width}x{height}:r={frame_rate}:d={duration},format=yuv420p[vbase0]"
     ]
     current_base = "vbase0"
+    transitions_by_incoming = {
+        item.to_clip_id: item for item in document.transitions
+    }
 
     # Las capas se componen de abajo hacia arriba. El orden menor de pista
     # representa una capa superior y, por eso, se procesa al final.
@@ -346,7 +349,7 @@ def build_timeline_render_command(
         for track, clip, asset in text_clips
     ]
     for layer_index, (_order, _start, _clip_id, layer_kind, item) in enumerate(
-        sorted(layers, key=lambda value: (value[0], value[1], value[2]), reverse=True),
+        sorted(layers, key=lambda value: (-value[0], value[1], value[2])),
         start=1,
     ):
         next_base = f"vbase{layer_index}"
@@ -381,6 +384,13 @@ def build_timeline_render_command(
             )
         filters.append("fps=" + frame_rate)
         filters.append("format=yuva420p")
+        transition = transitions_by_incoming.get(clip.clip_id)
+        if transition is not None:
+            filters.append(
+                "fade=t=in:"
+                f"st={_number(clip.timeline_start)}:"
+                f"d={_number(transition.duration_seconds)}:alpha=1"
+            )
 
         rotation_animated = _property_is_animated(clip, "rotation_degrees")
         if rotation_animated:
