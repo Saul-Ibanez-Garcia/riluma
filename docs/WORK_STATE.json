@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:03:00Z",
+  "updated_at_utc": "2026-12-12T04:06:00Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -32,16 +32,20 @@
   "active_delivery": {
     "title": "Motor base no destructivo de efectos por clip",
     "branch": "feat/non-destructive-clip-effects",
-    "status": "in_progress",
-    "pull_request": null,
-    "url": null
+    "status": "review",
+    "pull_request": 37,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/37",
+    "validation": {
+      "status": "consultar CI de la cabeza actual de la PR",
+      "workflow_url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions"
+    }
   },
   "current_focus": {
-    "id": "FX-001/FX-002",
-    "title": "Modelo, operaciones reversibles y renderer de efectos visuales por clip",
+    "id": "FX-003",
+    "title": "Crear el panel funcional de Efectos y Filtros en el inspector",
     "priority": "P0",
-    "status": "in_progress",
-    "rationale": "El modelo de pila y su aplicación a FFmpeg/preview se implementan antes de activar el panel de interfaz.",
+    "status": "next",
+    "rationale": "La pila, persistencia, operaciones reversibles y renderer base ya están implementados en la PR #37; el siguiente corte es exponerlos de forma funcional en Qt.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
@@ -87,7 +91,16 @@
     "IA avanzada depende de modelos, dependencias opcionales y hardware.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
-  "open_pull_requests": [],
+  "open_pull_requests": [
+    {
+      "number": 37,
+      "title": "Implementar motor base no destructivo de efectos por clip",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/37",
+      "branch": "feat/non-destructive-clip-effects",
+      "status": "open",
+      "draft": true
+    }
+  ],
   "resume_rules": [
     "Leer AGENTS.md y WORK_CONTINUITY.md antes de editar.",
     "Comparar baseline.main_sha con main y reconciliar diferencias.",
