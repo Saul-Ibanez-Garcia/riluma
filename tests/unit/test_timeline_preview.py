@@ -234,17 +234,17 @@ def test_preview_segment_rebases_audio_keyframes_and_fades(tmp_path: Path):
     document = TimelineDocument("Audio preview", assets=(asset,), tracks=(track,))
 
     segment = timeline_preview.build_preview_segment_document(
-        document, 2.0, 6.0, cache_directory=tmp_path / "cache",
+        document, 2.0, 7.0, cache_directory=tmp_path / "cache",
     )
     segment_clip = segment.tracks[0].clips[0]
 
     assert segment_clip.timeline_start == 0.0
-    assert segment_clip.duration == pytest.approx(4.0)
+    assert segment_clip.duration == pytest.approx(5.0)
     assert segment_clip.volume == pytest.approx(0.6)
     assert [frame.time_seconds for frame in segment_clip.audio_keyframes] == [0.0, 2.0, 4.0]
     assert [frame.volume for frame in segment_clip.audio_keyframes] == pytest.approx([0.6, 0.2, 0.8])
     assert segment_clip.fade_in_seconds == 0.0
-    assert segment_clip.fade_out_seconds == 2.0
+    assert segment_clip.fade_out_seconds == 1.0
 
 
 def test_incremental_preview_falls_back_to_full_render_for_audio_envelopes(
