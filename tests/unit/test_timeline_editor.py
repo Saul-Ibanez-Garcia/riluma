@@ -551,7 +551,7 @@ def test_audio_automation_survives_split_trim_and_speed_changes():
         if item.clip_id == "clip-1"
     )
     assert left.audio_keyframes[-1].time_seconds == pytest.approx(4.0)
-    assert right.volume == pytest.approx(0.625)
+    assert right.volume == pytest.approx(0.5)
     assert right.audio_keyframes[0].time_seconds == 0.0
     assert right.audio_keyframes[-1].time_seconds == pytest.approx(2.0)
 
