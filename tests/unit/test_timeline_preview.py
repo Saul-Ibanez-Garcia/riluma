@@ -286,3 +286,82 @@ def test_incremental_preview_falls_back_to_full_render_for_audio_envelopes(
     assert calls[0][1] == output
     assert calls[0][2]["runtime"] is runtime
 
+def test_incremental_preview_falls_back_for_audio_processing(
+    tmp_path: Path, monkeypatch,
+):
+    document = make_document()
+    video_track = document.tracks[0]
+    clip = replace(
+        video_track.clips[0],
+        audio_normalize=True,
+        audio_noise_reduction=0.4,
+    )
+    processed_track = replace(video_track, clips=(clip,))
+    document = replace(
+        document,
+        tracks=(processed_track, *document.tracks[1:]),
+    )
+    calls = []
+    messages = []
+
+    def fake_full_render(selected_document, destination, **kwargs):
+        calls.append((selected_document, Path(destination), kwargs))
+        return Path(destination)
+
+    monkeypatch.setattr(timeline_preview, "render_timeline_preview", fake_full_render)
+    output = tmp_path / "processed-preview.mp4"
+    result = timeline_preview.render_timeline_preview_incremental(
+        document,
+        output,
+        runtime=object(),
+        log=messages.append,
+    )
+
+    assert result == output
+    assert len(calls) == 1
+    assert calls[0][0] == document
+    assert "procesamiento de audio" in messages[0]
+
+
+def test_incremental_preview_falls_back_for_music_ducking(
+    tmp_path: Path, monkeypatch,
+):
+    document = make_document()
+    audio_track = document.tracks[2]
+    music, narration = audio_track.clips
+    music_track = replace(
+        audio_track,
+        track_id="music-track",
+        name="Música",
+        order=2,
+        clips=(replace(music, track_id="music-track"),),
+        audio_role="music",
+        ducking_enabled=True,
+    )
+    voice_track = replace(
+        audio_track,
+        track_id="voice-track",
+        name="Narración",
+        order=3,
+        clips=(replace(narration, track_id="voice-track"),),
+        audio_role="voice",
+    )
+    document = replace(
+        document,
+        tracks=(*document.tracks[:2], music_track, voice_track),
+    )
+    calls = []
+
+    def fake_full_render(selected_document, destination, **kwargs):
+        calls.append((selected_document, Path(destination), kwargs))
+        return Path(destination)
+
+    monkeypatch.setattr(timeline_preview, "render_timeline_preview", fake_full_render)
+    output = tmp_path / "ducking-preview.mp4"
+    result = timeline_preview.render_timeline_preview_incremental(
+        document, output, runtime=object(),
+    )
+
+    assert result == output
+    assert len(calls) == 1
+    assert calls[0][0] == document
