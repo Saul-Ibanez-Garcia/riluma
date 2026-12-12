@@ -38,6 +38,14 @@ python -m pytest -q
 
 Si modificas el renderizado, añade o ejecuta pruebas con FFmpeg/FFprobe y comprueba el archivo final con una herramienta de inspección multimedia. Describe qué pruebas requieren modelos o hardware no disponibles en CI.
 
+## Continuidad entre entregas
+
+Antes de iniciar una tarea, sigue [el protocolo](docs/WORK_CONTINUITY.md) y revisa `docs/WORK_STATE.json`. Cada PR actualiza estado, rama, PR, SHA y CI observado. Añade a `docs/DELIVERY_LOG.md` solo tras la fusión. Valida con:
+
+```bash
+python tools/validate_work_state.py
+```
+
 ## Solicitudes de cambios
 
 - Usa una rama con un nombre descriptivo.
