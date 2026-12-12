@@ -139,6 +139,62 @@ def _color_grading_filters(clip: TimelineClip) -> list[str]:
     return filters
 
 
+def _clip_effect_filters(clip: TimelineClip) -> list[str]:
+    """Traduce la pila de un clip a filtros FFmpeg respetando el orden."""
+    filters: list[str] = []
+    for effect in clip.effects:
+        if not effect.enabled:
+            continue
+        values = effect.parameter_values
+        kind = effect.kind
+        if kind == "gaussian_blur":
+            sigma = values["sigma"]
+            if sigma > 1e-9:
+                filters.append(f"gblur=sigma={_number(sigma)}:steps=2")
+        elif kind == "sharpen":
+            amount = values["amount"]
+            if amount > 1e-9:
+                filters.append(f"unsharp=5:5:{_number(amount)}:5:5:0.0")
+        elif kind == "vignette":
+            amount = values["amount"]
+            if amount > 1e-9:
+                filters.append(f"vignette=angle={_number(amount * math.pi / 4.0)}")
+        elif kind == "grayscale":
+            filters.append(f"hue=s={_number(1.0 - values['amount'])}")
+        elif kind == "sepia":
+            amount = values["amount"]
+            if amount > 1e-9:
+                filters.append(
+                    "colorchannelmixer="
+                    f"rr={_number(1.0 - 0.607 * amount)}:"
+                    f"rg={_number(0.769 * amount)}:"
+                    f"rb={_number(0.189 * amount)}:"
+                    f"gr={_number(0.349 * amount)}:"
+                    f"gg={_number(1.0 - 0.314 * amount)}:"
+                    f"gb={_number(0.168 * amount)}:"
+                    f"br={_number(0.272 * amount)}:"
+                    f"bg={_number(0.534 * amount)}:"
+                    f"bb={_number(1.0 - 0.869 * amount)}"
+                )
+        elif kind == "film_grain":
+            amount = values["amount"]
+            if amount > 1e-9:
+                filters.append(f"noise=alls={_number(amount)}:allf=t+u")
+        elif kind == "hue":
+            degrees = values["degrees"]
+            if abs(degrees) > 1e-9:
+                filters.append(f"hue=h={_number(degrees)}")
+        elif kind == "invert":
+            filters.append("negate")
+        elif kind == "horizontal_flip":
+            filters.append("hflip")
+        elif kind == "vertical_flip":
+            filters.append("vflip")
+        else:
+            raise TimelineRenderError(f"El efecto '{kind}' no tiene un filtro FFmpeg disponible.")
+    return filters
+
+
 def _text_filter(clip: TimelineClip, asset: TimelineAsset) -> str:
     content = asset.text_content
     if not content and asset.path:
@@ -494,6 +550,7 @@ def build_timeline_render_command(
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "setsar=1",
             *_color_grading_filters(clip),
+            *_clip_effect_filters(clip),
         ]
         scale_x_animated = _property_is_animated(clip, "scale_x")
         scale_y_animated = _property_is_animated(clip, "scale_y")

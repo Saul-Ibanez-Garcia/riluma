@@ -1,14 +1,14 @@
 """Operaciones de edición no destructiva para documentos de línea de tiempo."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 import math
 from uuid import uuid4
 
 from ..domain.timeline_models import (
     TRACK_MEDIA_TYPES, AudioKeyframe, TimelineAsset, TimelineClip,
-    TimelineDocument, TimelineMarker, TimelineTrack, TimelineTransition,
+    TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack, TimelineTransition,
     TransformKeyframe,
 )
 
@@ -1132,6 +1132,99 @@ class TimelineEditor:
             raise TimelineEditError(str(exc)) from exc
         self._replace_clip(track, updated_clip)
         return updated_clip
+
+    def add_clip_effect(
+        self,
+        clip_id: str,
+        kind: str,
+        parameters: Mapping[str, float] | None = None,
+        *,
+        effect_id: str | None = None,
+    ) -> TimelineEffect:
+        """Añade un efecto visual al final de la pila de un clip."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        if self._asset(clip.asset_id).media_type not in {"video", "image"}:
+            raise TimelineEditError("Los efectos solo se aplican a vídeo e imágenes.")
+        try:
+            effect = TimelineEffect(
+                effect_id=effect_id or uuid4().hex, kind=kind, parameters=parameters or {},
+            )
+            updated_clip = replace(clip, effects=(*clip.effects, effect))
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return effect
+
+    def update_clip_effect(
+        self,
+        clip_id: str,
+        effect_id: str,
+        *,
+        parameters: Mapping[str, float] | None = None,
+        enabled: bool | None = None,
+    ) -> TimelineEffect:
+        """Actualiza parámetros o activación, conservando el orden de la pila."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
+        if effect is None:
+            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
+        changes: dict[str, object] = {}
+        if parameters is not None:
+            if not isinstance(parameters, Mapping):
+                raise TimelineEditError("Los parámetros del efecto deben ser un objeto.")
+            merged = effect.parameter_values
+            merged.update(parameters)
+            changes["parameters"] = merged
+        if enabled is not None:
+            changes["enabled"] = enabled
+        if not changes:
+            return effect
+        try:
+            updated_effect = replace(effect, **changes)
+            updated_effects = tuple(
+                updated_effect if item.effect_id == effect_id else item
+                for item in clip.effects
+            )
+            updated_clip = replace(clip, effects=updated_effects)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return updated_effect
+
+    def move_clip_effect(self, clip_id: str, effect_id: str, new_index: int) -> TimelineEffect:
+        """Reordena la pila; el índice cero se procesa primero."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        if type(new_index) is not int or not 0 <= new_index < len(clip.effects):
+            raise TimelineEditError("La nueva posición del efecto no es válida.")
+        old_index = next(
+            (index for index, item in enumerate(clip.effects) if item.effect_id == effect_id),
+            None,
+        )
+        if old_index is None:
+            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
+        if old_index == new_index:
+            return clip.effects[old_index]
+        effects = list(clip.effects)
+        moved = effects.pop(old_index)
+        effects.insert(new_index, moved)
+        self._replace_clip(track, replace(clip, effects=tuple(effects)))
+        return moved
+
+    def remove_clip_effect(self, clip_id: str, effect_id: str) -> TimelineEffect:
+        """Elimina un efecto y devuelve la instancia retirada."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
+        if effect is None:
+            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
+        self._replace_clip(
+            track,
+            replace(clip, effects=tuple(item for item in clip.effects if item.effect_id != effect_id)),
+        )
+        return effect
 
     def set_clip_color_grading(
         self,

@@ -7,7 +7,7 @@ import pytest
 
 from riluma_backend.domain.timeline_models import (
     AudioKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
-    TimelineMarker, TimelineTrack, TimelineTransition,
+    TimelineMarker, TimelineTrack, TimelineTransition, TimelineEffect,
 )
 
 
@@ -662,3 +662,60 @@ def test_color_grading_rejects_values_outside_supported_ranges(values):
     clip = make_document().tracks[0].clips[0]
     with pytest.raises(ValueError):
         replace(clip, **values)
+
+
+def test_effect_stack_round_trips_and_legacy_clips_default_to_empty():
+    document = make_document()
+    clip = replace(
+        document.tracks[0].clips[0],
+        effects=(
+            TimelineEffect("blur-1", "gaussian_blur", {"sigma": 3.5}),
+            TimelineEffect("mono-1", "grayscale", {"amount": 0.65}),
+            TimelineEffect("off-1", "invert", enabled=False),
+        ),
+    )
+    updated = replace(document, tracks=(replace(document.tracks[0], clips=(clip,)),))
+    restored = TimelineDocument.from_payload(updated.to_payload())
+    restored_clip = restored.tracks[0].clips[0]
+    assert restored_clip.effects == clip.effects
+    assert restored_clip.effects[0].parameter_values == {"sigma": 3.5}
+    assert restored_clip.effects[2].enabled is False
+
+    legacy_payload = updated.to_payload()
+    legacy_payload["tracks"][0]["clips"][0].pop("effects")
+    assert TimelineDocument.from_payload(legacy_payload).tracks[0].clips[0].effects == ()
+
+
+def test_timeline_effect_parameters_are_defaulted_and_validated():
+    assert TimelineEffect("effect-1", "gaussian_blur").parameter_values == {"sigma": 5.0}
+    assert TimelineEffect("effect-2", "invert").parameter_values == {}
+    with pytest.raises(ValueError, match="Tipo de efecto"):
+        TimelineEffect("bad-kind", "not-a-filter")
+    with pytest.raises(ValueError, match="Parámetro no admitido"):
+        TimelineEffect("bad-param", "grayscale", {"radius": 2.0})
+    with pytest.raises(ValueError, match="entre 0 y 1"):
+        TimelineEffect("bad-range", "grayscale", {"amount": 1.5})
+    with pytest.raises(ValueError, match="no es válido"):
+        TimelineEffect("bad-number", "gaussian_blur", {"sigma": float("nan")})
+
+
+def test_clip_rejects_duplicate_effect_ids_and_document_rejects_audio_effects():
+    document = make_document()
+    clip = document.tracks[0].clips[0]
+    effect = TimelineEffect("same-id", "invert")
+    with pytest.raises(ValueError, match="identificadores de efecto duplicados"):
+        replace(clip, effects=(effect, effect))
+
+    audio_asset = TimelineAsset("audio-effect", "/media/audio.wav", "audio", 12.0)
+    audio_clip = TimelineClip(
+        "audio-clip", "audio-effect", "audio-1", 0.0, 0.0, 4.0,
+        effects=(TimelineEffect("effect", "invert"),),
+    )
+    with pytest.raises(ValueError, match="solo se admiten"):
+        replace(
+            document,
+            assets=(*document.assets, audio_asset),
+            tracks=(*document.tracks, TimelineTrack(
+                "audio-1", "Audio", "audio", 5, (audio_clip,),
+            )),
+        )
