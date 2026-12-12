@@ -777,10 +777,11 @@ def test_transition_clips_cannot_be_grouped_or_copied():
     editor.add_transition("clip-1", "clip-2", 1.0)
 
     before = editor.document
+    history_index = editor._history_index
     with pytest.raises(TimelineEditError, match="transiciones asociadas"):
         editor.group_clips(["clip-1", "clip-2"])
     with pytest.raises(TimelineEditError, match="transiciones asociadas"):
         editor.copy_clips(["clip-1"])
 
     assert editor.document == before
-    assert not editor.can_undo is False
+    assert editor._history_index == history_index
