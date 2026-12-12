@@ -522,15 +522,15 @@ def build_timeline_render_command(
         if incoming_transition is not None:
             filters.append(
                 "afade=t=in:"
-                f"st={_number(clip.timeline_start)}:"
+                "st=0:"
                 f"d={_number(incoming_transition.duration_seconds)}:curve=tri"
             )
         outgoing_transition = transitions_by_outgoing.get(clip.clip_id)
         if outgoing_transition is not None:
-            fade_start = clip.timeline_end - outgoing_transition.duration_seconds
+            fade_start = clip.duration - outgoing_transition.duration_seconds
             filters.append(
                 "afade=t=out:"
-                f"st={_number(fade_start - clip.timeline_start)}:"
+                f"st={_number(fade_start)}:"
                 f"d={_number(outgoing_transition.duration_seconds)}:curve=tri"
             )
         if clip.audio_normalize:
