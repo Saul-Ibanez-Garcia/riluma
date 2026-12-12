@@ -634,8 +634,7 @@ class TimelineEditor:
                 raise ValueError("La velocidad del clip debe estar entre 0.1x y 16x.")
         except (TypeError, ValueError, OverflowError) as exc:
             raise TimelineEditError(str(exc)) from exc
-        new_clip = replace(clip, playback_rate=new_rate, speed_keyframes=())
-        new_duration = new_clip.duration
+        new_duration = (clip.source_end - clip.source_start) / new_rate
         time_scale = new_duration / clip.duration
         keyframes = tuple(
             replace(frame, time_seconds=frame.time_seconds * time_scale)
