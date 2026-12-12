@@ -138,8 +138,10 @@ class TimelineCanvas(QWidget):
     """Vista de pistas, clips, regla temporal y cabezal de reproducción."""
 
     clip_selected = Signal(str)
+    clip_selection_changed = Signal(list)
     playhead_changed = Signal(float)
     clip_move_requested = Signal(str, float, str)
+    clips_move_requested = Signal(list, float)
     clip_trim_requested = Signal(str, float, float)
     marker_selected = Signal(str)
     marker_rename_requested = Signal(str, str)
@@ -154,6 +156,8 @@ class TimelineCanvas(QWidget):
         super().__init__(parent)
         self._document = TimelineDocument.empty()
         self._selected_clip_id = ""
+        self._selected_clip_ids: set[str] = set()
+        self._selection_anchor_id = ""
         self._playhead_seconds = 0.0
         self._pixels_per_second = 30.0
         self._clip_rects: dict[str, tuple[QRectF, TimelineClip]] = {}
@@ -209,7 +213,7 @@ class TimelineCanvas(QWidget):
             if track.hidden:
                 continue
             for clip in track.clips:
-                if clip.clip_id == clip_id or not clip.enabled:
+                if clip.clip_id in self._selected_clip_ids or not clip.enabled:
                     continue
                 candidates.add(clip.timeline_start)
                 candidates.add(clip.timeline_end)
@@ -377,9 +381,21 @@ class TimelineCanvas(QWidget):
         selected_clip_id: str = "",
         playhead_seconds: float = 0.0,
         pixels_per_second: float | None = None,
+        selected_clip_ids: set[str] | tuple[str, ...] | list[str] | None = None,
     ) -> None:
         self._document = document
         self._selected_clip_id = str(selected_clip_id or "")
+        known_clip_ids = {
+            clip.clip_id for track in document.tracks for clip in track.clips
+        }
+        if selected_clip_ids is None:
+            self._selected_clip_ids = (
+                {self._selected_clip_id} if self._selected_clip_id in known_clip_ids else set()
+            )
+        else:
+            self._selected_clip_ids = set(selected_clip_ids) & known_clip_ids
+        if self._selected_clip_id not in self._selected_clip_ids:
+            self._selected_clip_id = next(iter(self._selected_clip_ids), "")
         referenced_asset_ids = {
             clip.asset_id
             for track in document.tracks
@@ -467,9 +483,10 @@ class TimelineCanvas(QWidget):
                     else QColor("#82c5e8") if kind in ("video", "image")
                     else QColor("#7ed9cc")
                 )
-                if clip.clip_id == self._selected_clip_id:
-                    painter.setPen(QPen(QColor("#079ca8"), 2))
-                    painter.setBrush(fill.lighter(108))
+                if clip.clip_id in self._selected_clip_ids:
+                    primary = clip.clip_id == self._selected_clip_id
+                    painter.setPen(QPen(QColor("#a78bfa" if primary else "#8063c7"), 2 if primary else 1.5))
+                    painter.setBrush(fill.lighter(118 if primary else 108))
                 else:
                     painter.setPen(QPen(fill.darker(112), 1))
                     painter.setBrush(fill)
@@ -712,8 +729,92 @@ class TimelineCanvas(QWidget):
             return
         found = self._clip_at(point)
         if found is None:
+            self._selected_clip_ids.clear()
+            self._selected_clip_id = ""
+            self._selection_anchor_id = ""
+            self.clip_selection_changed.emit([])
+            self.update()
             return
         clip, rectangle = found
+        modifiers = event.modifiers()
+        control = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+        group_ids = {
+            item.group_id
+            for track in self._document.tracks
+            for item in track.clips
+            if item.clip_id == clip.clip_id and item.group_id
+        }
+        clip_family = {
+            item.clip_id
+            for track in self._document.tracks
+            for item in track.clips
+            if item.clip_id == clip.clip_id
+            or (group_ids and item.group_id in group_ids)
+        }
+        if control:
+            if clip_family <= self._selected_clip_ids:
+                self._selected_clip_ids.difference_update(clip_family)
+                if self._selected_clip_id in clip_family:
+                    self._selected_clip_id = next(iter(self._selected_clip_ids), "")
+            else:
+                self._selected_clip_ids.update(clip_family)
+                self._selected_clip_id = clip.clip_id
+                self.clip_selected.emit(clip.clip_id)
+            self._selection_anchor_id = clip.clip_id
+            self.clip_selection_changed.emit(sorted(self._selected_clip_ids))
+            self.update()
+            event.accept()
+            return
+        if shift and self._selection_anchor_id:
+            anchor = next(
+                (
+                    item for track in self._document.tracks for item in track.clips
+                    if item.clip_id == self._selection_anchor_id
+                ),
+                None,
+            )
+            if anchor is not None and anchor.track_id == clip.track_id:
+                ordered = sorted(
+                    (item for item in self._document.tracks
+                     if item.track_id == clip.track_id),
+                    key=lambda item: item.order,
+                )
+                track = next(item for item in ordered if item.track_id == clip.track_id)
+                timeline_clips = sorted(
+                    track.clips, key=lambda item: (item.timeline_start, item.clip_id)
+                )
+                positions = {
+                    item.clip_id: index for index, item in enumerate(timeline_clips)
+                }
+                low = min(positions[anchor.clip_id], positions[clip.clip_id])
+                high = max(positions[anchor.clip_id], positions[clip.clip_id])
+                self._selected_clip_ids = {
+                    item.clip_id for item in timeline_clips[low:high + 1]
+                }
+                selected_groups = {
+                    item.group_id for item in timeline_clips[low:high + 1] if item.group_id
+                }
+                if selected_groups:
+                    self._selected_clip_ids.update(
+                        item.clip_id
+                        for track_item in self._document.tracks
+                        for item in track_item.clips
+                        if item.group_id in selected_groups
+                    )
+            else:
+                self._selected_clip_ids.update(clip_family)
+        else:
+            if clip.clip_id not in self._selected_clip_ids:
+                self._selected_clip_ids = set(clip_family)
+            elif not self._selected_clip_ids:
+                self._selected_clip_ids = set(clip_family)
+            self._selection_anchor_id = clip.clip_id
+        self._selected_clip_id = clip.clip_id
+        self.clip_selection_changed.emit(sorted(self._selected_clip_ids))
+        self.clip_selected.emit(clip.clip_id)
+
         self._drag_clip = clip
         self._drag_origin = point
         edge_size = min(9.0, rectangle.width() / 4.0)
@@ -726,7 +827,7 @@ class TimelineCanvas(QWidget):
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = clip.track_id
         self._snap_guide_seconds = None
-        self.clip_selected.emit(clip.clip_id)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         self.update()
         event.accept()
 
@@ -749,12 +850,15 @@ class TimelineCanvas(QWidget):
             event.accept()
             return
         if mode == "move":
-            start = max(0.0, clip.timeline_start + delta)
-            track_id = (
-                target_track.track_id if target_track
-                else preview_track_id or clip.track_id
-            )
-            self.clip_move_requested.emit(clip.clip_id, start, track_id)
+            if len(self._selected_clip_ids) > 1:
+                self.clips_move_requested.emit(sorted(self._selected_clip_ids), delta)
+            else:
+                start = max(0.0, clip.timeline_start + delta)
+                track_id = (
+                    target_track.track_id if target_track
+                    else preview_track_id or clip.track_id
+                )
+                self.clip_move_requested.emit(clip.clip_id, start, track_id)
         elif mode == "trim_left":
             source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
