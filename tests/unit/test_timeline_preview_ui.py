@@ -503,7 +503,8 @@ def test_editor_creates_edits_and_removes_crossfade_from_timeline_toolbar(
         window._editor.insert_clip(
             "video-1", asset.asset_id, 3.0, 3.0, 6.0, clip_id="clip-b",
         )
-        window._select_clip("clip-a")
+        window._selected_clip_id = "clip-a"
+        window._refresh_timeline()
         monkeypatch.setattr(
             editor_window.QInputDialog, "getDouble",
             lambda *_args, **_kwargs: (0.5, True),
