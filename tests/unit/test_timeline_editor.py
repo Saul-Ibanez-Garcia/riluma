@@ -1464,3 +1464,64 @@ def test_clip_visual_preset_rejects_unknown_ids_audio_and_locked_tracks():
     with pytest.raises(TimelineEditError, match="bloqueada"):
         locked.apply_clip_visual_preset(locked_clip.clip_id, "natural_detail")
     assert locked.document == before_locked
+
+
+def test_mask_effect_keyframes_and_glow_blend_mode_are_reversible():
+    editor = make_editor()
+    clip = add_clip(editor)
+    mask = editor.add_clip_effect(
+        clip.clip_id,
+        "ellipse_mask",
+        {"center_x": 0.5, "center_y": 0.5, "width": 0.8, "height": 0.8, "feather": 0.08, "invert": 0.0},
+        effect_id="animated-mask",
+    )
+    editor.set_clip_effect_keyframe(
+        clip.clip_id,
+        mask.effect_id,
+        1.0,
+        {"center_x": 0.2, "width": 0.4},
+        "ease_in",
+    )
+    editor.set_clip_effect_keyframe(
+        clip.clip_id,
+        mask.effect_id,
+        3.0,
+        {"center_x": 0.8, "width": 1.0},
+        "linear",
+    )
+    updated_mask = editor._find_clip(clip.clip_id)[1].effects[0]
+    assert updated_mask.parameter_at("center_x", 2.0) == pytest.approx(0.35)
+    assert len(updated_mask.keyframes) == 2
+
+    editor.update_clip_effect(clip.clip_id, mask.effect_id, blend_mode="screen")
+    with pytest.raises(TimelineEditError, match="solo se aplican"):
+        editor.update_clip_effect(clip.clip_id, mask.effect_id, blend_mode="multiply")
+
+    glow = editor.add_clip_effect(clip.clip_id, "glow", blend_mode="softlight")
+    assert glow.blend_mode == "softlight"
+    editor.update_clip_effect(clip.clip_id, glow.effect_id, blend_mode="overlay")
+    assert editor._find_clip(clip.clip_id)[1].effects[-1].blend_mode == "overlay"
+
+    editor.remove_clip_effect_keyframe(
+        clip.clip_id, mask.effect_id, 1.0, tolerance_seconds=0.01,
+    )
+    assert len(editor._find_clip(clip.clip_id)[1].effects[0].keyframes) == 1
+    assert editor.undo()
+    assert len(editor._find_clip(clip.clip_id)[1].effects[0].keyframes) == 2
+    assert editor.redo()
+    assert len(editor._find_clip(clip.clip_id)[1].effects[0].keyframes) == 1
+
+
+def test_mask_effect_keyframe_rejects_locked_tracks_and_invalid_times():
+    editor = make_editor()
+    clip = add_clip(editor)
+    mask = editor.add_clip_effect(clip.clip_id, "ellipse_mask")
+    with pytest.raises(TimelineEditError, match="duración"):
+        editor.set_clip_effect_keyframe(
+            clip.clip_id, mask.effect_id, clip.duration + 1.0, {"center_x": 0.25},
+        )
+    editor._replace_track(replace(editor._track("video-1"), locked=True))
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.set_clip_effect_keyframe(
+            clip.clip_id, mask.effect_id, 1.0, {"center_x": 0.25},
+        )
