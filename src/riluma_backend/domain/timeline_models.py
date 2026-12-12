@@ -413,6 +413,89 @@ EFFECT_PARAMETER_SPECS: dict[str, dict[str, tuple[float, float, float]]] = {
 }
 
 
+EFFECT_BLEND_MODES = frozenset({
+    "screen", "lighten", "addition", "softlight", "overlay", "multiply",
+})
+_MASK_EFFECT_KINDS = frozenset({"ellipse_mask", "rectangle_mask"})
+_EFFECT_KEYFRAME_PARAMETER_SPECS = {
+    name: specification
+    for kind in _MASK_EFFECT_KINDS
+    for name, specification in EFFECT_PARAMETER_SPECS[kind].items()
+}
+
+
+@dataclass(frozen=True, slots=True)
+class EffectKeyframe:
+    """Valores animados de una máscara en segundos locales del clip."""
+
+    time_seconds: float
+    parameters: Mapping[str, Any] | tuple[tuple[str, float], ...]
+    interpolation: str = "linear"
+
+    def __post_init__(self) -> None:
+        time_seconds = _finite_number(
+            self.time_seconds, "tiempo del fotograma de máscara", minimum=0.0,
+        )
+        interpolation = str(self.interpolation or "").strip().lower()
+        if interpolation not in KEYFRAME_INTERPOLATIONS:
+            raise ValueError("La curva del fotograma de máscara no es válida.")
+        if isinstance(self.parameters, Mapping):
+            raw = dict(self.parameters)
+        elif isinstance(self.parameters, (tuple, list)):
+            raw = {}
+            for pair in self.parameters:
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise ValueError("Los valores del fotograma de máscara deben ser pares nombre/valor.")
+                name = str(pair[0])
+                if name in raw:
+                    raise ValueError(f"El parámetro '{name}' está duplicado en el fotograma de máscara.")
+                raw[name] = pair[1]
+        else:
+            raise ValueError("Los valores del fotograma de máscara deben ser un objeto o lista de pares.")
+        if not raw:
+            raise ValueError("Un fotograma de máscara debe modificar al menos un parámetro.")
+        unknown = sorted(set(raw) - set(_EFFECT_KEYFRAME_PARAMETER_SPECS))
+        if unknown:
+            raise ValueError(
+                f"Parámetro no admitido en fotograma de máscara: {', '.join(unknown)}."
+            )
+        normalized: list[tuple[str, float]] = []
+        for name, value in raw.items():
+            minimum, maximum, _default = _EFFECT_KEYFRAME_PARAMETER_SPECS[name]
+            number = _finite_number(value, f"parámetro '{name}' del fotograma de máscara")
+            if not minimum <= number <= maximum:
+                raise ValueError(
+                    f"El parámetro '{name}' del fotograma de máscara debe estar "
+                    f"entre {minimum:g} y {maximum:g}."
+                )
+            normalized.append((name, number))
+        object.__setattr__(self, "time_seconds", time_seconds)
+        object.__setattr__(self, "parameters", tuple(sorted(normalized)))
+        object.__setattr__(self, "interpolation", interpolation)
+
+    @property
+    def parameter_values(self) -> dict[str, float]:
+        return dict(self.parameters)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "EffectKeyframe":
+        parameters = value.get("parameters", {})
+        if not isinstance(parameters, Mapping):
+            raise ValueError("Los parámetros serializados del fotograma de máscara no son válidos.")
+        return cls(
+            time_seconds=value.get("time_seconds", 0.0),
+            parameters=parameters,
+            interpolation=value.get("interpolation", "linear"),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "time_seconds": self.time_seconds,
+            "parameters": self.parameter_values,
+            "interpolation": self.interpolation,
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class TimelineEffect:
     """Instancia no destructiva de un efecto visual aplicado a un clip."""
@@ -421,6 +504,8 @@ class TimelineEffect:
     kind: str
     parameters: Mapping[str, Any] | tuple[tuple[str, float], ...] = field(default_factory=tuple)
     enabled: bool = True
+    blend_mode: str = "screen"
+    keyframes: tuple[EffectKeyframe, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         effect_id = _identifier(self.effect_id, "efecto")
@@ -457,25 +542,92 @@ class TimelineEffect:
                     f"entre {minimum:g} y {maximum:g}."
                 )
             normalized.append((name, value))
+
+        blend_mode = str(self.blend_mode or "").strip().lower()
+        if blend_mode not in EFFECT_BLEND_MODES:
+            raise ValueError(f"Modo de mezcla no admitido: {blend_mode}.")
+        if kind != "glow" and blend_mode != "screen":
+            raise ValueError("Los modos de mezcla adicionales solo se aplican al efecto glow.")
+
+        keyframes = tuple(self.keyframes)
+        if any(not isinstance(frame, EffectKeyframe) for frame in keyframes):
+            raise ValueError("El efecto contiene un fotograma de máscara no válido.")
+        if keyframes and kind not in _MASK_EFFECT_KINDS:
+            raise ValueError("Solo las máscaras geométricas admiten fotogramas clave de efecto.")
+        keyframes = tuple(sorted(keyframes, key=lambda frame: frame.time_seconds))
+        for index, frame in enumerate(keyframes):
+            frame_unknown = sorted(set(frame.parameter_values) - set(specs))
+            if frame_unknown:
+                raise ValueError(
+                    f"Parámetro no admitido para '{kind}' en su fotograma: {', '.join(frame_unknown)}."
+                )
+            for name, value in frame.parameter_values.items():
+                minimum, maximum, _default = specs[name]
+                if not minimum <= value <= maximum:
+                    raise ValueError(
+                        f"El parámetro '{name}' del fotograma debe estar entre {minimum:g} y {maximum:g}."
+                    )
+            if index and frame.time_seconds - keyframes[index - 1].time_seconds <= 1e-6:
+                raise ValueError("Un efecto no puede contener dos fotogramas en el mismo instante.")
+
         object.__setattr__(self, "effect_id", effect_id)
         object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "parameters", tuple(normalized))
         object.__setattr__(self, "enabled", bool(self.enabled))
+        object.__setattr__(self, "blend_mode", blend_mode)
+        object.__setattr__(self, "keyframes", keyframes)
 
     @property
     def parameter_values(self) -> dict[str, float]:
         return dict(self.parameters)
 
+    def parameter_at(self, name: str, time_seconds: float) -> float:
+        """Evalúa un parámetro animado con la curva del fotograma izquierdo."""
+        base = self.parameter_values[name]
+        frames = [
+            frame for frame in self.keyframes
+            if name in frame.parameter_values
+        ]
+        if not frames or time_seconds < frames[0].time_seconds:
+            return base
+        if time_seconds >= frames[-1].time_seconds:
+            return frames[-1].parameter_values[name]
+        for left, right in zip(frames, frames[1:]):
+            if time_seconds <= right.time_seconds:
+                progress = (
+                    (time_seconds - left.time_seconds)
+                    / (right.time_seconds - left.time_seconds)
+                )
+                progress = _curve_progress(progress, left.interpolation)
+                start = left.parameter_values[name]
+                end = right.parameter_values[name]
+                return start + (end - start) * progress
+        return frames[-1].parameter_values[name]
+
+    def parameters_at(self, time_seconds: float) -> dict[str, float]:
+        return {
+            name: self.parameter_at(name, float(time_seconds))
+            for name in self.parameter_values
+        }
+
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineEffect":
         parameters = value.get("parameters", {})
+        raw_keyframes = value.get("keyframes", [])
         if not isinstance(parameters, Mapping):
             raise ValueError("Los parámetros serializados del efecto no son válidos.")
+        if (
+            not isinstance(raw_keyframes, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_keyframes)
+        ):
+            raise ValueError("La lista de fotogramas del efecto no es válida.")
         return cls(
             effect_id=value.get("effect_id", ""),
             kind=value.get("kind", ""),
             parameters=parameters,
             enabled=value.get("enabled", True),
+            blend_mode=value.get("blend_mode", "screen"),
+            keyframes=tuple(EffectKeyframe.from_mapping(item) for item in raw_keyframes),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -484,8 +636,9 @@ class TimelineEffect:
             "kind": self.kind,
             "parameters": self.parameter_values,
             "enabled": self.enabled,
+            "blend_mode": self.blend_mode,
+            "keyframes": [frame.to_mapping() for frame in self.keyframes],
         }
-
 
 @dataclass(frozen=True, slots=True)
 class TimelineClip:
@@ -662,6 +815,9 @@ class TimelineClip:
         effect_ids = [effect.effect_id for effect in effects]
         if len(effect_ids) != len(set(effect_ids)):
             raise ValueError("Un clip no puede contener identificadores de efecto duplicados.")
+        for effect in effects:
+            if any(frame.time_seconds > clip_duration + 1e-6 for frame in effect.keyframes):
+                raise ValueError("Un fotograma clave de efecto supera la duración del clip.")
         object.__setattr__(self, "effects", effects)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
@@ -1411,5 +1567,5 @@ __all__ = [
     "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
     "TimelineClip", "TimelineDocument", "TimelineMarker", "TimelineTrack",
     "TimelineTransition", "TransformKeyframe", "AudioKeyframe", "SpeedKeyframe",
-    "TimelineEffect", "EFFECT_PARAMETER_SPECS",
+    "TimelineEffect", "EffectKeyframe", "EFFECT_PARAMETER_SPECS", "EFFECT_BLEND_MODES",
 ]

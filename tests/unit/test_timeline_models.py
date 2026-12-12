@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from riluma_backend.domain.timeline_models import (
-    AudioKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    AudioKeyframe, EffectKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
     TimelineMarker, TimelineTrack, TimelineTransition, TimelineEffect,
 )
 
@@ -761,3 +761,52 @@ def test_glow_and_geometric_masks_round_trip_in_the_clip_effect_stack():
 def test_glow_and_mask_effects_reject_out_of_range_parameters(kind, parameters):
     with pytest.raises(ValueError):
         TimelineEffect("invalid-composite", kind, parameters)
+
+
+def test_effect_keyframes_round_trip_and_interpolate_mask_parameters():
+    document = make_document()
+    clip = document.tracks[0].clips[0]
+    effect = TimelineEffect(
+        "animated-ellipse",
+        "ellipse_mask",
+        {"center_x": 0.5, "width": 0.8},
+        keyframes=(
+            EffectKeyframe(1.0, {"center_x": 0.2, "width": 0.4}, "ease_in"),
+            EffectKeyframe(3.0, {"center_x": 0.8, "width": 1.0}, "linear"),
+        ),
+    )
+    updated = replace(clip, effects=(effect,))
+    document = replace(document, tracks=(replace(document.tracks[0], clips=(updated,)),))
+    restored = TimelineDocument.from_payload(document.to_payload())
+    restored_effect = restored.tracks[0].clips[0].effects[0]
+
+    assert restored_effect == effect
+    assert restored_effect.parameter_at("center_x", 0.5) == pytest.approx(0.5)
+    assert restored_effect.parameter_at("center_x", 2.0) == pytest.approx(0.35)
+    assert restored_effect.parameter_at("width", 2.0) == pytest.approx(0.55)
+    assert restored_effect.parameter_at("center_x", 4.0) == pytest.approx(0.8)
+
+
+def test_effect_keyframes_validate_kind_ranges_curve_and_clip_duration():
+    clip = make_document().tracks[0].clips[0]
+    with pytest.raises(ValueError, match="curva"):
+        EffectKeyframe(1.0, {"center_x": 0.5}, "bounce")
+    with pytest.raises(ValueError, match="entre"):
+        EffectKeyframe(1.0, {"width": 1.5})
+    with pytest.raises(ValueError, match="máscaras geométricas"):
+        TimelineEffect(
+            "wrong-kind", "glow",
+            keyframes=(EffectKeyframe(1.0, {"center_x": 0.5}),),
+        )
+    with pytest.raises(ValueError, match="modo de mezcla"):
+        TimelineEffect("bad-blend", "glow", blend_mode="unknown")
+    with pytest.raises(ValueError, match="supera la duración"):
+        replace(
+            clip,
+            effects=(
+                TimelineEffect(
+                    "late-mask", "ellipse_mask",
+                    keyframes=(EffectKeyframe(clip.duration + 1.0, {"center_x": 0.5}),),
+                ),
+            ),
+        )
