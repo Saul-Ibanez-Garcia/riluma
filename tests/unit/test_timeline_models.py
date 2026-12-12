@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from riluma_backend.domain.timeline_models import (
-    AudioKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    AudioKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
     TimelineMarker, TimelineTrack, TimelineTransition,
 )
 
@@ -535,4 +535,66 @@ def test_audio_processing_and_routing_models_reject_invalid_values():
         TimelineTrack(
             "music", "Música", "audio", 1,
             ducking_attenuation_db=40.0,
+        )
+
+
+
+def test_speed_curve_integrates_source_time_and_round_trips_in_project_payload():
+    clip = TimelineClip(
+        "speed-clip", "asset-1", "video-1", 0.0, 0.0, 10.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(10.0, 2.0),
+        ),
+    )
+    document = TimelineDocument(
+        "Curva", assets=(
+            TimelineAsset("asset-1", "/media/clip.mp4", "video", 12.0),
+        ),
+        tracks=(
+            TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,)),
+        ),
+    )
+
+    assert clip.duration == pytest.approx(10.0 * __import__("math").log(2.0), rel=1e-6)
+    midpoint_time = clip.timeline_time_at_source_offset(5.0)
+    assert midpoint_time == pytest.approx(10.0 * __import__("math").log(1.5), rel=1e-6)
+    assert clip.source_offset_at_timeline_time(midpoint_time) == pytest.approx(5.0, abs=1e-6)
+    assert clip.source_position_at_elapsed(midpoint_time) == pytest.approx(5.0, abs=1e-6)
+    assert clip.speed_rate_at_elapsed(midpoint_time) == pytest.approx(1.5, abs=1e-6)
+    assert len(clip.speed_profile_sections(samples_per_curve=4)) == 4
+
+    restored = TimelineDocument.from_payload(document.to_payload())
+    assert restored == document
+    assert restored.tracks[0].clips[0].speed_keyframes == clip.speed_keyframes
+
+
+def test_legacy_clip_payload_defaults_to_constant_speed():
+    legacy = TimelineClip.from_mapping({
+        "clip_id": "legacy",
+        "asset_id": "asset-1",
+        "track_id": "video-1",
+        "timeline_start": 0.0,
+        "source_start": 0.0,
+        "source_end": 8.0,
+    })
+
+    assert legacy.speed_keyframes == ()
+    assert legacy.duration == pytest.approx(8.0)
+    assert legacy.source_position_at_elapsed(3.0) == pytest.approx(3.0)
+
+
+def test_speed_curve_rejects_duplicate_points_and_points_outside_source_range():
+    with pytest.raises(ValueError, match="mismo instante"):
+        TimelineClip(
+            "duplicate-speed", "asset-1", "video-1", 0.0, 0.0, 8.0,
+            speed_keyframes=(
+                SpeedKeyframe(2.0, 1.0),
+                SpeedKeyframe(2.0, 2.0),
+            ),
+        )
+    with pytest.raises(ValueError, match="supera la duración de fuente"):
+        TimelineClip(
+            "outside-speed", "asset-1", "video-1", 0.0, 0.0, 8.0,
+            speed_keyframes=(SpeedKeyframe(9.0, 2.0),),
         )
