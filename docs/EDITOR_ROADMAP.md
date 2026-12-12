@@ -61,7 +61,7 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Clips de texto para títulos y subtítulos: crear desde la regla de tiempo, editar contenido, duración, tipografía, tamaño, color, contorno y fondo persistidos en el proyecto.
 - [x] Render FFmpeg de títulos/subtítulos por intervalo, posición y opacidad; composición de texto ordenada junto con las capas visuales.
 - [x] Previsualización de títulos y subtítulos en el monitor multipista en vivo.
-- [x] Disolución cruzada entre clips contiguos de vídeo/imagen, con duración editable, solapamiento no destructivo, undo/redo, indicador seleccionable en la timeline, previsualización en vivo y exportación FFmpeg.
+- [x] Disolución cruzada entre clips contiguos de vídeo/imagen, con duración editable, solapamiento no destructivo, undo/redo, indicador seleccionable en la timeline, previsualización en vivo, fundido de audio incrustado y exportación FFmpeg.
 - [ ] Otros tipos de transición (cortinillas, barridos y animación de máscaras).
 - [ ] Control de volumen por clip/pista, automatización y perfiles de exportación configurables.
 - [x] Previsualización de baja resolución con preset ultrafast, CRF 30 y audio AAC de 96 kbps.
