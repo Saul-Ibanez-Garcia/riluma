@@ -812,8 +812,8 @@ class TimelineCanvas(QWidget):
                 self._selected_clip_ids = set(clip_family)
             self._selection_anchor_id = clip.clip_id
         self._selected_clip_id = clip.clip_id
-        self.clip_selection_changed.emit(sorted(self._selected_clip_ids))
         self.clip_selected.emit(clip.clip_id)
+        self.clip_selection_changed.emit(sorted(self._selected_clip_ids))
 
         self._drag_clip = clip
         self._drag_origin = point
