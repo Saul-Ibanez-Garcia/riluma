@@ -4478,6 +4478,8 @@ class RilumaEditorWindow(QMainWindow):
         self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
         self._project_path = None
         self._selected_clip_id = ""
+        self._selected_clip_ids.clear()
+        self._clipboard_clips = ()
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0
@@ -4512,6 +4514,8 @@ class RilumaEditorWindow(QMainWindow):
         self._editor = TimelineEditor(document)
         self._project_path = Path(path).expanduser().resolve(strict=False)
         self._selected_clip_id = ""
+        self._selected_clip_ids.clear()
+        self._clipboard_clips = ()
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0
