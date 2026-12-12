@@ -946,21 +946,26 @@ class TimelineCanvas(QWidget):
         target_track = self._track_at(int(event.position().y()))
         mode = self._drag_mode
         preview_track_id = self._drag_target_track_id
+        released_target_track_id = (
+            target_track.track_id if target_track
+            else preview_track_id or clip.track_id
+        )
         self._drag_clip = None
         self._drag_mode = ""
         self._snap_guide_seconds = None
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = ""
-        if abs(delta) < 0.025 and mode == "move":
+        if (
+            abs(delta) < 0.025
+            and mode == "move"
+            and released_target_track_id == clip.track_id
+        ):
             self.update()
             event.accept()
             return
         if mode == "move":
             if len(self._selected_clip_ids) > 1:
-                track_id = (
-                    target_track.track_id if target_track
-                    else preview_track_id or clip.track_id
-                )
+                track_id = released_target_track_id
                 if track_id != clip.track_id:
                     self.clips_move_between_tracks_requested.emit(
                         sorted(self._selected_clip_ids),
@@ -972,11 +977,9 @@ class TimelineCanvas(QWidget):
                     self.clips_move_requested.emit(sorted(self._selected_clip_ids), delta)
             else:
                 start = max(0.0, clip.timeline_start + delta)
-                track_id = (
-                    target_track.track_id if target_track
-                    else preview_track_id or clip.track_id
+                self.clip_move_requested.emit(
+                    clip.clip_id, start, released_target_track_id,
                 )
-                self.clip_move_requested.emit(clip.clip_id, start, track_id)
         elif mode == "trim_left":
             source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
