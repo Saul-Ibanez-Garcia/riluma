@@ -149,8 +149,11 @@ class TimelineEditor:
             raise TimelineEditError(f"Ya existe el clip '{right_id}'.")
         split_offset = position - clip.timeline_start
         split_transform = clip.transform_at(split_offset)
+        split_audio_volume = clip.audio_volume_at(split_offset)
         left_keyframes = clip.keyframes
         right_keyframes: tuple[TransformKeyframe, ...] = ()
+        left_audio_keyframes = clip.audio_keyframes
+        right_audio_keyframes = ()
         if clip.keyframes:
             left_keyframes = tuple(
                 frame for frame in clip.keyframes
@@ -164,8 +167,40 @@ class TimelineEditor:
                     if frame.time_seconds > split_offset + 1e-6
                 ),
             )
+        if clip.audio_keyframes:
+            left_audio_keyframes = tuple(
+                frame for frame in clip.audio_keyframes
+                if frame.time_seconds < split_offset - 1e-6
+            ) + (AudioKeyframe(
+                split_offset, split_audio_volume,
+                interpolation=next(
+                    (
+                        frame.interpolation for frame in clip.audio_keyframes
+                        if abs(frame.time_seconds - split_offset) <= 1e-6
+                    ),
+                    "linear",
+                ),
+            ),)
+            right_audio_keyframes = (
+                AudioKeyframe(0.0, split_audio_volume),
+                *(
+                    replace(frame, time_seconds=frame.time_seconds - split_offset)
+                    for frame in clip.audio_keyframes
+                    if frame.time_seconds > split_offset + 1e-6
+                ),
+            )
+        left_duration = split_offset
+        right_duration = clip.duration - split_offset
+        left_fade_in = min(clip.fade_in_seconds, left_duration)
+        fade_out_start = clip.duration - clip.fade_out_seconds
+        left_fade_out = max(0.0, split_offset - max(0.0, fade_out_start))
+        right_fade_in = max(0.0, clip.fade_in_seconds - split_offset)
+        right_fade_out = min(clip.fade_out_seconds, right_duration)
         left_clip = replace(
             clip, source_end=source_position, keyframes=left_keyframes,
+            audio_keyframes=left_audio_keyframes,
+            fade_in_seconds=left_fade_in,
+            fade_out_seconds=left_fade_out,
         )
         right_clip = replace(
             clip,
@@ -179,6 +214,10 @@ class TimelineEditor:
             rotation_degrees=split_transform.rotation_degrees if clip.keyframes else clip.rotation_degrees,
             opacity=split_transform.opacity if clip.keyframes else clip.opacity,
             keyframes=right_keyframes,
+            volume=split_audio_volume if clip.audio_keyframes else clip.volume,
+            audio_keyframes=right_audio_keyframes,
+            fade_in_seconds=right_fade_in,
+            fade_out_seconds=right_fade_out,
         )
         updated_clips: list[TimelineClip] = []
         for item in track.clips:
@@ -217,11 +256,36 @@ class TimelineEditor:
                     if trim_offset + 1e-6 < frame.time_seconds <= trim_offset + new_duration + 1e-6
                 ),
             )
+        audio_keyframes = clip.audio_keyframes
+        audio_volume = clip.volume
+        if audio_keyframes:
+            audio_volume = clip.audio_volume_at(max(0.0, trim_offset))
+            audio_keyframes = (
+                AudioKeyframe(0.0, audio_volume),
+                *(
+                    replace(frame, time_seconds=frame.time_seconds - trim_offset)
+                    for frame in clip.audio_keyframes
+                    if trim_offset + 1e-6 < frame.time_seconds <= trim_offset + new_duration + 1e-6
+                ),
+            )
+        removed_tail = max(0.0, clip.duration - (trim_offset + new_duration))
+        fade_in = max(0.0, min(
+            new_duration, clip.fade_in_seconds - max(0.0, trim_offset),
+        ))
+        fade_out = max(0.0, min(
+            new_duration, clip.fade_out_seconds - removed_tail,
+        ))
+        if fade_in + fade_out > new_duration:
+            fade_out = max(0.0, new_duration - fade_in)
         try:
             updated_clip = replace(
                 clip, timeline_start=new_timeline_start,
                 source_start=new_start, source_end=new_end,
                 keyframes=keyframes,
+                volume=audio_volume,
+                audio_keyframes=audio_keyframes,
+                fade_in_seconds=fade_in,
+                fade_out_seconds=fade_out,
             )
             self._replace_clip(track, updated_clip)
         except ValueError as exc:
@@ -275,8 +339,17 @@ class TimelineEditor:
             replace(frame, time_seconds=frame.time_seconds * time_scale)
             for frame in clip.keyframes
         )
+        audio_keyframes = tuple(
+            replace(frame, time_seconds=frame.time_seconds * time_scale)
+            for frame in clip.audio_keyframes
+        )
         updated_clip = replace(
-            clip, playback_rate=new_rate, keyframes=keyframes,
+            clip,
+            playback_rate=new_rate,
+            keyframes=keyframes,
+            audio_keyframes=audio_keyframes,
+            fade_in_seconds=clip.fade_in_seconds * time_scale,
+            fade_out_seconds=clip.fade_out_seconds * time_scale,
         )
         self._replace_clip(track, updated_clip)
         return updated_clip
