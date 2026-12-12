@@ -130,7 +130,8 @@ Las transformaciones y sus fotogramas clave se almacenan en cada clip y se inclu
 - [x] Sobrescritura por intervalos, conservando los fragmentos no afectados sin desplazar contenido posterior.
 - [x] Ripple Delete global sincronizado, con recorte de clips que cruzan los intervalos y desplazamiento de marcadores.
 - [ ] Copiar transiciones junto con grupos de clips.
-- [ ] Selección con marco y arrastre de clips desde varias pistas.
+- [x] Selección por marco con intersección multipista, selección aditiva y alternancia con Ctrl.
+- [x] Arrastre vertical de clips y grupos entre pistas con desplazamiento relativo y validación de compatibilidad.
 
 
 Consulta [Edición avanzada de la línea de tiempo](ADVANCED_TIMELINE_EDITING.md) para los atajos y las restricciones de estas operaciones.
