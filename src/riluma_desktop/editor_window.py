@@ -129,6 +129,7 @@ class TimelineCanvas(QWidget):
     marker_selected = Signal(str)
     marker_rename_requested = Signal(str, str)
     marker_delete_requested = Signal(str)
+    transition_selected = Signal(str)
 
     RULER_HEIGHT = 34
     TRACK_HEIGHT = 58
@@ -150,6 +151,8 @@ class TimelineCanvas(QWidget):
         self._snap_tolerance_pixels = 9.0
         self._snap_guide_seconds: float | None = None
         self._selected_marker_id = ""
+        self._selected_transition_id = ""
+        self._transition_rects: dict[str, QRectF] = {}
         self._assets_by_id: dict[str, TimelineAsset] = {}
         self._asset_preview_fingerprints: dict[str, str] = {}
         self._asset_preview_pixmaps: dict[str, tuple[str, QPixmap, QPixmap]] = {}
@@ -171,6 +174,10 @@ class TimelineCanvas(QWidget):
 
     def set_selected_marker(self, marker_id: str) -> None:
         self._selected_marker_id = str(marker_id or "")
+        self.update()
+
+    def set_selected_transition(self, transition_id: str) -> None:
+        self._selected_transition_id = str(transition_id or "")
         self.update()
 
     def set_snap_enabled(self, enabled: bool) -> None:
@@ -406,6 +413,7 @@ class TimelineCanvas(QWidget):
         painter.fillRect(QRectF(0, 0, self.width(), self.RULER_HEIGHT), QColor("#ffffff"))
         painter.fillRect(QRectF(0, self.RULER_HEIGHT, self.LABEL_WIDTH, self.height()), QColor("#f4f6f7"))
         self._clip_rects.clear()
+        self._transition_rects.clear()
 
         tick_step = 5 if self._pixels_per_second <= 42 else 2
         visible_seconds = max(45.0, (self.width() - self.LABEL_WIDTH) / self._pixels_per_second)
@@ -534,6 +542,36 @@ class TimelineCanvas(QWidget):
                             QPointF(marker_x - 5, marker_y),
                         ]))
 
+        tracks_by_id = {track.track_id: (row, track) for row, track in enumerate(tracks)}
+        clips_by_id = {clip.clip_id: clip for track in tracks for clip in track.clips}
+        for transition in self._document.transitions:
+            outgoing = clips_by_id.get(transition.from_clip_id)
+            incoming = clips_by_id.get(transition.to_clip_id)
+            if outgoing is None or incoming is None:
+                continue
+            row_info = tracks_by_id.get(outgoing.track_id)
+            if row_info is None:
+                continue
+            row, _track = row_info
+            top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT + 7
+            left = self.LABEL_WIDTH + incoming.timeline_start * self._pixels_per_second
+            right = self.LABEL_WIDTH + outgoing.timeline_end * self._pixels_per_second
+            transition_rect = QRectF(left, top, max(6.0, right - left), self.TRACK_HEIGHT - 14)
+            self._transition_rects[transition.transition_id] = transition_rect
+            selected = transition.transition_id == self._selected_transition_id
+            painter.save()
+            painter.setBrush(QColor(11, 158, 170, 135 if selected else 95))
+            painter.setPen(QPen(QColor("#075e66" if selected else "#0b9eaa"), 2 if selected else 1))
+            painter.drawRoundedRect(transition_rect, 5, 5)
+            painter.setPen(QPen(QColor("#ffffff"), 2))
+            painter.drawLine(
+                int(transition_rect.left() + 4), int(transition_rect.bottom() - 4),
+                int(transition_rect.right() - 4), int(transition_rect.top() + 4),
+            )
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(transition_rect, Qt.AlignmentFlag.AlignCenter, "DISOLUCIÓN")
+            painter.restore()
+
         for marker in self._document.markers:
             marker_x = self.LABEL_WIDTH + marker.time_seconds * self._pixels_per_second
             selected = marker.marker_id == self._selected_marker_id
@@ -627,6 +665,34 @@ class TimelineCanvas(QWidget):
                     (point.x() - self.LABEL_WIDTH) / self._pixels_per_second,
                 )
             self.playhead_changed.emit(seconds)
+            event.accept()
+            return
+        selected_transition = next(
+            (
+                transition_id
+                for transition_id, rectangle in reversed(tuple(self._transition_rects.items()))
+                if rectangle.contains(point)
+            ),
+            "",
+        )
+        if selected_transition:
+            self.transition_selected.emit(selected_transition)
+            transition = next(
+                (item for item in self._document.transitions if item.transition_id == selected_transition),
+                None,
+            )
+            if transition is not None:
+                outgoing = next(
+                    (
+                        clip for track in self._document.tracks for clip in track.clips
+                        if clip.clip_id == transition.from_clip_id
+                    ),
+                    None,
+                )
+                if outgoing is not None:
+                    self.playhead_changed.emit(
+                        outgoing.timeline_end - transition.duration_seconds / 2.0
+                    )
             event.accept()
             return
         found = self._clip_at(point)
@@ -1134,6 +1200,7 @@ class RilumaEditorWindow(QMainWindow):
         self._closing_after_render = False
         self._closing_after_preview = False
         self._selected_marker_id = ""
+        self._selected_transition_id = ""
         recovery_root = (
             Path(recovery_directory).expanduser()
             if recovery_directory is not None
@@ -1210,6 +1277,7 @@ class RilumaEditorWindow(QMainWindow):
                 "selected_clip_id": self._selected_clip_id,
                 "selected_asset_id": self._selected_asset_id,
                 "selected_marker_id": self._selected_marker_id,
+                "selected_transition_id": self._selected_transition_id,
                 "zoom": int(self.zoom_slider.value()),
                 "horizontal_scroll": int(
                     self.timeline_scroll.horizontalScrollBar().value()
@@ -1281,6 +1349,15 @@ class RilumaEditorWindow(QMainWindow):
             if any(
                 marker.marker_id == selected_marker_id
                 for marker in self._editor.document.markers
+            )
+            else ""
+        )
+        selected_transition_id = str(state.get("selected_transition_id", "") or "")
+        self._selected_transition_id = (
+            selected_transition_id
+            if any(
+                transition.transition_id == selected_transition_id
+                for transition in self._editor.document.transitions
             )
             else ""
         )
@@ -1787,6 +1864,18 @@ class RilumaEditorWindow(QMainWindow):
         self.edit_text_button.setEnabled(False)
         self.edit_text_button.clicked.connect(self._edit_selected_text_clip)
         toolbar.addWidget(self.edit_text_button)
+        self.add_transition_button = QPushButton("＋ Disolución")
+        self.add_transition_button.setToolTip("Crear una transición entre el clip seleccionado y el siguiente")
+        self.add_transition_button.clicked.connect(self._add_transition_after_selected_clip)
+        toolbar.addWidget(self.add_transition_button)
+        self.edit_transition_button = QPushButton("Duración")
+        self.edit_transition_button.setEnabled(False)
+        self.edit_transition_button.clicked.connect(self._edit_selected_transition)
+        toolbar.addWidget(self.edit_transition_button)
+        self.remove_transition_button = QPushButton("Quitar transición")
+        self.remove_transition_button.setEnabled(False)
+        self.remove_transition_button.clicked.connect(self._remove_selected_transition)
+        toolbar.addWidget(self.remove_transition_button)
         self.split_button = QPushButton("✂  Dividir")
         self.split_button.clicked.connect(self._split_selected_clip)
         toolbar.addWidget(self.split_button)
@@ -1819,6 +1908,7 @@ class RilumaEditorWindow(QMainWindow):
         self.timeline.marker_selected.connect(self._select_timeline_marker)
         self.timeline.marker_rename_requested.connect(self._rename_timeline_marker)
         self.timeline.marker_delete_requested.connect(self._delete_timeline_marker)
+        self.timeline.transition_selected.connect(self._select_timeline_transition)
         self.timeline_scroll = QScrollArea()
         self.timeline_scroll.setWidgetResizable(False)
         self.timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -2398,6 +2488,7 @@ class RilumaEditorWindow(QMainWindow):
         self._playing_clip_id = ""
         self.play_button.setText("▶")
         self._selected_clip_id = clip_id
+        self._selected_transition_id = ""
         self._playhead_seconds = clip.timeline_start
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
         if asset is not None:
@@ -2804,6 +2895,124 @@ class RilumaEditorWindow(QMainWindow):
         if self._selected_marker_id:
             self._delete_timeline_marker(self._selected_marker_id)
 
+    def _next_clip_for_transition(self) -> tuple[TimelineTrack, TimelineClip, TimelineClip] | None:
+        track, clip = self._find_clip(self._selected_clip_id)
+        if track is None or clip is None or track.locked or track.kind not in {"video", "overlay"}:
+            return None
+        outgoing_asset = next(
+            (asset for asset in self._editor.document.assets if asset.asset_id == clip.asset_id),
+            None,
+        )
+        if outgoing_asset is None or outgoing_asset.media_type not in {"video", "image"}:
+            return None
+        ordered = sorted(track.clips, key=lambda item: (item.timeline_start, item.clip_id))
+        index = next((i for i, item in enumerate(ordered) if item.clip_id == clip.clip_id), -1)
+        if index < 0 or index + 1 >= len(ordered):
+            return None
+        incoming = ordered[index + 1]
+        incoming_asset = next(
+            (asset for asset in self._editor.document.assets if asset.asset_id == incoming.asset_id),
+            None,
+        )
+        if incoming_asset is None or incoming_asset.media_type not in {"video", "image"}:
+            return None
+        if any(
+            transition.from_clip_id in {clip.clip_id, incoming.clip_id}
+            or transition.to_clip_id in {clip.clip_id, incoming.clip_id}
+            for transition in self._editor.document.transitions
+        ):
+            return None
+        tolerance = 1.0 / self._editor.document.frame_rate + 1e-6
+        gap = incoming.timeline_start - clip.timeline_end
+        if gap < -1e-6 or gap > tolerance:
+            return None
+        return track, clip, incoming
+
+    def _add_transition_after_selected_clip(self) -> None:
+        pair = self._next_clip_for_transition()
+        if pair is None:
+            self.statusBar().showMessage(
+                "Selecciona un clip visual seguido de otro clip contiguo en la misma pista.",
+                5000,
+            )
+            return
+        _track, outgoing, incoming = pair
+        maximum = min(outgoing.duration, incoming.duration, 10.0)
+        minimum = min(maximum, 1.0 / self._editor.document.frame_rate)
+        duration, accepted = QInputDialog.getDouble(
+            self, "Disolución cruzada", "Duración de la transición (segundos):",
+            min(0.5, maximum), minimum, maximum, 2,
+        )
+        if not accepted:
+            return
+        try:
+            transition = self._editor.add_transition(outgoing.clip_id, incoming.clip_id, duration)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo crear la transición: {exc}", 5000)
+            return
+        self._selected_transition_id = transition.transition_id
+        self._playhead_seconds = outgoing.timeline_end - duration / 2.0
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Disolución cruzada añadida.", 3500)
+
+    def _select_timeline_transition(self, transition_id: str) -> None:
+        transition = next(
+            (item for item in self._editor.document.transitions if item.transition_id == transition_id),
+            None,
+        )
+        if transition is None:
+            self._selected_transition_id = ""
+            self._refresh_timeline()
+            return
+        self._selected_transition_id = transition_id
+        self._selected_clip_id = transition.from_clip_id
+        outgoing = self._find_clip(transition.from_clip_id)[1]
+        if outgoing is not None:
+            self._playhead_seconds = outgoing.timeline_end - transition.duration_seconds / 2.0
+        self._refresh_timeline()
+
+    def _edit_selected_transition(self) -> None:
+        transition = next(
+            (item for item in self._editor.document.transitions if item.transition_id == self._selected_transition_id),
+            None,
+        )
+        if transition is None:
+            return
+        outgoing = self._find_clip(transition.from_clip_id)[1]
+        incoming = self._find_clip(transition.to_clip_id)[1]
+        if outgoing is None or incoming is None:
+            return
+        maximum = min(outgoing.duration, incoming.duration, 10.0)
+        minimum = min(maximum, 1.0 / self._editor.document.frame_rate)
+        duration, accepted = QInputDialog.getDouble(
+            self, "Duración de la transición", "Duración en segundos:",
+            transition.duration_seconds, minimum, maximum, 2,
+        )
+        if not accepted:
+            return
+        try:
+            self._editor.update_transition(transition.transition_id, duration)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo actualizar la transición: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Duración de la transición actualizada.", 3500)
+
+    def _remove_selected_transition(self) -> None:
+        if not self._selected_transition_id:
+            return
+        try:
+            self._editor.remove_transition(self._selected_transition_id)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo quitar la transición: {exc}", 5000)
+            return
+        self._selected_transition_id = ""
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Transición eliminada; clips restaurados.", 3500)
+
     def _move_clip(self, clip_id: str, timeline_start: float, target_track_id: str) -> None:
         try:
             self._editor.move_clip(clip_id, timeline_start, target_track_id=target_track_id)
@@ -2938,6 +3147,12 @@ class RilumaEditorWindow(QMainWindow):
         ):
             self._selected_marker_id = ""
         self.timeline.set_selected_marker(self._selected_marker_id)
+        if not any(
+            transition.transition_id == self._selected_transition_id
+            for transition in self._editor.document.transitions
+        ):
+            self._selected_transition_id = ""
+        self.timeline.set_selected_transition(self._selected_transition_id)
         if hasattr(self, "delete_marker_button"):
             self.delete_marker_button.setEnabled(bool(self._selected_marker_id))
         self.undo_button.setEnabled(self._editor.can_undo)
@@ -2953,6 +3168,14 @@ class RilumaEditorWindow(QMainWindow):
             self.edit_text_button.setEnabled(
                 selected_asset is not None and selected_asset.media_type == "text"
             )
+        if hasattr(self, "add_transition_button"):
+            self.add_transition_button.setEnabled(
+                not self._selected_transition_id
+                and self._next_clip_for_transition() is not None
+            )
+            has_selected_transition = bool(self._selected_transition_id)
+            self.edit_transition_button.setEnabled(has_selected_transition)
+            self.remove_transition_button.setEnabled(has_selected_transition)
         duration = self._editor.document.duration
         self.time_label.setText(f"{self._format_time(self._playhead_seconds)}  /  {self._format_time(duration)}")
         self.project_label.setText(self._editor.document.name)
