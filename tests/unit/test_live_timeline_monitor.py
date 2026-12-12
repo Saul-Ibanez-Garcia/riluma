@@ -15,6 +15,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
+    TimelineTransition,
 )
 from riluma_desktop import live_timeline_monitor
 from riluma_desktop.live_timeline_monitor import (
@@ -358,3 +359,33 @@ def test_live_monitor_includes_overlay_titles_and_subtitles(qapp):
         "Título en vivo", "Subtítulo en vivo",
     }
     compositor.close()
+
+
+
+def test_live_monitor_fades_in_the_incoming_clip_during_crossfade(qapp, tmp_path: Path):
+    outgoing_asset = image_asset("image-a", tmp_path / "fade-a.png")
+    incoming_asset = image_asset("image-b", tmp_path / "fade-b.png")
+    outgoing = make_clip("clip-a", "image-a", "video-1", start=0.0, end=5.0)
+    incoming = make_clip("clip-b", "image-b", "video-1", start=4.0, end=9.0)
+    transition = TimelineTransition("transition-1", "clip-a", "clip-b", duration_seconds=1.0)
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0, clips=(outgoing, incoming),
+    )
+    document = TimelineDocument(
+        "Disolución", width=1280, height=720,
+        assets=(outgoing_asset, incoming_asset),
+        tracks=(track,), transitions=(transition,),
+    )
+    scene = QGraphicsScene()
+    compositor = LiveTimelineCompositor(scene, qapp)
+    try:
+        compositor.set_document(document)
+
+        compositor.seek(4.0)
+        assert compositor._layers["clip-b"].item.opacity() == pytest.approx(0.0)
+        compositor.seek(4.5)
+        assert compositor._layers["clip-b"].item.opacity() == pytest.approx(0.5)
+        compositor.seek(5.0)
+        assert compositor._layers["clip-b"].item.opacity() == pytest.approx(1.0)
+    finally:
+        compositor.close()
