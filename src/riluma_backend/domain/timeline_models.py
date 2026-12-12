@@ -648,6 +648,10 @@ class TimelineDocument:
                 raise ValueError("La transición necesita dos clips visuales.")
             if outgoing.timeline_start >= incoming.timeline_start:
                 raise ValueError("El clip de destino debe comenzar después del clip de origen.")
+            minimum_clip_duration = min(outgoing.duration, incoming.duration)
+            maximum_transition_duration = minimum_clip_duration - (1.0 / frame_rate)
+            if transition.duration_seconds > maximum_transition_duration + 1e-6:
+                raise ValueError("La transición debe dejar al menos un fotograma visible de cada clip.")
             overlap = outgoing.timeline_end - incoming.timeline_start
             if not math.isclose(
                 overlap, transition.duration_seconds, rel_tol=0.0, abs_tol=1e-4,
