@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Iterable
 
 from PySide6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, Qt, Signal, QSizeF, QPointF
-from PySide6.QtGui import QColor, QFont, QPixmap, QTextOption, QTransform
+from PySide6.QtGui import (
+    QColor, QFont, QPen, QPixmap, QTextCharFormat, QTextCursor, QTextOption, QTransform,
+)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsTextItem
@@ -145,6 +147,19 @@ class LiveTimelineCompositor(QObject):
                     item = QGraphicsTextItem(asset.text_content)
                     item.setFont(QFont(asset.font_family, asset.font_size))
                     item.setDefaultTextColor(QColor(asset.font_color))
+                    text_cursor = QTextCursor(item.document())
+                    text_cursor.select(QTextCursor.SelectionType.Document)
+                    text_format = QTextCharFormat()
+                    text_format.setForeground(QColor(asset.font_color))
+                    if asset.outline_width > 0:
+                        text_format.setTextOutline(
+                            QPen(QColor(asset.outline_color), asset.outline_width)
+                        )
+                    if asset.background_color:
+                        background = QColor(asset.background_color)
+                        background.setAlpha(140)
+                        text_format.setBackground(background)
+                    text_cursor.mergeCharFormat(text_format)
                     item.setTextWidth(max(100.0, self._document.width * 0.9))
                     text_option = QTextOption()
                     text_option.setAlignment(
