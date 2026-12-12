@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:19:00Z",
+  "updated_at_utc": "2026-12-12T04:21:00Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -36,15 +36,14 @@
     "pull_request": 38,
     "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
     "validation": {
-      "workflow_run_id": 48929770661,
+      "workflow_run_id": 48929883961,
       "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:16:12Z",
-      "checked_head_sha": "4b068fab89d6db092981f3b9f27a4270ace76fd3",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48929770661",
-      "note": "La ejecución corresponde al commit de código; los cambios posteriores en WORK_STATE son solo de continuidad."
-    },
-    "head_sha": "4b068fab89d6db092981f3b9f27a4270ace76fd3"
+      "checked_at_utc": "2026-12-12T04:20:00Z",
+      "checked_head_sha": "5c6cde28353b68c1772d58d434d8d4933e32ca45",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48929883961",
+      "local_tests": "not_run: checkout was unavailable because this workspace could not resolve github.com"
+    }
   },
   "current_focus": {
     "id": "FX-003",
@@ -103,8 +102,7 @@
       "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
       "branch": "feat/effects-inspector-panel",
       "status": "open",
-      "draft": true,
-      "head_sha": "4b068fab89d6db092981f3b9f27a4270ace76fd3"
+      "draft": true
     }
   ],
   "resume_rules": [
