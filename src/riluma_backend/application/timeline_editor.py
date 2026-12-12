@@ -598,6 +598,7 @@ class TimelineEditor:
         ducking_enabled: bool | None = None,
         ducking_threshold: float | None = None,
         ducking_ratio: float | None = None,
+        ducking_attenuation_db: float | None = None,
         ducking_attack_ms: int | None = None,
         ducking_release_ms: int | None = None,
     ) -> TimelineTrack:
@@ -611,6 +612,7 @@ class TimelineEditor:
                 "ducking_enabled": ducking_enabled,
                 "ducking_threshold": ducking_threshold,
                 "ducking_ratio": ducking_ratio,
+                "ducking_attenuation_db": ducking_attenuation_db,
                 "ducking_attack_ms": ducking_attack_ms,
                 "ducking_release_ms": ducking_release_ms,
             }.items()
