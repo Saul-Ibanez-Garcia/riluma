@@ -4112,6 +4112,7 @@ class RilumaEditorWindow(QMainWindow):
                 source_start,
                 source_end,
                 playback_rate=source_clip.playback_rate,
+                speed_keyframes=source_clip.speed_keyframes,
                 label=f"Voz aislada · {source_clip.label or path.stem}",
             )
         except (OSError, TypeError, ValueError, TimelineEditError) as exc:
@@ -4997,9 +4998,9 @@ class RilumaEditorWindow(QMainWindow):
                     self._show_asset_preview(asset)
                 if self.player is not None:
                     self._playing_clip_id = clip.clip_id
-                    source_time = clip.source_position_at_elapsed(
-                        self._playhead_seconds - clip.timeline_start
-                    )
+                    local_time = self._playhead_seconds - clip.timeline_start
+                    source_time = clip.source_position_at_elapsed(local_time)
+                    self.player.setPlaybackRate(clip.speed_rate_at_elapsed(local_time))
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
 
@@ -5256,12 +5257,12 @@ class RilumaEditorWindow(QMainWindow):
         if source_time >= clip.source_end - 0.025:
             self._advance_playback(clip)
             return
-        self._playhead_seconds = max(
-            0.0,
-            clip.timeline_start + clip.timeline_time_at_source_offset(
-                source_time - clip.source_start
-            ),
+        local_time = clip.timeline_time_at_source_offset(
+            source_time - clip.source_start
         )
+        self._playhead_seconds = max(0.0, clip.timeline_start + local_time)
+        if self.player is not None:
+            self.player.setPlaybackRate(clip.speed_rate_at_elapsed(local_time))
         self.timeline.set_state(
             self._editor.document, clip.clip_id, self._playhead_seconds,
             float(self.zoom_slider.value()),
