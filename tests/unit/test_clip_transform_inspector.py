@@ -494,3 +494,45 @@ def test_composite_monitor_hides_individual_clip_handles(qapp):
         assert window.image_item.isVisible()
     finally:
         window.close()
+
+def test_audio_inspector_edits_clip_track_volume_fades_and_automation(qapp):
+    window = build_window_with_selected_clip()
+    try:
+        assert window.audio_volume_spin.isEnabled()
+        assert window.audio_track_volume_spin.isEnabled()
+        assert window.audio_fade_in_spin.isEnabled()
+        assert window.audio_fade_out_spin.isEnabled()
+
+        window.audio_volume_spin.setValue(55.0)
+        window.audio_fade_in_spin.setValue(0.5)
+        window.audio_fade_out_spin.setValue(1.0)
+        window._apply_clip_audio()
+
+        clip = window._selected_clip()
+        track, _ = window._find_clip("clip-1")
+        assert clip is not None and track is not None
+        assert clip.volume == pytest.approx(0.55)
+        assert clip.fade_in_seconds == pytest.approx(0.5)
+        assert clip.fade_out_seconds == pytest.approx(1.0)
+
+        window.audio_track_volume_spin.setValue(65.0)
+        window._apply_track_audio_volume()
+        track, _ = window._find_clip("clip-1")
+        assert track.volume == pytest.approx(0.65)
+
+        window.audio_volume_spin.setValue(80.0)
+        window._add_current_audio_keyframe()
+        window._playhead_seconds = 4.0
+        window._refresh_transform_inspector()
+        window.audio_volume_spin.setValue(20.0)
+        window._add_current_audio_keyframe()
+
+        clip = window._selected_clip()
+        assert clip is not None
+        assert len(clip.audio_keyframes) == 2
+        assert clip.audio_volume_at(2.0) == pytest.approx(0.5)
+        assert window.audio_keyframe_count_label.text().startswith("2 punto")
+        assert window._editor.can_undo
+    finally:
+        window.close()
+

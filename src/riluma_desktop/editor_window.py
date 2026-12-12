@@ -1590,6 +1590,66 @@ class RilumaEditorWindow(QMainWindow):
         )
         layout.addWidget(self.reset_transform_button)
 
+        audio_heading = QLabel("Audio")
+        audio_heading.setStyleSheet("font-weight:700; color:#353c43;")
+        layout.addWidget(audio_heading)
+        self.audio_clip_label = QLabel("Selecciona un clip con sonido")
+        self.audio_clip_label.setObjectName("muted")
+        self.audio_clip_label.setWordWrap(True)
+        layout.addWidget(self.audio_clip_label)
+        audio_form = QFormLayout()
+        audio_form.setContentsMargins(0, 0, 0, 0)
+        audio_form.setHorizontalSpacing(8)
+        audio_form.setVerticalSpacing(7)
+        self.audio_volume_spin = self._make_transform_spin(
+            0.0, 100.0, 100.0, 1.0, " %",
+        )
+        self.audio_track_volume_spin = self._make_transform_spin(
+            0.0, 100.0, 100.0, 1.0, " %",
+        )
+        self.audio_fade_in_spin = self._make_transform_spin(
+            0.0, 60.0, 0.0, 0.1, " s",
+        )
+        self.audio_fade_out_spin = self._make_transform_spin(
+            0.0, 60.0, 0.0, 0.1, " s",
+        )
+        audio_form.addRow("Volumen del clip", self.audio_volume_spin)
+        audio_form.addRow("Volumen de pista", self.audio_track_volume_spin)
+        audio_form.addRow("Fundido de entrada", self.audio_fade_in_spin)
+        audio_form.addRow("Fundido de salida", self.audio_fade_out_spin)
+        layout.addLayout(audio_form)
+
+        audio_keyframe_row = QHBoxLayout()
+        self.audio_keyframe_button = QPushButton("◇ Añadir punto de volumen")
+        self.audio_keyframe_button.setObjectName("accentButton")
+        self.audio_keyframe_button.clicked.connect(self._add_current_audio_keyframe)
+        audio_keyframe_row.addWidget(self.audio_keyframe_button, 1)
+        self.remove_audio_keyframe_button = QPushButton("Quitar")
+        self.remove_audio_keyframe_button.clicked.connect(
+            self._remove_current_audio_keyframe
+        )
+        audio_keyframe_row.addWidget(self.remove_audio_keyframe_button)
+        layout.addLayout(audio_keyframe_row)
+        self.audio_keyframe_interpolation_combo = QComboBox()
+        self.audio_keyframe_interpolation_combo.addItem("Lineal", "linear")
+        self.audio_keyframe_interpolation_combo.addItem("Acelerar", "ease_in")
+        self.audio_keyframe_interpolation_combo.addItem("Desacelerar", "ease_out")
+        self.audio_keyframe_interpolation_combo.addItem("Suave", "ease_in_out")
+        self.audio_keyframe_interpolation_combo.currentIndexChanged.connect(
+            self._set_current_audio_keyframe_interpolation
+        )
+        audio_form.addRow("Curva de volumen", self.audio_keyframe_interpolation_combo)
+        self.audio_keyframe_count_label = QLabel("Sin automatización")
+        self.audio_keyframe_count_label.setObjectName("muted")
+        layout.addWidget(self.audio_keyframe_count_label)
+
+        self.audio_volume_spin.editingFinished.connect(self._apply_clip_audio)
+        self.audio_fade_in_spin.editingFinished.connect(self._apply_clip_audio)
+        self.audio_fade_out_spin.editingFinished.connect(self._apply_clip_audio)
+        self.audio_track_volume_spin.editingFinished.connect(
+            self._apply_track_audio_volume
+        )
+
         help_text = QLabel(
             "Arrastra el marco del monitor para mover, escalar o rotar. "
             "Los ajustes son no destructivos y se conservan en el proyecto."
@@ -1614,7 +1674,23 @@ class RilumaEditorWindow(QMainWindow):
         self.remove_keyframe_button.setEnabled(False)
         self.keyframe_interpolation_combo.setEnabled(False)
         self.reset_transform_button.setEnabled(False)
-        return panel
+        for control in (
+            self.audio_volume_spin,
+            self.audio_track_volume_spin,
+            self.audio_fade_in_spin,
+            self.audio_fade_out_spin,
+            self.audio_keyframe_interpolation_combo,
+            self.audio_keyframe_button,
+            self.remove_audio_keyframe_button,
+        ):
+            control.setEnabled(False)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(294)
+        scroll.setWidget(panel)
+        return scroll
 
     @staticmethod
     def _make_transform_spin(
@@ -2558,6 +2634,7 @@ class RilumaEditorWindow(QMainWindow):
             ) if has_visual_clip
             else "Selecciona un clip visual o de texto"
         )
+        self._refresh_audio_inspector(track, clip, asset)
         if clip is not None:
             local_time = self._clip_local_time(clip)
             self.keyframe_count_label.setText(
@@ -2663,6 +2740,184 @@ class RilumaEditorWindow(QMainWindow):
             can_transform and keyframe_exists
         )
         self.keyframe_interpolation_combo.blockSignals(False)
+
+    def _refresh_audio_inspector(
+        self,
+        track: TimelineTrack | None,
+        clip: TimelineClip | None,
+        asset: TimelineAsset | None,
+    ) -> None:
+        if not hasattr(self, "audio_clip_label"):
+            return
+        has_audio = bool(
+            track is not None and clip is not None and asset is not None
+            and (
+                (track.kind == "audio" and asset.media_type in ("audio", "video"))
+                or (asset.media_type == "video" and track.kind in ("video", "overlay"))
+            )
+        )
+        can_edit = has_audio and not track.locked
+        self.audio_clip_label.setText(
+            Path(asset.path).name if has_audio else "Selecciona un clip de audio o vídeo con sonido"
+        )
+        for control in (
+            self.audio_volume_spin,
+            self.audio_fade_in_spin,
+            self.audio_fade_out_spin,
+            self.audio_keyframe_button,
+        ):
+            control.setEnabled(can_edit)
+        self.audio_track_volume_spin.setEnabled(
+            bool(track is not None and has_audio and not track.locked)
+        )
+        if not has_audio:
+            self.remove_audio_keyframe_button.setEnabled(False)
+            self.audio_keyframe_interpolation_combo.setEnabled(False)
+            self.audio_keyframe_count_label.setText("Sin automatización")
+            return
+
+        local_time = self._clip_local_time(clip)
+        current_volume = clip.audio_volume_at(local_time)
+        for spin, value in (
+            (self.audio_volume_spin, current_volume * 100.0),
+            (self.audio_track_volume_spin, track.volume * 100.0),
+            (self.audio_fade_in_spin, clip.fade_in_seconds),
+            (self.audio_fade_out_spin, clip.fade_out_seconds),
+        ):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.audio_keyframe_count_label.setText(
+            f"{len(clip.audio_keyframes)} punto(s) · {self._format_time(local_time)}"
+        )
+        tolerance = 0.5 / self._editor.document.frame_rate
+        current_frame = next(
+            (
+                frame for frame in clip.audio_keyframes
+                if abs(frame.time_seconds - local_time) <= tolerance
+            ),
+            None,
+        )
+        self.remove_audio_keyframe_button.setEnabled(
+            bool(can_edit and current_frame is not None)
+        )
+        self.audio_keyframe_button.setText(
+            "◇ Actualizar punto" if current_frame is not None else "◇ Añadir punto de volumen"
+        )
+        self.audio_keyframe_interpolation_combo.blockSignals(True)
+        combo_index = self.audio_keyframe_interpolation_combo.findData(
+            current_frame.interpolation if current_frame else "linear"
+        )
+        self.audio_keyframe_interpolation_combo.setCurrentIndex(max(0, combo_index))
+        self.audio_keyframe_interpolation_combo.setEnabled(
+            bool(can_edit and current_frame is not None)
+        )
+        self.audio_keyframe_interpolation_combo.blockSignals(False)
+
+    def _apply_clip_audio(self) -> None:
+        clip = self._selected_clip()
+        track, _selected = self._find_clip(self._selected_clip_id)
+        if clip is None or track is None:
+            return
+        fade_in = self.audio_fade_in_spin.value()
+        fade_out = self.audio_fade_out_spin.value()
+        if fade_in + fade_out > clip.duration + 1e-6:
+            self.statusBar().showMessage(
+                "La suma de los fundidos no puede superar la duración del clip.",
+                5000,
+            )
+            self._refresh_timeline()
+            return
+        try:
+            if clip.audio_keyframes:
+                self._editor.set_clip_audio_keyframe(
+                    clip.clip_id,
+                    self._clip_local_time(clip),
+                    volume=self.audio_volume_spin.value() / 100.0,
+                )
+            else:
+                self._editor.set_clip_audio_properties(
+                    clip.clip_id,
+                    volume=self.audio_volume_spin.value() / 100.0,
+                )
+            self._editor.set_clip_audio_properties(
+                clip.clip_id,
+                fade_in_seconds=fade_in,
+                fade_out_seconds=fade_out,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo ajustar el audio: {exc}", 5000)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Volumen y fundidos actualizados.", 3500)
+
+    def _apply_track_audio_volume(self) -> None:
+        track, clip = self._find_clip(self._selected_clip_id)
+        if track is None or clip is None:
+            return
+        try:
+            self._editor.set_track_audio_volume(
+                track.track_id, self.audio_track_volume_spin.value() / 100.0,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo ajustar la pista: {exc}", 5000)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Volumen de pista actualizado.", 3500)
+
+    def _add_current_audio_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            self._editor.set_clip_audio_keyframe(
+                clip.clip_id,
+                self._clip_local_time(clip),
+                volume=self.audio_volume_spin.value() / 100.0,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo añadir el punto de volumen: {exc}", 5000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _remove_current_audio_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            self._editor.remove_clip_audio_keyframe(
+                clip.clip_id,
+                self._clip_local_time(clip),
+                tolerance_seconds=0.5 / self._editor.document.frame_rate,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _set_current_audio_keyframe_interpolation(self, _index: int) -> None:
+        clip = self._selected_clip()
+        if clip is None or not clip.audio_keyframes:
+            return
+        try:
+            self._editor.set_clip_audio_keyframe_interpolation(
+                clip.clip_id,
+                self._clip_local_time(clip),
+                str(self.audio_keyframe_interpolation_combo.currentData() or "linear"),
+                tolerance_seconds=0.5 / self._editor.document.frame_rate,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
 
     def _clip_local_time(self, clip: TimelineClip) -> float:
         elapsed = min(

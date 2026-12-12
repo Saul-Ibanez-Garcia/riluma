@@ -227,7 +227,12 @@ class LiveTimelineCompositor(QObject):
         asset = layer.spec.asset
         player = QMediaPlayer(self)
         audio_output = QAudioOutput(self)
-        audio_output.setVolume(0.0 if layer.spec.track.muted else 1.0)
+        clip_time = max(0.0, self._position - clip.timeline_start)
+        audio_output.setVolume(clip.audio_gain_at(
+            clip_time,
+            track_volume=layer.spec.track.volume,
+            muted=layer.spec.track.muted,
+        ))
         player.setAudioOutput(audio_output)
         if isinstance(layer.item, QGraphicsVideoItem):
             player.setVideoOutput(layer.item)
@@ -386,6 +391,18 @@ class LiveTimelineCompositor(QObject):
             )
         item.setOpacity(transform.opacity * transition_opacity)
 
+    def _update_layer_audio_gain(self, layer: _LiveLayer, position: float) -> None:
+        """Mantiene el nivel de audio de Qt alineado con la mezcla del render."""
+        if layer.audio_output is None:
+            return
+        clip = layer.spec.clip
+        local_time = max(0.0, min(clip.duration, position - clip.timeline_start))
+        layer.audio_output.setVolume(clip.audio_gain_at(
+            local_time,
+            track_volume=layer.spec.track.volume,
+            muted=layer.spec.track.muted,
+        ))
+
     def _sync_layers(self, *, force_seek: bool = False) -> None:
         position = self._position
         if force_seek:
@@ -404,6 +421,7 @@ class LiveTimelineCompositor(QObject):
                 continue
 
             player = self._create_layer_player(layer)
+            self._update_layer_audio_gain(layer, position)
             source_time = self._clip_source_time(clip, position)
             expected_ms = max(0, round(source_time * 1000))
             actual_seconds = player.position() / 1000.0

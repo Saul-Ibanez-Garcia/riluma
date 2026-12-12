@@ -23,6 +23,7 @@ from typing import Callable
 from .ports import TimelineRenderRuntimePort
 from .timeline_renderer import TimelineRenderError, render_timeline_document
 from riluma_backend.domain.timeline_models import (
+    AudioKeyframe,
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
@@ -187,12 +188,47 @@ def build_preview_segment_document(
                         <= clip_offset_end + 1e-6
                     ),
                 )
+            audio_keyframes = clip.audio_keyframes
+            audio_volume = clip.volume
+            if audio_keyframes:
+                audio_volume = clip.audio_volume_at(clip_offset_start)
+                audio_keyframes = (
+                    AudioKeyframe(0.0, audio_volume),
+                    *(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - clip_offset_start,
+                        )
+                        for frame in clip.audio_keyframes
+                        if clip_offset_start + 1e-6 < frame.time_seconds
+                        <= clip_offset_end + 1e-6
+                    ),
+                )
+            segment_duration = overlap_end - overlap_start
+            removed_tail = max(0.0, clip.duration - clip_offset_end)
+            fade_in = max(
+                0.0,
+                min(
+                    segment_duration,
+                    clip.fade_in_seconds - max(0.0, clip_offset_start),
+                ),
+            )
+            fade_out = max(
+                0.0,
+                min(segment_duration, clip.fade_out_seconds - removed_tail),
+            )
+            if fade_in + fade_out > segment_duration:
+                fade_out = max(0.0, segment_duration - fade_in)
             sliced_clips.append(replace(
                 clip,
                 timeline_start=overlap_start - start,
                 source_start=source_start,
                 source_end=source_end,
                 keyframes=segment_keyframes,
+                volume=audio_volume,
+                audio_keyframes=audio_keyframes,
+                fade_in_seconds=fade_in,
+                fade_out_seconds=fade_out,
             ))
             used_asset_ids.add(clip.asset_id)
 
@@ -363,11 +399,26 @@ def render_timeline_preview_incremental(
     if not math.isfinite(segment_seconds) or segment_seconds <= 0:
         raise ValueError("La duración del fragmento debe ser mayor que cero.")
 
-    if document.transitions:
+    has_timed_audio_effects = any(
+        clip.fade_in_seconds > 0.0
+        or clip.fade_out_seconds > 0.0
+        or bool(clip.audio_keyframes)
+        for track in document.tracks
+        for clip in track.clips
+        if clip.enabled and not track.hidden
+    )
+    if document.transitions or has_timed_audio_effects:
         report = log or (lambda _message: None)
+        reason = (
+            "transiciones o automatización/fundidos de audio"
+            if has_timed_audio_effects and document.transitions
+            else "automatización/fundidos de audio"
+            if has_timed_audio_effects
+            else "transiciones"
+        )
         report(
-            "El proyecto contiene transiciones; se generará una previsualización completa "
-            "para conservar exactamente la composición entre bloques."
+            f"El proyecto contiene {reason}; se generará una previsualización completa "
+            "para conservar exactamente los efectos entre bloques."
         )
         return render_timeline_preview(
             document,

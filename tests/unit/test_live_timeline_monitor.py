@@ -6,6 +6,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from dataclasses import replace
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QGraphicsPixmapItem, QGraphicsScene, QGraphicsTextItem
@@ -387,5 +388,100 @@ def test_live_monitor_fades_in_the_incoming_clip_during_crossfade(qapp, tmp_path
         assert compositor._layers["clip-b"].item.opacity() == pytest.approx(0.5)
         compositor.seek(5.0)
         assert compositor._layers["clip-b"].item.opacity() == pytest.approx(1.0)
+    finally:
+        compositor.close()
+
+def test_live_monitor_applies_clip_and_track_audio_gain(qapp, monkeypatch):
+    class FakeSignal:
+        def connect(self, callback):
+            self.callback = callback
+
+    class FakeAudioOutput:
+        instances = []
+
+        def __init__(self, _parent=None):
+            self.volume = 1.0
+            self.instances.append(self)
+
+        def setVolume(self, value):
+            self.volume = value
+
+        def deleteLater(self):
+            pass
+
+    class FakePlayer:
+        class PlaybackState:
+            PlayingState = 1
+
+        def __init__(self, _parent=None):
+            self.errorOccurred = FakeSignal()
+            self._position = 0
+            self._state = 0
+
+        def setAudioOutput(self, output):
+            self.audio_output = output
+
+        def setVideoOutput(self, output):
+            self.video_output = output
+
+        def setSource(self, source):
+            self.source = source
+
+        def setPlaybackRate(self, rate):
+            self.playback_rate = rate
+
+        def position(self):
+            return self._position
+
+        def setPosition(self, value):
+            self._position = value
+
+        def playbackState(self):
+            return self._state
+
+        def play(self):
+            self._state = self.PlaybackState.PlayingState
+
+        def pause(self):
+            self._state = 0
+
+        def stop(self):
+            self._state = 0
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(live_timeline_monitor, "QMediaPlayer", FakePlayer)
+    monkeypatch.setattr(live_timeline_monitor, "QAudioOutput", FakeAudioOutput)
+
+    asset = TimelineAsset(
+        "video", "/tmp/audio-preview-video.mp4", "video", 4.0,
+        width=1920, height=1080,
+    )
+    clip = TimelineClip(
+        "video-clip", "video", "video-1", 0.0, 0.0, 4.0,
+        volume=0.5, fade_in_seconds=1.0, fade_out_seconds=1.0,
+    )
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0, (clip,), volume=0.4,
+    )
+    document = TimelineDocument("Audio en vivo", assets=(asset,), tracks=(track,))
+    compositor = LiveTimelineCompositor(QGraphicsScene(), qapp)
+
+    try:
+        compositor.set_document(document, position_seconds=0.5)
+        layer = compositor._layers["video-clip"]
+        assert layer.audio_output.volume == pytest.approx(0.1)
+
+        compositor.seek(2.0)
+        assert layer.audio_output.volume == pytest.approx(0.2)
+
+        compositor.seek(3.5)
+        assert layer.audio_output.volume == pytest.approx(0.1)
+
+        muted_track = replace(track, muted=True)
+        muted_document = replace(document, tracks=(muted_track,))
+        compositor.set_document(muted_document, position_seconds=2.0)
+        assert compositor._layers["video-clip"].audio_output.volume == 0.0
     finally:
         compositor.close()

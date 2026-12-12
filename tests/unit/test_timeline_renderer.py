@@ -15,7 +15,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
-    TimelineTransition,
+    AudioKeyframe, TimelineTransition,
 )
 
 
@@ -435,3 +435,41 @@ def test_render_graph_applies_alpha_fade_to_the_incoming_crossfade_clip(tmp_path
     assert "afade=t=out:st=3.4:d=0.6:curve=tri" in graph
     assert "afade=t=in:st=3.4:d=0.6:curve=tri" in graph
     assert graph.index("[0:v:0]") < graph.index("[1:v:0]")
+
+def test_audio_clip_and_track_volume_fades_and_automation_are_rendered(tmp_path: Path):
+    document = make_document(tmp_path)
+    audio_track = document.tracks[2]
+    music, narration = audio_track.clips
+    music = replace(
+        music,
+        volume=0.8,
+        fade_in_seconds=1.0,
+        fade_out_seconds=2.0,
+        audio_keyframes=(
+            AudioKeyframe(0.5, 0.4, "ease_in"),
+            AudioKeyframe(4.0, 0.7),
+        ),
+    )
+    audio_track = replace(
+        audio_track,
+        volume=0.5,
+        clips=(music, narration),
+    )
+    document = replace(
+        document,
+        tracks=(*document.tracks[:2], audio_track),
+    )
+
+    command = build_timeline_render_command(
+        document,
+        tmp_path / "audio-controls.mp4",
+        ffmpeg_path="ffmpeg",
+        audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "[3:a:0]" in graph
+    assert "volume='if(lt((t-0),0.5),0.4," in graph
+    assert "afade=t=in:st=0:d=1:curve=tri" in graph
+    assert "afade=t=out:st=6:d=2:curve=tri" in graph
+    assert "amix=inputs=4" in graph

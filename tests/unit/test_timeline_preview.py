@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from riluma_backend.application.timeline_preview import (
     render_timeline_preview,
 )
 from riluma_backend.domain.timeline_models import (
+    AudioKeyframe,
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
@@ -214,3 +216,73 @@ def test_incremental_preview_falls_back_to_complete_render_when_transitions_exis
     assert calls[0][0].transitions == (transition,)
     assert calls[0][1] == output
     assert calls[0][2]["runtime"] is runtime
+
+def test_preview_segment_rebases_audio_keyframes_and_fades(tmp_path: Path):
+    asset = TimelineAsset("asset", "/tmp/audio-preview.mp4", "video", 10.0)
+    clip = TimelineClip(
+        "audio-video", "asset", "video-1", 0.0, 0.0, 8.0,
+        volume=0.9,
+        fade_in_seconds=1.0,
+        fade_out_seconds=2.0,
+        audio_keyframes=(
+            AudioKeyframe(0.0, 0.9),
+            AudioKeyframe(2.0, 0.6, "ease_in"),
+            AudioKeyframe(4.0, 0.2),
+            AudioKeyframe(6.0, 0.8),
+        ),
+    )
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,))
+    document = TimelineDocument("Audio preview", assets=(asset,), tracks=(track,))
+
+    segment = timeline_preview.build_preview_segment_document(
+        document, 2.0, 7.0, cache_directory=tmp_path / "cache",
+    )
+    segment_clip = segment.tracks[0].clips[0]
+
+    assert segment_clip.timeline_start == 0.0
+    assert segment_clip.duration == pytest.approx(5.0)
+    assert segment_clip.volume == pytest.approx(0.6)
+    assert [frame.time_seconds for frame in segment_clip.audio_keyframes] == [0.0, 2.0, 4.0]
+    assert [frame.volume for frame in segment_clip.audio_keyframes] == pytest.approx([0.6, 0.2, 0.8])
+    assert segment_clip.fade_in_seconds == 0.0
+    assert segment_clip.fade_out_seconds == 1.0
+
+
+def test_incremental_preview_falls_back_to_full_render_for_audio_envelopes(
+    tmp_path: Path, monkeypatch,
+):
+    original = make_document()
+    source_clip = original.tracks[0].clips[0]
+    audio_clip = replace(
+        source_clip,
+        fade_in_seconds=0.5,
+        fade_out_seconds=0.5,
+        audio_keyframes=(
+            AudioKeyframe(0.0, 1.0),
+            AudioKeyframe(4.0, 0.25, "ease_in"),
+        ),
+    )
+    document = replace(
+        original,
+        tracks=(replace(original.tracks[0], clips=(audio_clip,)),),
+    )
+    calls = []
+
+    def fake_full_render(selected_document, destination, **kwargs):
+        calls.append((selected_document, Path(destination), kwargs))
+        return Path(destination)
+
+    monkeypatch.setattr(timeline_preview, "render_timeline_preview", fake_full_render)
+    output = tmp_path / "audio-monitor.mp4"
+    runtime = object()
+
+    result = timeline_preview.render_timeline_preview_incremental(
+        document, output, runtime=runtime,
+    )
+
+    assert result == output
+    assert len(calls) == 1
+    assert calls[0][0] == document
+    assert calls[0][1] == output
+    assert calls[0][2]["runtime"] is runtime
+
