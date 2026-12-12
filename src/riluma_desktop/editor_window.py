@@ -1981,13 +1981,17 @@ class RilumaEditorWindow(QMainWindow):
             "Texto",
             "Crea capas de texto editables y ajústalas desde el monitor y el inspector.",
         )
-        add_title = QPushButton("＋  Añadir título")
-        add_title.setObjectName("accentButton")
-        add_title.clicked.connect(lambda: self._add_text_clip("overlay"))
-        layout.addWidget(add_title)
-        add_subtitle = QPushButton("＋  Añadir subtítulo")
-        add_subtitle.clicked.connect(lambda: self._add_text_clip("subtitle"))
-        layout.addWidget(add_subtitle)
+        self.text_tool_add_title_button = QPushButton("＋  Añadir título")
+        self.text_tool_add_title_button.setObjectName("accentButton")
+        self.text_tool_add_title_button.clicked.connect(
+            lambda: self._add_text_clip("overlay")
+        )
+        layout.addWidget(self.text_tool_add_title_button)
+        self.text_tool_add_subtitle_button = QPushButton("＋  Añadir subtítulo")
+        self.text_tool_add_subtitle_button.clicked.connect(
+            lambda: self._add_text_clip("subtitle")
+        )
+        layout.addWidget(self.text_tool_add_subtitle_button)
         self.text_tool_edit_button = QPushButton("Editar texto seleccionado")
         self.text_tool_edit_button.setEnabled(False)
         self.text_tool_edit_button.clicked.connect(self._edit_selected_text_clip)
@@ -2034,10 +2038,12 @@ class RilumaEditorWindow(QMainWindow):
             "Transiciones",
             "Aplica una transición entre dos clips visuales contiguos de la misma pista.",
         )
-        add_transition = QPushButton("＋  Disolución cruzada")
-        add_transition.setObjectName("accentButton")
-        add_transition.clicked.connect(self._add_transition_after_selected_clip)
-        layout.addWidget(add_transition)
+        self.transition_tool_add_button = QPushButton("＋  Disolución cruzada")
+        self.transition_tool_add_button.setObjectName("accentButton")
+        self.transition_tool_add_button.clicked.connect(
+            self._add_transition_after_selected_clip
+        )
+        layout.addWidget(self.transition_tool_add_button)
         self.transition_tool_edit_button = QPushButton("Cambiar duración")
         self.transition_tool_edit_button.setEnabled(False)
         self.transition_tool_edit_button.clicked.connect(self._edit_selected_transition)
@@ -2772,7 +2778,7 @@ class RilumaEditorWindow(QMainWindow):
             clip = self._editor.insert_clip(
                 track.track_id, asset.asset_id, self._playhead_seconds,
                 0.0, duration,
-                label=f"{'Subtítulo' if is_subtitle else 'Título'}: {' '.join(content.split())[:28]}",
+                label=f"{'Subtítulo' if is_subtitle else 'Título'}: {' '.join(values['text_content'].split())[:28]}",
                 position_y=(self._editor.document.height * 0.34 if is_subtitle else -self._editor.document.height * 0.16),
             )
         except (TypeError, ValueError, TimelineEditError) as exc:
@@ -3922,6 +3928,10 @@ class RilumaEditorWindow(QMainWindow):
             has_selected_transition = bool(self._selected_transition_id)
             self.edit_transition_button.setEnabled(has_selected_transition)
             self.remove_transition_button.setEnabled(has_selected_transition)
+            if hasattr(self, "transition_tool_add_button"):
+                self.transition_tool_add_button.setEnabled(
+                    self._next_clip_for_transition() is not None
+                )
             if hasattr(self, "transition_tool_edit_button"):
                 self.transition_tool_edit_button.setEnabled(has_selected_transition)
                 self.transition_tool_remove_button.setEnabled(has_selected_transition)
