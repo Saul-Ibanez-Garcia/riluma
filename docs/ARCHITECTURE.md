@@ -99,3 +99,8 @@ Al aprobar una alternativa, el plan sustituye únicamente la ruta y el punto de 
 El documento de línea de tiempo se guarda como un bloque versionado dentro del proyecto Riluma existente. Sus rutas de medios se serializan relativas al proyecto cuando es posible y se resuelven al cargarlo. Los proyectos anteriores que no contienen una línea de tiempo reciben una estructura vacía compatible, sin modificar sus archivos fuente durante la carga.
 
 Este núcleo es la base de la interfaz multipista, el monitor de previsualización y el render por composición. La interfaz todavía no expone todas estas operaciones: su integración visual se desarrolla en la siguiente etapa descrita en [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md).
+
+
+## Efectos de composición por clip
+
+La pila `TimelineEffect` distingue operaciones lineales y operaciones que necesitan varias ramas. Los filtros lineales se encadenan en el orden guardado. `glow` duplica temporalmente la imagen con `split`: una rama conserva la fuente y la segunda recorta las altas luces, aplica desenfoque gaussiano y se combina con la primera mediante el modo `screen` de FFmpeg. Las máscaras elíptica y rectangular convierten el flujo a `yuva420p` y modifican el canal alfa mediante `geq`; sus parámetros persistidos son centro normalizado, tamaño normalizado, feather e inversión. El renderer añade etiquetas locales por capa para evitar colisiones entre ramas. La misma función construye el filtergraph para exportación y previsualización renderizada, sin modificar los medios fuente. Las máscaras son estáticas en esta entrega; animación por keyframes y recursos reutilizables son trabajo posterior.

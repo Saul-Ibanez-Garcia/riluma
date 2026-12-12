@@ -1,71 +1,69 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:25:23Z",
+  "updated_at_utc": "2026-12-12T04:35:30Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
-    "main_sha": "e099510d6b58387d4094cadf4e2441829db4667c",
-    "main_commit_message": "Merge pull request #38: Añadir panel de efectos al inspector del editor",
-    "main_updated_at_utc": "2026-12-12T04:19:55Z"
+    "main_sha": "398fe0579e9ee18a545f763891b2696750363e0f",
+    "main_commit_message": "Merge pull request #39: Añadir presets visuales no destructivos por clip",
+    "main_updated_at_utc": "2026-12-12T04:28:06Z"
   },
   "last_delivery": {
-    "id": "DELIVERY-0038",
-    "title": "Panel de efectos en el inspector",
+    "id": "DELIVERY-0039",
+    "title": "Presets visuales no destructivos por clip",
     "status": "merged",
-    "pull_request": 38,
-    "implementation_commit": "7dc26abcdb725e383b4a6db874f3bdd9b94a663e",
-    "merge_commit": "e099510d6b58387d4094cadf4e2441829db4667c",
-    "merged_at_utc": "2026-12-12T04:19:55Z",
+    "pull_request": 39,
+    "implementation_commit": "c6b7496872af1ad52cf78c7ef283dafb89293bc3",
+    "merge_commit": "398fe0579e9ee18a545f763891b2696750363e0f",
+    "merged_at_utc": "2026-12-12T04:28:06Z",
     "summary": [
-      "Biblioteca de diez efectos y panel contextual Efectos en el inspector.",
-      "Edición de parámetros, activar/desactivar, reordenar, duplicar y eliminar la pila por clip.",
-      "Las operaciones respetan clips visuales, pistas bloqueadas, selección actual y undo/redo.",
-      "El monitor usa el renderer FFmpeg cuando hay procesamiento visual para mantener coherencia con exportación."
+      "Catálogo de cinco presets integrados: Natural, Cine cálido, Película suave, Monocromo e Intenso.",
+      "Cada preset valida parámetros de color y recetas de TimelineEffect.",
+      "Aplicación atómica: reemplaza color y pila de efectos y permite undo/redo.",
+      "Biblioteca de presets integrada en el panel Efectos."
     ],
     "validation": {
-      "workflow_run_id": 48930122999,
-      "ci_status": "in_progress",
+      "workflow_run_id": 48930876100,
+      "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:24:09Z",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930122999",
-      "pull_request_workflow_run_id": 48929927432,
-      "pull_request_ci_status": "queued"
+      "checked_at_utc": "2026-12-12T04:35:30Z",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930876100"
     }
   },
   "active_delivery": {
-    "title": "Presets visuales no destructivos para clips",
-    "branch": "feat/visual-effect-presets",
+    "title": "Compositor multi-rama por clip: glow y máscaras geométricas",
+    "branch": "feat/branching-effects-glow-masks",
     "status": "review",
-    "pull_request": 39,
-    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/39",
+    "pull_request": 40,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/40",
     "validation": {
-      "workflow_run_id": 48930583076,
+      "workflow_run_id": 48931514226,
       "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:25:23Z",
-      "checked_head_sha": "c6b7496872af1ad52cf78c7ef283dafb89293bc3",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930583076",
-      "local_tests": "not_run: checkout was unavailable because this workspace could not resolve github.com"
+      "checked_at_utc": "2026-12-12T04:35:30Z",
+      "checked_head_sha": "b82c6b91756abdfd8261d3400e668a121776769b",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48931514226",
+      "local_tests": "not_run: no source checkout available in this environment",
+      "filtergraph_smoke_test": "passed locally with FFmpeg 7.1.5 using a synthetic RGBA PNG source, glow split/screen branch and soft ellipse/rectangle alpha masks"
     }
   },
   "current_focus": {
-    "id": "FX-004",
-    "title": "Presets visuales no destructivos",
+    "id": "FX-005",
+    "title": "Compositor multi-rama para glow y máscaras",
     "priority": "P0",
     "status": "in_progress",
-    "rationale": "Catálogo de cinco presets validado sobre los efectos y parámetros de color actuales; aplicación atómica que reemplaza el acabado y permite undo/redo. Glow y máscaras requieren el siguiente compositor multi-rama.",
+    "rationale": "El modelo, renderer, inspector y pruebas de glow multi-rama y máscaras geométricas están publicados en PR #40; espera CI y revisión. La sintaxis y ruta alfa del filtergraph se probaron de forma aislada con FFmpeg 7.1.5.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
     {
-      "id": "FX-005",
-      "title": "Compositor multi-rama para glow y máscaras",
-      "goal": "Extender el procesamiento por clip más allá de una cadena lineal sin divergir entre monitor y exportación.",
+      "id": "FX-006",
+      "title": "Máscaras con curvas, keyframes y modos de mezcla",
+      "goal": "Extender las máscaras geométricas a formas animables y operaciones de composición avanzadas.",
       "acceptance_criteria": [
-        "El modelo representa operaciones con varias entradas/salidas o capas auxiliares y valida sus referencias.",
-        "Glow combina la fuente y una rama desenfocada con un modo de mezcla real, no un simple blur.",
-        "Las máscaras tienen recursos, geometría y parámetros validados, con edición no destructiva.",
-        "Preview y exportación usan el mismo grafo de composición y sus pruebas FFmpeg/FFprobe."
+        "Centro, tamaño, feather e inversión pueden variar con keyframes locales al clip.",
+        "Máscaras reutilizables pueden almacenarse como recursos del proyecto.",
+        "Los modos de mezcla adicionales se validan y producen el mismo resultado en preview y exportación."
       ]
     },
     {
@@ -92,23 +90,23 @@
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "La PR #38 está fusionada; CI del commit main e099510d6b58387d4094cadf4e2441829db4667c seguía queued en la última consulta.",
-    "La PR #39 contiene presets visuales no destructivos; su CI 48930583076 está queued.",
-    "Las pruebas locales no se ejecutaron porque el entorno no pudo resolver github.com para obtener un checkout.",
-    "Los cinco presets solo combinan los controles de color y los diez filtros ya soportados; no añaden glow ni máscaras.",
-    "El renderer de clips usa actualmente una cadena de filtros FFmpeg lineal; glow y máscaras requieren una arquitectura de composición multi-rama.",
-    "La pestaña Efectos utiliza preview FFmpeg cuando hay corrección de color o efectos habilitados.",
+    "PR #39 está fusionada; CI del commit main 398fe0579e9ee18a545f763891b2696750363e0f sigue queued.",
+    "PR #40 añade glow por split, umbral de altas luces, desenfoque y mezcla screen; CI 48931514226 sigue queued.",
+    "Las máscaras disponibles en PR #40 son geométricas (elipse/rectángulo), con centro, tamaño, feather e inversión; aún no tienen keyframes.",
+    "El monitor multipista usa el renderer FFmpeg para efectos habilitados; la previsualización por clip en vivo no sustituye esta ruta.",
+    "Las pruebas pytest del repositorio no se ejecutaron localmente por falta de checkout; la CI es necesaria para validar compileall, unitarias e integración.",
+    "La sintaxis del filtergraph para glow y máscaras se ejecutó por separado con FFmpeg 7.1.5 sobre una fuente PNG RGBA sintética.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
   "open_pull_requests": [
     {
-      "number": 39,
-      "title": "Añadir presets visuales no destructivos por clip",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/39",
-      "branch": "feat/visual-effect-presets",
+      "number": 40,
+      "title": "Añadir glow multi-rama y máscaras geométricas por clip",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/40",
+      "branch": "feat/branching-effects-glow-masks",
       "status": "open",
       "draft": true,
-      "head_sha": "c6b7496872af1ad52cf78c7ef283dafb89293bc3"
+      "head_sha": "b82c6b91756abdfd8261d3400e668a121776769b"
     }
   ],
   "resume_rules": [

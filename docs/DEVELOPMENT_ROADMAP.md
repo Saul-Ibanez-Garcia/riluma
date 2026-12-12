@@ -49,8 +49,8 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - [x] Primeros efectos conectados a FFmpeg: desenfoque gaussiano, nitidez, viñeta, escala de grises, sepia, grano, tono, inversión y volteo horizontal/vertical.
 - [x] Preview y exportación usan el mismo renderer y conservan el orden de la pila.
 - [x] Panel funcional en el inspector con biblioteca, pila editable, parámetros y operaciones de duplicación (PR #38 fusionada en main).
-- [ ] Añadir presets visuales con reemplazo atómico de color y pila de efectos (en desarrollo en PR #39).
-- [ ] Ampliar el motor a composición multi-rama para glow real y máscaras.
+- [x] Añadir presets visuales con reemplazo atómico de color y pila de efectos (PR #39 fusionada en main).
+- [ ] Compositor multi-rama por clip: glow con rama de altas luces desenfocada + mezcla screen; máscaras geométricas con alfa, feather e inversión (en desarrollo en PR #40).
 
 **Aceptación:** clips tienen pilas independientes; orden y parámetros se serializan; undo/redo restaura; el monitor renderizado y la exportación ejecutan la misma pila; la UI impide editar pistas bloqueadas o clips no visuales; el original no cambia; pruebas de modelo, editor, UI y filtergraph.
 
@@ -149,8 +149,8 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - Versiones beta con notas y limitaciones conocidas.
 
 ## Orden inmediato
-1. Integrar los presets visuales no destructivos de la PR #39.
-2. Diseñar el compositor multi-rama para glow y máscaras con paridad preview/export.
+1. Integrar el compositor multi-rama de glow y máscaras de la PR #40.
+2. Ampliar máscaras con animación y modos de mezcla adicionales.
 3. Conectar subtítulos sincronizados por palabra a la timeline.
 4. Ampliar transiciones y perfiles de exportación.
 5. Mejorar proxies, caché y aceleración por hardware.

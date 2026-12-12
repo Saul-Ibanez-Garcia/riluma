@@ -18,6 +18,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
+    TimelineEffect,
     TransformKeyframe,
 )
 
@@ -178,3 +179,48 @@ def test_ffmpeg_renders_animated_transform_keyframes(tmp_path: Path):
     assert rendered.is_file() and rendered.stat().st_size > 0
     assert "video" in streams
     assert 0.8 <= duration <= 1.2
+
+
+
+@pytest.mark.integration
+def test_ffmpeg_renders_real_glow_and_soft_masks_in_export_and_preview(tmp_path: Path):
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("FFmpeg no está instalado en este entorno de prueba.")
+    source = tmp_path / "glow-source.png"
+    output = tmp_path / "glow-export.mp4"
+    preview_output = tmp_path / "glow-preview.mp4"
+    source_image = Image.new("RGBA", (128, 72), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(source_image)
+    draw.ellipse((38, 12, 90, 64), fill=(255, 255, 255, 255))
+    draw.rectangle((58, 0, 70, 71), fill=(255, 230, 180, 220))
+    source_image.save(source)
+    asset = TimelineAsset("glow-source", str(source), "image", 1.0)
+    clip = TimelineClip(
+        "glow-clip", "glow-source", "video-1", 0.0, 0.0, 1.0,
+        effects=(
+            TimelineEffect("glow", "glow", {"amount": 0.7, "radius": 12.0, "threshold": 0.55}),
+            TimelineEffect("ellipse", "ellipse_mask", {
+                "center_x": 0.5, "center_y": 0.5, "width": 0.9, "height": 0.9,
+                "feather": 0.08, "invert": 0.0,
+            }),
+            TimelineEffect("rect", "rectangle_mask", {
+                "center_x": 0.5, "center_y": 0.5, "width": 0.94, "height": 0.94,
+                "feather": 0.06, "invert": 0.0,
+            }),
+        ),
+    )
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,))
+    document = TimelineDocument(
+        "Glow y máscaras", width=128, height=72, frame_rate=12.0,
+        assets=(asset,), tracks=(track,),
+    )
+    rendered = render_timeline_document(document, output, runtime=FfmpegTimelineRenderRuntime())
+    preview = render_timeline_preview(document, preview_output, runtime=FfmpegTimelineRenderRuntime())
+    duration, streams = probe_media(rendered)
+    preview_duration, preview_streams = probe_media(preview)
+    assert rendered.is_file() and rendered.stat().st_size > 0
+    assert preview.is_file() and preview.stat().st_size > 0
+    assert "video" in streams and "video" in preview_streams
+    assert 0.8 <= duration <= 1.2
+    assert 0.8 <= preview_duration <= 1.2

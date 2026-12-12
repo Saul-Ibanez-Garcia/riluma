@@ -13,6 +13,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
+    TimelineEffect,
     TimelineTrack,
 )
 
@@ -139,60 +140,146 @@ def _color_grading_filters(clip: TimelineClip) -> list[str]:
     return filters
 
 
-def _clip_effect_filters(clip: TimelineClip) -> list[str]:
-    """Traduce la pila de un clip a filtros FFmpeg respetando el orden."""
-    filters: list[str] = []
+def _clip_effect_filter(effect: TimelineEffect) -> str | None:
+    """Traduce un efecto de una sola rama a un filtro FFmpeg."""
+    values = effect.parameter_values
+    kind = effect.kind
+    if kind == "gaussian_blur":
+        sigma = values["sigma"]
+        return f"gblur=sigma={_number(sigma)}:steps=2" if sigma > 1e-9 else None
+    if kind == "sharpen":
+        amount = values["amount"]
+        return f"unsharp=5:5:{_number(amount)}:5:5:0.0" if amount > 1e-9 else None
+    if kind == "vignette":
+        amount = values["amount"]
+        return f"vignette=angle={_number(amount * math.pi / 4.0)}" if amount > 1e-9 else None
+    if kind == "grayscale":
+        return f"hue=s={_number(1.0 - values['amount'])}"
+    if kind == "sepia":
+        amount = values["amount"]
+        if amount <= 1e-9:
+            return None
+        return (
+            "colorchannelmixer="
+            f"rr={_number(1.0 - 0.607 * amount)}:"
+            f"rg={_number(0.769 * amount)}:"
+            f"rb={_number(0.189 * amount)}:"
+            f"gr={_number(0.349 * amount)}:"
+            f"gg={_number(1.0 - 0.314 * amount)}:"
+            f"gb={_number(0.168 * amount)}:"
+            f"br={_number(0.272 * amount)}:"
+            f"bg={_number(0.534 * amount)}:"
+            f"bb={_number(1.0 - 0.869 * amount)}"
+        )
+    if kind == "film_grain":
+        amount = values["amount"]
+        return f"noise=alls={_number(amount)}:allf=t+u" if amount > 1e-9 else None
+    if kind == "hue":
+        degrees = values["degrees"]
+        return f"hue=h={_number(degrees)}" if abs(degrees) > 1e-9 else None
+    if kind == "invert":
+        return "negate"
+    if kind == "horizontal_flip":
+        return "hflip"
+    if kind == "vertical_flip":
+        return "vflip"
+    if kind in {"glow", "ellipse_mask", "rectangle_mask"}:
+        return None
+    raise TimelineRenderError(f"El efecto '{kind}' no tiene un filtro FFmpeg disponible.")
+
+
+def _mask_alpha_filter(effect: TimelineEffect) -> str:
+    """Crea una máscara geométrica suave sobre el canal alfa de la capa."""
+    values = effect.parameter_values
+    center_x = _number(values["center_x"])
+    center_y = _number(values["center_y"])
+    width = _number(values["width"])
+    height = _number(values["height"])
+    feather = values["feather"]
+
+    normalized_x = f"((X-W*{center_x})/(W*{width}/2))"
+    normalized_y = f"((Y-H*{center_y})/(H*{height}/2))"
+    if effect.kind == "ellipse_mask":
+        distance = f"sqrt(pow({normalized_x},2)+pow({normalized_y},2))"
+    else:
+        distance = f"max(abs({normalized_x}),abs({normalized_y}))"
+
+    if feather <= 1e-9:
+        coverage = f"if(lte({distance},1),1,0)"
+    else:
+        coverage = (
+            f"if(lte({distance},{_number(1.0 - feather)}),1,"
+            f"if(gte({distance},1),0,"
+            f"(1-({distance}))/{_number(feather)}))"
+        )
+    if values["invert"] >= 0.5:
+        coverage = f"(1-({coverage}))"
+
+    return (
+        "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+        f"a='alpha(X,Y)*({coverage})'"
+    )
+
+
+def _append_clip_effect_graph(
+    graph: list[str],
+    source_label: str,
+    clip: TimelineClip,
+    layer_index: int,
+) -> str:
+    """Aplica filtros en orden y emite ramas auxiliares para efectos compuestos."""
+    current_label = source_label
+    pending_filters: list[str] = []
+    operation_index = 0
+
+    def flush_linear() -> None:
+        nonlocal current_label, operation_index, pending_filters
+        if not pending_filters:
+            return
+        output_label = f"veffect_{layer_index}_{operation_index}"
+        graph.append(f"[{current_label}]{','.join(pending_filters)}[{output_label}]")
+        current_label = output_label
+        operation_index += 1
+        pending_filters = []
+
     for effect in clip.effects:
         if not effect.enabled:
             continue
-        values = effect.parameter_values
-        kind = effect.kind
-        if kind == "gaussian_blur":
-            sigma = values["sigma"]
-            if sigma > 1e-9:
-                filters.append(f"gblur=sigma={_number(sigma)}:steps=2")
-        elif kind == "sharpen":
-            amount = values["amount"]
-            if amount > 1e-9:
-                filters.append(f"unsharp=5:5:{_number(amount)}:5:5:0.0")
-        elif kind == "vignette":
-            amount = values["amount"]
-            if amount > 1e-9:
-                filters.append(f"vignette=angle={_number(amount * math.pi / 4.0)}")
-        elif kind == "grayscale":
-            filters.append(f"hue=s={_number(1.0 - values['amount'])}")
-        elif kind == "sepia":
-            amount = values["amount"]
-            if amount > 1e-9:
-                filters.append(
-                    "colorchannelmixer="
-                    f"rr={_number(1.0 - 0.607 * amount)}:"
-                    f"rg={_number(0.769 * amount)}:"
-                    f"rb={_number(0.189 * amount)}:"
-                    f"gr={_number(0.349 * amount)}:"
-                    f"gg={_number(1.0 - 0.314 * amount)}:"
-                    f"gb={_number(0.168 * amount)}:"
-                    f"br={_number(0.272 * amount)}:"
-                    f"bg={_number(0.534 * amount)}:"
-                    f"bb={_number(1.0 - 0.869 * amount)}"
-                )
-        elif kind == "film_grain":
-            amount = values["amount"]
-            if amount > 1e-9:
-                filters.append(f"noise=alls={_number(amount)}:allf=t+u")
-        elif kind == "hue":
-            degrees = values["degrees"]
-            if abs(degrees) > 1e-9:
-                filters.append(f"hue=h={_number(degrees)}")
-        elif kind == "invert":
-            filters.append("negate")
-        elif kind == "horizontal_flip":
-            filters.append("hflip")
-        elif kind == "vertical_flip":
-            filters.append("vflip")
-        else:
-            raise TimelineRenderError(f"El efecto '{kind}' no tiene un filtro FFmpeg disponible.")
-    return filters
+        if effect.kind == "glow":
+            flush_linear()
+            values = effect.parameter_values
+            base_label = f"vfx_glow_base_{layer_index}_{operation_index}"
+            source_branch = f"vfx_glow_source_{layer_index}_{operation_index}"
+            blurred_label = f"vfx_glow_blur_{layer_index}_{operation_index}"
+            output_label = f"vfx_glow_out_{layer_index}_{operation_index}"
+            graph.append(
+                f"[{current_label}]format=yuva420p,split=2"
+                f"[{base_label}][{source_branch}]"
+            )
+            graph.append(
+                f"[{source_branch}]"
+                f"lutyuv=y='if(gte(val,{_number(values['threshold'] * 255.0)}),val,0)':"
+                "u=128:v=128,"
+                f"gblur=sigma={_number(values['radius'])}:steps=2"
+                f"[{blurred_label}]"
+            )
+            graph.append(
+                f"[{base_label}][{blurred_label}]"
+                "blend=all_mode=screen:"
+                f"all_opacity={_number(values['amount'])}"
+                f"[{output_label}]"
+            )
+            current_label = output_label
+            operation_index += 1
+            continue
+        if effect.kind in {"ellipse_mask", "rectangle_mask"}:
+            pending_filters.extend(["format=yuva420p", _mask_alpha_filter(effect)])
+            continue
+        linear_filter = _clip_effect_filter(effect)
+        if linear_filter:
+            pending_filters.append(linear_filter)
+    flush_linear()
+    return current_label
 
 
 def _text_filter(clip: TimelineClip, asset: TimelineAsset) -> str:
@@ -545,13 +632,20 @@ def build_timeline_render_command(
                 f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
                 f"{_number(clip.timeline_start)}/TB",
             ]
-        filters = [
+        pre_effect_filters = [
             *initial_setpts,
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "setsar=1",
             *_color_grading_filters(clip),
-            *_clip_effect_filters(clip),
         ]
+        effect_input_label = f"vpre_effects_{layer_index}"
+        graph.append(
+            f"{visual_input}{','.join(pre_effect_filters)}[{effect_input_label}]"
+        )
+        effected_label = _append_clip_effect_graph(
+            graph, effect_input_label, clip, layer_index,
+        )
+        filters: list[str] = []
         scale_x_animated = _property_is_animated(clip, "scale_x")
         scale_y_animated = _property_is_animated(clip, "scale_y")
         if (
@@ -601,7 +695,7 @@ def build_timeline_render_command(
             filters.append(f"colorchannelmixer=aa={_number(clip.opacity)}")
 
         graph.append(
-            f"{visual_input}{','.join(filters)}[{layer_label}]"
+            f"[{effected_label}]{','.join(filters)}[{layer_label}]"
         )
         position_x = _keyframe_expression(clip, "position_x")
         position_y = _keyframe_expression(clip, "position_y")
