@@ -1717,7 +1717,9 @@ class RilumaEditorWindow(QMainWindow):
 
         help_text = QLabel(
             "Arrastra el marco del monitor para mover, escalar o rotar. "
-            "Los ajustes son no destructivos y se conservan en el proyecto."
+            "Los ajustes son no destructivos y se conservan en el proyecto. "
+            "El ducking se refleja en vivo; normalización y filtros de ruido se "
+            "procesan en la exportación."
         )
         help_text.setObjectName("muted")
         help_text.setWordWrap(True)
