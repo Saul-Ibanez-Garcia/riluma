@@ -294,9 +294,12 @@ class TimelineCanvas(QWidget):
         if self._drag_mode == "speed_keyframe":
             origin = self._drag_speed_keyframe_offset or 0.0
             origin_time = clip.timeline_time_at_source_offset(origin)
+            frame_rate = max(1.0, self._document.frame_rate)
             target_time = min(
                 clip.duration, max(0.0, origin_time + raw_delta),
             )
+            target_time = round(target_time * frame_rate) / frame_rate
+            target_time = min(clip.duration, target_time)
             self._drag_speed_keyframe_target_offset = (
                 clip.source_offset_at_timeline_time(target_time)
             )
@@ -318,7 +321,10 @@ class TimelineCanvas(QWidget):
             self.update()
             return
         if self._drag_mode in {"slip", "roll"}:
-            self._drag_delta_seconds = raw_delta
+            frame_rate = max(1.0, self._document.frame_rate)
+            self._drag_delta_seconds = round(
+                raw_delta * frame_rate,
+            ) / frame_rate
             self._snap_guide_seconds = None
             self._drag_target_track_id = clip.track_id
             self.update()
