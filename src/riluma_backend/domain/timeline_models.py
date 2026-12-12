@@ -349,17 +349,30 @@ def _integrate_speed_curve(
         return 0.0
     if not keyframes:
         return (end - start) / base_rate
-    steps = 32
-    if steps % 2:
-        steps += 1
-    step = (end - start) / steps
-    total = 1.0 / _speed_rate_at(start, base_rate, keyframes)
-    total += 1.0 / _speed_rate_at(end, base_rate, keyframes)
-    for index in range(1, steps):
-        coefficient = 4.0 if index % 2 else 2.0
-        point = start + step * index
-        total += coefficient / _speed_rate_at(point, base_rate, keyframes)
-    return total * step / 3.0
+    boundaries = sorted({
+        start,
+        end,
+        *(
+            frame.time_seconds for frame in keyframes
+            if start + 1e-9 < frame.time_seconds < end - 1e-9
+        ),
+    })
+    total_duration = 0.0
+    for interval_start, interval_end in zip(boundaries, boundaries[1:]):
+        steps = 32
+        step = (interval_end - interval_start) / steps
+        weighted = (
+            1.0 / _speed_rate_at(interval_start, base_rate, keyframes)
+            + 1.0 / _speed_rate_at(interval_end, base_rate, keyframes)
+        )
+        for index in range(1, steps):
+            coefficient = 4.0 if index % 2 else 2.0
+            point = interval_start + step * index
+            weighted += coefficient / _speed_rate_at(
+                point, base_rate, keyframes,
+            )
+        total_duration += weighted * step / 3.0
+    return total_duration
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,6 +720,7 @@ class TimelineClip:
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineClip":
         raw_keyframes = value.get("keyframes", [])
         raw_audio_keyframes = value.get("audio_keyframes", [])
+        raw_speed_keyframes = value.get("speed_keyframes", [])
         if (
             not isinstance(raw_keyframes, (list, tuple))
             or any(not isinstance(item, Mapping) for item in raw_keyframes)
@@ -717,6 +731,11 @@ class TimelineClip:
             or any(not isinstance(item, Mapping) for item in raw_audio_keyframes)
         ):
             raise ValueError("La lista de fotogramas de audio no es válida.")
+        if (
+            not isinstance(raw_speed_keyframes, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_speed_keyframes)
+        ):
+            raise ValueError("La lista de puntos de velocidad no es válida.")
         return cls(
             clip_id=value.get("clip_id", ""),
             asset_id=value.get("asset_id", ""),
@@ -727,7 +746,7 @@ class TimelineClip:
             playback_rate=value.get("playback_rate", 1.0),
             speed_keyframes=tuple(
                 SpeedKeyframe.from_mapping(item)
-                for item in value.get("speed_keyframes", [])
+                for item in raw_speed_keyframes
             ),
             enabled=value.get("enabled", True),
             label=value.get("label", ""),
