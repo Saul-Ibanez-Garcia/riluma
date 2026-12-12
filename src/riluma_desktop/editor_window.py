@@ -43,7 +43,7 @@ from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
     SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
-    TimelineMarker, TimelineTrack,
+    TimelineMarker, TimelineTrack, TransformKeyframe,
 )
 from .preview_worker import TimelinePreviewWorker
 from .audio_separation_worker import AudioSeparationWorker
