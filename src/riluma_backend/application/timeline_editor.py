@@ -1,6 +1,7 @@
 """Operaciones de edición no destructiva para documentos de línea de tiempo."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 import math
 from uuid import uuid4
@@ -761,6 +762,296 @@ class TimelineEditor:
         )
         self._replace_clip(track, updated)
         return updated
+
+    def _expand_group_clip_ids(self, clip_ids: Iterable[str]) -> tuple[str, ...]:
+        """Expande cualquier selección para incluir todos los miembros de sus grupos."""
+        requested = tuple(dict.fromkeys(str(value or "").strip() for value in clip_ids))
+        if not requested:
+            raise TimelineEditError("Selecciona al menos un clip.")
+        selected = set(requested)
+        group_ids: set[str] = set()
+        for clip_id in requested:
+            _track, clip = self._find_clip(clip_id)
+            if clip.group_id:
+                group_ids.add(clip.group_id)
+        if group_ids:
+            selected.update(
+                clip.clip_id
+                for track in self._document.tracks
+                for clip in track.clips
+                if clip.group_id in group_ids
+            )
+        return tuple(
+            clip.clip_id
+            for track in sorted(self._document.tracks, key=lambda item: item.order)
+            for clip in sorted(track.clips, key=lambda item: (item.timeline_start, item.clip_id))
+            if clip.clip_id in selected
+        )
+
+    def copy_clips(self, clip_ids: Iterable[str]) -> tuple[TimelineClip, ...]:
+        """Devuelve una instantánea inmutable de los clips seleccionados, sin tocar el historial."""
+        expanded = set(self._expand_group_clip_ids(clip_ids))
+        if any(
+            clip_id in {transition.from_clip_id, transition.to_clip_id}
+            for transition in self._document.transitions
+            for clip_id in expanded
+        ):
+            raise TimelineEditError(
+                "Quita primero las transiciones asociadas antes de copiar esos clips."
+            )
+        return tuple(
+            clip
+            for track in sorted(self._document.tracks, key=lambda item: item.order)
+            for clip in sorted(track.clips, key=lambda item: (item.timeline_start, item.clip_id))
+            if clip.clip_id in expanded
+        )
+
+    def paste_clips(
+        self,
+        copied_clips: Iterable[TimelineClip],
+        timeline_start: float,
+    ) -> tuple[TimelineClip, ...]:
+        """Pega una instantánea en el cabezal, conservando tiempos relativos y grupos."""
+        try:
+            source_clips = tuple(copied_clips)
+            target_start = float(timeline_start)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("Los datos del portapapeles o el destino no son válidos.") from exc
+        if not source_clips or any(not isinstance(item, TimelineClip) for item in source_clips):
+            raise TimelineEditError("El portapapeles no contiene clips válidos.")
+        if not math.isfinite(target_start) or target_start < 0.0:
+            raise TimelineEditError("La posición de pegado debe ser un tiempo válido y no negativo.")
+
+        source_ids = {clip.clip_id for clip in source_clips}
+        if any(
+            transition.from_clip_id in source_ids or transition.to_clip_id in source_ids
+            for transition in self._document.transitions
+        ):
+            raise TimelineEditError(
+                "Quita primero las transiciones asociadas antes de pegar esos clips."
+            )
+
+        origin = min(clip.timeline_start for clip in source_clips)
+        group_map: dict[str, str] = {}
+        track_map = {track.track_id: track for track in self._document.tracks}
+        by_track: dict[str, list[TimelineClip]] = {}
+        pasted: list[TimelineClip] = []
+        for source in source_clips:
+            track = track_map.get(source.track_id)
+            if track is None:
+                raise TimelineEditError(f"No existe la pista de destino '{source.track_id}'.")
+            self._require_unlocked(track)
+            self._asset(source.asset_id)
+            new_group_id = ""
+            if source.group_id:
+                new_group_id = group_map.setdefault(source.group_id, str(uuid4()))
+            try:
+                clip = replace(
+                    source,
+                    clip_id=str(uuid4()),
+                    timeline_start=target_start + source.timeline_start - origin,
+                    group_id=new_group_id,
+                )
+            except (TypeError, ValueError) as exc:
+                raise TimelineEditError(str(exc)) from exc
+            by_track.setdefault(track.track_id, []).append(clip)
+            pasted.append(clip)
+
+        tracks = tuple(
+            replace(track, clips=(*track.clips, *by_track[track.track_id]))
+            if track.track_id in by_track else track
+            for track in self._document.tracks
+        )
+        self._commit(replace(self._document, tracks=tracks))
+        return tuple(pasted)
+
+    def group_clips(self, clip_ids: Iterable[str]) -> tuple[TimelineClip, ...]:
+        """Agrupa clips de una o varias pistas; seleccionar un miembro representa al grupo."""
+        expanded = self._expand_group_clip_ids(clip_ids)
+        if len(expanded) < 2:
+            raise TimelineEditError("Selecciona al menos dos clips para agrupar.")
+        selected = set(expanded)
+        group_id = str(uuid4())
+        tracks: list[TimelineTrack] = []
+        updated: list[TimelineClip] = []
+        for track in self._document.tracks:
+            changed = False
+            clips: list[TimelineClip] = []
+            if any(clip.clip_id in selected for clip in track.clips):
+                self._require_unlocked(track)
+            for clip in track.clips:
+                if clip.clip_id in selected:
+                    clip = replace(clip, group_id=group_id)
+                    changed = True
+                    updated.append(clip)
+                clips.append(clip)
+            tracks.append(replace(track, clips=tuple(clips)) if changed else track)
+        self._commit(replace(self._document, tracks=tuple(tracks)))
+        return tuple(updated)
+
+    def ungroup_clips(self, clip_ids: Iterable[str]) -> tuple[TimelineClip, ...]:
+        """Desagrupa todos los miembros de los grupos representados por la selección."""
+        expanded = self._expand_group_clip_ids(clip_ids)
+        selected = set(expanded)
+        grouped = {
+            clip.clip_id
+            for track in self._document.tracks
+            for clip in track.clips
+            if clip.clip_id in selected and clip.group_id
+        }
+        if not grouped:
+            raise TimelineEditError("La selección no pertenece a ningún grupo.")
+        tracks: list[TimelineTrack] = []
+        updated: list[TimelineClip] = []
+        for track in self._document.tracks:
+            changed = False
+            clips: list[TimelineClip] = []
+            if any(clip.clip_id in grouped for clip in track.clips):
+                self._require_unlocked(track)
+            for clip in track.clips:
+                if clip.clip_id in grouped:
+                    clip = replace(clip, group_id="")
+                    changed = True
+                    updated.append(clip)
+                clips.append(clip)
+            tracks.append(replace(track, clips=tuple(clips)) if changed else track)
+        self._commit(replace(self._document, tracks=tuple(tracks)))
+        return tuple(updated)
+
+    def move_clips(
+        self,
+        clip_ids: Iterable[str],
+        delta_seconds: float,
+    ) -> tuple[TimelineClip, ...]:
+        """Desplaza la selección o el grupo completo el mismo intervalo temporal."""
+        expanded = self._expand_group_clip_ids(clip_ids)
+        try:
+            delta = float(delta_seconds)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("El desplazamiento no es numérico.") from exc
+        if not math.isfinite(delta):
+            raise TimelineEditError("El desplazamiento debe ser finito.")
+        selected = set(expanded)
+        updated: list[TimelineClip] = []
+        tracks: list[TimelineTrack] = []
+        for track in self._document.tracks:
+            changed = False
+            clips: list[TimelineClip] = []
+            if any(clip.clip_id in selected for clip in track.clips):
+                self._require_unlocked(track)
+            for clip in track.clips:
+                if clip.clip_id in selected:
+                    self._require_transition_free(clip.clip_id)
+                    next_start = clip.timeline_start + delta
+                    if next_start < -1e-6:
+                        raise TimelineEditError("El desplazamiento dejaría un clip antes del inicio de la línea de tiempo.")
+                    clip = replace(clip, timeline_start=max(0.0, next_start))
+                    changed = True
+                    updated.append(clip)
+                clips.append(clip)
+            tracks.append(replace(track, clips=tuple(clips)) if changed else track)
+        self._commit(replace(self._document, tracks=tuple(tracks)))
+        return tuple(updated)
+
+    def remove_clips(self, clip_ids: Iterable[str]) -> tuple[TimelineClip, ...]:
+        """Elimina una selección completa con una única operación reversible."""
+        expanded = self._expand_group_clip_ids(clip_ids)
+        selected = set(expanded)
+        for transition in self._document.transitions:
+            endpoints = {transition.from_clip_id, transition.to_clip_id}
+            if endpoints & selected and not endpoints <= selected:
+                raise TimelineEditError(
+                    "Selecciona ambos clips de la transición o quítala antes de eliminar."
+                )
+        removed: list[TimelineClip] = []
+        tracks: list[TimelineTrack] = []
+        for track in self._document.tracks:
+            if any(clip.clip_id in selected for clip in track.clips):
+                self._require_unlocked(track)
+            kept = []
+            for clip in track.clips:
+                if clip.clip_id in selected:
+                    removed.append(clip)
+                else:
+                    kept.append(clip)
+            tracks.append(replace(track, clips=tuple(kept)) if len(kept) != len(track.clips) else track)
+        transitions = tuple(
+            transition for transition in self._document.transitions
+            if transition.from_clip_id not in selected
+            and transition.to_clip_id not in selected
+        )
+        self._commit(replace(
+            self._document,
+            tracks=tuple(tracks),
+            transitions=transitions,
+        ))
+        return tuple(removed)
+
+    def ripple_delete_clips(self, clip_ids: Iterable[str]) -> tuple[TimelineClip, ...]:
+        """Elimina clips de una misma pista y cierra sus huecos sin tocar las demás pistas."""
+        expanded = self._expand_group_clip_ids(clip_ids)
+        selected = set(expanded)
+        selected_clips = [
+            (track, clip)
+            for track in self._document.tracks
+            for clip in track.clips
+            if clip.clip_id in selected
+        ]
+        track_ids = {track.track_id for track, _clip in selected_clips}
+        if len(track_ids) != 1:
+            raise TimelineEditError(
+                "Ripple Delete requiere clips de una misma pista para no desincronizar otras pistas."
+            )
+        track, _first_clip = selected_clips[0]
+        self._require_unlocked(track)
+        for clip_id in selected:
+            self._require_transition_free(clip_id)
+
+        intervals = sorted(
+            (clip.timeline_start, clip.timeline_end)
+            for _track, clip in selected_clips
+        )
+        merged: list[tuple[float, float]] = []
+        for start, end in intervals:
+            if merged and start <= merged[-1][1] + 1e-6:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+
+        for clip in track.clips:
+            if clip.clip_id in selected:
+                continue
+            if any(
+                clip.timeline_start < end - 1e-6
+                and clip.timeline_end > start + 1e-6
+                for start, end in merged
+            ):
+                raise TimelineEditError(
+                    f"El clip '{clip.label or clip.clip_id}' se solapa con el espacio que se quiere cerrar."
+                )
+
+        removed: list[TimelineClip] = []
+        remaining: list[TimelineClip] = []
+        for clip in track.clips:
+            if clip.clip_id in selected:
+                removed.append(clip)
+                continue
+            shift = sum(
+                end - start
+                for start, end in merged
+                if end <= clip.timeline_start + 1e-6
+            )
+            remaining.append(
+                replace(clip, timeline_start=max(0.0, clip.timeline_start - shift))
+                if shift > 1e-6 else clip
+            )
+        updated_track = replace(track, clips=tuple(remaining))
+        tracks = tuple(
+            updated_track if item.track_id == track.track_id else item
+            for item in self._document.tracks
+        )
+        self._commit(replace(self._document, tracks=tracks))
+        return tuple(removed)
 
     def remove_clip(self, clip_id: str) -> None:
         track, _clip = self._find_clip(clip_id)
