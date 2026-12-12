@@ -748,7 +748,6 @@ class TimelineEditor:
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
         self._require_transition_free(clip_id)
-        self._require_transition_free(clip_id)
         try:
             offset = float(source_offset_seconds)
             keyframe = SpeedKeyframe(
