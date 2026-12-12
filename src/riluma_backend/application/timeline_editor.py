@@ -430,8 +430,9 @@ class TimelineEditor:
             )
             right_rate = right.playback_rate_at_source_offset(0.0)
             left_asset = self._asset(left.asset_id)
+            frame_duration = 1.0 / self._document.frame_rate
             minimum_delta = max(
-                -(left.source_end - left.source_start - 0.05) / left_rate,
+                frame_duration - left.duration,
                 -right.source_start / right_rate,
             )
             maximum_delta = min(
@@ -439,13 +440,21 @@ class TimelineEditor:
                     (left_asset.duration_seconds - left.source_end) / left_rate
                     if left_asset.duration_seconds is not None else float("inf")
                 ),
-                (right.source_end - right.source_start - 0.05) / right_rate,
+                right.duration - frame_duration,
             )
             if delta < minimum_delta - 1e-6 or delta > maximum_delta + 1e-6:
                 raise ValueError("El Roll supera los límites de fuente de alguno de los clips.")
 
-            new_left_end = left.source_end + delta * left_rate
-            right_source_delta = delta * right_rate
+            new_left_end = (
+                left.source_end + delta * left_rate
+                if delta >= 0.0
+                else left.source_position_at_elapsed(left.duration + delta)
+            )
+            right_source_delta = (
+                right.source_offset_at_timeline_time(delta)
+                if delta >= 0.0
+                else delta * right_rate
+            )
             new_right_start = right.source_start + right_source_delta
             new_left_source_duration = new_left_end - left.source_start
             new_right_source_duration = right.source_end - new_right_start
@@ -575,7 +584,6 @@ class TimelineEditor:
                 right_changes["fade_in_seconds"] = 0.0
 
             updated_right = replace(right, **right_changes)
-            frame_duration = 1.0 / self._document.frame_rate
             if (
                 updated_left.duration < frame_duration
                 or updated_right.duration < frame_duration
