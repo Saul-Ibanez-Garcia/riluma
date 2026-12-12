@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:24:09Z",
+  "updated_at_utc": "2026-12-12T04:25:23Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -35,13 +35,16 @@
   "active_delivery": {
     "title": "Presets visuales no destructivos para clips",
     "branch": "feat/visual-effect-presets",
-    "status": "in_progress",
-    "pull_request": null,
-    "url": null,
+    "status": "review",
+    "pull_request": 39,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/39",
     "validation": {
-      "ci_status": "unknown",
+      "workflow_run_id": 48930583076,
+      "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:24:09Z",
+      "checked_at_utc": "2026-12-12T04:25:23Z",
+      "checked_head_sha": "c6b7496872af1ad52cf78c7ef283dafb89293bc3",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930583076",
       "local_tests": "not_run: checkout was unavailable because this workspace could not resolve github.com"
     }
   },
@@ -89,14 +92,25 @@
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "La PR #38 está fusionada; CI del commit main e099510d6b58387d4094cadf4e2441829db4667c se encontraba in_progress en la última consulta.",
-    "La entrega de presets visuales está en desarrollo en feat/visual-effect-presets; pruebas locales no ejecutadas porque el entorno no pudo resolver github.com.",
+    "La PR #38 está fusionada; CI del commit main e099510d6b58387d4094cadf4e2441829db4667c seguía queued en la última consulta.",
+    "La PR #39 contiene presets visuales no destructivos; su CI 48930583076 está queued.",
+    "Las pruebas locales no se ejecutaron porque el entorno no pudo resolver github.com para obtener un checkout.",
     "Los cinco presets solo combinan los controles de color y los diez filtros ya soportados; no añaden glow ni máscaras.",
     "El renderer de clips usa actualmente una cadena de filtros FFmpeg lineal; glow y máscaras requieren una arquitectura de composición multi-rama.",
     "La pestaña Efectos utiliza preview FFmpeg cuando hay corrección de color o efectos habilitados.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
-  "open_pull_requests": [],
+  "open_pull_requests": [
+    {
+      "number": 39,
+      "title": "Añadir presets visuales no destructivos por clip",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/39",
+      "branch": "feat/visual-effect-presets",
+      "status": "open",
+      "draft": true,
+      "head_sha": "c6b7496872af1ad52cf78c7ef283dafb89293bc3"
+    }
+  ],
   "resume_rules": [
     "Leer AGENTS.md y WORK_CONTINUITY.md antes de editar.",
     "Comparar baseline.main_sha con main y reconciliar diferencias.",
