@@ -15,7 +15,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
-    AudioKeyframe, TimelineTransition,
+    AudioKeyframe, SpeedKeyframe, TimelineTransition,
 )
 
 
@@ -559,3 +559,45 @@ def test_renderer_does_not_duck_music_without_a_voice_bus(tmp_path: Path):
     )
     graph = command[command.index("-filter_complex") + 1]
     assert "sidechaincompress=" not in graph
+
+
+
+def test_renderer_segments_variable_video_and_audio_speed_curves(tmp_path: Path):
+    document = make_document(tmp_path)
+    video_track = document.tracks[0]
+    audio_track = document.tracks[2]
+    video_clip = replace(
+        video_track.clips[0],
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(4.0, 2.0),
+        ),
+    )
+    music_clip = replace(
+        audio_track.clips[0],
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 0.75),
+            SpeedKeyframe(8.0, 1.5),
+        ),
+    )
+    document = replace(
+        document,
+        tracks=(
+            replace(video_track, clips=(video_clip, video_track.clips[1])),
+            document.tracks[1],
+            replace(audio_track, clips=(music_clip, audio_track.clips[1])),
+        ),
+    )
+
+    command = build_timeline_render_command(
+        document, tmp_path / "velocity-ramps.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "[0:v:0]split=12" in graph
+    assert "concat=n=12:v=1:a=0" in graph
+    assert "[3:a:0]asplit=12" in graph
+    assert "concat=n=12:v=0:a=1" in graph
+    assert "atempo=" in graph
+    assert "setpts=PTS-STARTPTS+0/TB" in graph

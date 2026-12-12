@@ -13,7 +13,8 @@ from PySide6.QtWidgets import QApplication
 from riluma_desktop import editor_window
 from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+    SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    TimelineTrack, TransformKeyframe,
 )
 
 
@@ -605,4 +606,161 @@ def test_timeline_canvas_emits_vertical_move_for_selected_group(qapp, monkeypatc
     assert moves[-1][1] == pytest.approx(0.0)
     assert moves[-1][2] == "video-clip"
     assert moves[-1][3] == "video-2"
+    canvas.close()
+
+
+
+def test_timeline_canvas_drag_moves_transform_keyframe_directly(qapp, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(
+        TimelineCanvas, "_request_asset_preview",
+        lambda *_args, **_kwargs: None,
+    )
+    asset = TimelineAsset("video", "/tmp/keyframe.mp4", "video", 12.0)
+    clip = TimelineClip(
+        "keyed-clip", "video", "video-1", 0.0, 0.0, 8.0,
+        keyframes=(
+            TransformKeyframe(1.0, position_x=10.0),
+            TransformKeyframe(3.0, position_x=50.0),
+        ),
+    )
+    document = TimelineDocument.empty("Keyframes directos")
+    document = replace(
+        document,
+        assets=(asset,),
+        tracks=(replace(document.tracks[0], clips=(clip,)), document.tracks[1]),
+    )
+
+    canvas = TimelineCanvas()
+    canvas.set_snap_enabled(False)
+    canvas.set_state(document, pixels_per_second=30.0)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+    moves = []
+    seeks = []
+    canvas.clip_keyframe_move_requested.connect(
+        lambda clip_id, old, new: moves.append((clip_id, old, new))
+    )
+    canvas.playhead_changed.connect(seeks.append)
+
+    rectangle = canvas._clip_rects[clip.clip_id][0]
+    point = QPoint(
+        int(canvas.LABEL_WIDTH + clip.timeline_start * canvas.pixels_per_second
+            + clip.keyframes[0].time_seconds * canvas.pixels_per_second),
+        int(rectangle.top() + 13),
+    )
+    destination = QPoint(point.x() + int(canvas.pixels_per_second), point.y())
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    QTest.mouseMove(canvas, destination, 20)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, destination)
+
+    assert moves == [("keyed-clip", 1.0, 2.0)]
+    assert seeks[-1] == pytest.approx(1.0)
+    canvas.close()
+
+
+def test_timeline_canvas_drag_moves_speed_curve_point_and_slip_roll_gestures(qapp, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(
+        TimelineCanvas, "_request_asset_preview",
+        lambda *_args, **_kwargs: None,
+    )
+    asset = TimelineAsset("video", "/tmp/speed.mp4", "video", 20.0)
+    speed_clip = TimelineClip(
+        "speed-clip", "video", "video-1", 0.0, 0.0, 8.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(4.0, 2.0),
+            SpeedKeyframe(8.0, 1.5),
+        ),
+    )
+    document = TimelineDocument.empty("Speed y trim")
+    document = replace(
+        document,
+        assets=(asset,),
+        tracks=(replace(document.tracks[0], clips=(speed_clip,)), document.tracks[1]),
+    )
+    canvas = TimelineCanvas()
+    canvas.set_snap_enabled(False)
+    canvas.set_state(document, pixels_per_second=30.0)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+
+    speed_moves = []
+    canvas.clip_speed_keyframe_move_requested.connect(
+        lambda clip_id, old, new, rate: speed_moves.append((clip_id, old, new, rate))
+    )
+    rectangle = canvas._clip_rects[speed_clip.clip_id][0]
+    original_handle = canvas._speed_keyframe_point(
+        speed_clip, rectangle, 4.0, 2.0,
+    )
+    speed_start = QPoint(int(original_handle.x()), int(original_handle.y()))
+    speed_end = QPoint(
+        speed_start.x() + int(canvas.pixels_per_second),
+        speed_start.y(),
+    )
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, speed_start)
+    QTest.mouseMove(canvas, speed_end, 20)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, speed_end)
+
+    assert speed_moves
+    assert speed_moves[-1][0] == "speed-clip"
+    assert speed_moves[-1][1] == pytest.approx(4.0)
+    assert speed_moves[-1][2] != pytest.approx(4.0)
+    assert speed_moves[-1][3] == pytest.approx(2.0, abs=0.05)
+
+    # Slip: Alt + drag in the body changes only the source offset.
+    plain_clip = TimelineClip(
+        "slip-clip", "video", "video-1", 12.0, 1.0, 5.0,
+    )
+    slip_document = replace(
+        document,
+        tracks=(replace(document.tracks[0], clips=(plain_clip,)), document.tracks[1]),
+    )
+    canvas.set_state(slip_document, pixels_per_second=30.0)
+    canvas.repaint()
+    slip_events = []
+    canvas.clip_slip_requested.connect(
+        lambda clip_id, delta: slip_events.append((clip_id, delta))
+    )
+    slip_rect = canvas._clip_rects[plain_clip.clip_id][0]
+    slip_start = QPoint(int(slip_rect.center().x()), int(slip_rect.center().y()))
+    slip_end = QPoint(slip_start.x() + int(canvas.pixels_per_second), slip_start.y())
+    QTest.mousePress(
+        canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, slip_start,
+    )
+    QTest.mouseMove(canvas, slip_end, 20)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, slip_end)
+    assert len(slip_events) == 1
+    assert slip_events[0][0] == "slip-clip"
+    assert slip_events[0][1] == pytest.approx(1.0)
+
+    # Roll: Alt + drag the shared edit point between two contiguous clips.
+    left = TimelineClip("roll-left", "video", "video-1", 0.0, 2.0, 6.0)
+    right = TimelineClip("roll-right", "video", "video-1", 4.0, 6.0, 10.0)
+    roll_document = replace(
+        document,
+        tracks=(replace(document.tracks[0], clips=(left, right)), document.tracks[1]),
+    )
+    canvas.set_state(roll_document, pixels_per_second=30.0)
+    canvas.repaint()
+    roll_events = []
+    canvas.clip_roll_requested.connect(
+        lambda left_id, right_id, delta: roll_events.append((left_id, right_id, delta))
+    )
+    left_rect = canvas._clip_rects[left.clip_id][0]
+    roll_start = QPoint(int(left_rect.right() - 3), int(left_rect.center().y()))
+    roll_end = QPoint(roll_start.x() + int(canvas.pixels_per_second), roll_start.y())
+    QTest.mousePress(
+        canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, roll_start,
+    )
+    QTest.mouseMove(canvas, roll_end, 20)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, roll_end)
+    assert roll_events
+    assert roll_events[-1][0:2] == ("roll-left", "roll-right")
+    assert roll_events[-1][2] == pytest.approx(1.0)
     canvas.close()

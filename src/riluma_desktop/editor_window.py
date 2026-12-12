@@ -42,7 +42,8 @@ from project_recovery import ProjectRecoveryService
 from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
+    SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    TimelineMarker, TimelineTrack, TransformKeyframe,
 )
 from .preview_worker import TimelinePreviewWorker
 from .audio_separation_worker import AudioSeparationWorker
@@ -144,6 +145,10 @@ class TimelineCanvas(QWidget):
     clips_move_requested = Signal(list, float)
     clips_move_between_tracks_requested = Signal(list, float, str, str)
     clip_trim_requested = Signal(str, float, float)
+    clip_keyframe_move_requested = Signal(str, float, float)
+    clip_speed_keyframe_move_requested = Signal(str, float, float, float)
+    clip_slip_requested = Signal(str, float)
+    clip_roll_requested = Signal(str, str, float)
     marker_selected = Signal(str)
     marker_rename_requested = Signal(str, str)
     marker_delete_requested = Signal(str)
@@ -167,6 +172,14 @@ class TimelineCanvas(QWidget):
         self._drag_origin = QPoint()
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = ""
+        self._drag_keyframe_time: float | None = None
+        self._drag_keyframe_target_time: float | None = None
+        self._drag_speed_keyframe_offset: float | None = None
+        self._drag_speed_keyframe_target_offset: float | None = None
+        self._drag_speed_keyframe_target_rate = 1.0
+        self._drag_speed_keyframe_original_rate = 1.0
+        self._roll_left_clip_id = ""
+        self._roll_right_clip_id = ""
         self._marquee_active = False
         self._marquee_origin = QPoint()
         self._marquee_current = QPoint()
@@ -192,6 +205,11 @@ class TimelineCanvas(QWidget):
             else Path.home() / ".cache" / "riluma"
         )
         self.setMouseTracking(True)
+        self.setToolTip(
+            "Arrastra los rombos para mover keyframes. "
+            "Alt + arrastrar el cuerpo: Slip. "
+            "Alt + arrastrar un borde compartido: Roll."
+        )
         self.setMinimumHeight(self.RULER_HEIGHT + 2 * self.TRACK_HEIGHT)
 
     @property
@@ -264,12 +282,59 @@ class TimelineCanvas(QWidget):
             return
 
         raw_delta = (point.x() - self._drag_origin.x()) / self._pixels_per_second
+        if self._drag_mode == "keyframe":
+            origin = self._drag_keyframe_time or 0.0
+            target = min(clip.duration, max(0.0, origin + raw_delta))
+            frame_rate = max(1.0, self._document.frame_rate)
+            self._drag_keyframe_target_time = round(target * frame_rate) / frame_rate
+            self._drag_delta_seconds = self._drag_keyframe_target_time - origin
+            self._snap_guide_seconds = None
+            self.update()
+            return
+        if self._drag_mode == "speed_keyframe":
+            origin = self._drag_speed_keyframe_offset or 0.0
+            origin_time = clip.timeline_time_at_source_offset(origin)
+            frame_rate = max(1.0, self._document.frame_rate)
+            target_time = min(
+                clip.duration, max(0.0, origin_time + raw_delta),
+            )
+            target_time = round(target_time * frame_rate) / frame_rate
+            target_time = min(clip.duration, target_time)
+            self._drag_speed_keyframe_target_offset = (
+                clip.source_offset_at_timeline_time(target_time)
+            )
+            graph_top, graph_bottom = self._speed_graph_bounds(
+                self._clip_rects.get(clip.clip_id, (QRectF(), clip))[0]
+            )
+            graph_height = max(1.0, graph_bottom - graph_top)
+            vertical_delta = point.y() - self._drag_origin.y()
+            rate_delta = -vertical_delta * 15.9 / graph_height
+            self._drag_speed_keyframe_target_rate = min(
+                16.0,
+                max(
+                    0.1,
+                    self._drag_speed_keyframe_original_rate + rate_delta,
+                ),
+            )
+            self._drag_delta_seconds = target_time - origin_time
+            self._snap_guide_seconds = None
+            self.update()
+            return
+        if self._drag_mode in {"slip", "roll"}:
+            frame_rate = max(1.0, self._document.frame_rate)
+            self._drag_delta_seconds = round(
+                raw_delta * frame_rate,
+            ) / frame_rate
+            self._snap_guide_seconds = None
+            self._drag_target_track_id = clip.track_id
+            self.update()
+            return
         if self._drag_mode == "move":
             raw_delta = max(-clip.timeline_start, raw_delta)
         elif self._drag_mode == "trim_left":
             minimum = max(
                 -clip.timeline_start,
-                -clip.source_start / clip.playback_rate,
+                -clip.source_start / clip.playback_rate_at_source_offset(0.0),
             )
             raw_delta = min(clip.duration - 0.05, max(minimum, raw_delta))
         elif self._drag_mode == "trim_right":
@@ -282,7 +347,7 @@ class TimelineCanvas(QWidget):
             if asset is not None and asset.duration_seconds is not None:
                 maximum = (
                     asset.duration_seconds - clip.source_end
-                ) / clip.playback_rate
+                ) / clip.speed_rate_at_elapsed(clip.duration)
             raw_delta = min(maximum, max(minimum, raw_delta))
 
         snapped_delta, guide = self._snap_delta(clip, raw_delta, self._drag_mode)
@@ -291,7 +356,7 @@ class TimelineCanvas(QWidget):
         elif self._drag_mode == "trim_left":
             minimum = max(
                 -clip.timeline_start,
-                -clip.source_start / clip.playback_rate,
+                -clip.source_start / clip.playback_rate_at_source_offset(0.0),
             )
             snapped_delta = min(clip.duration - 0.05, max(minimum, snapped_delta))
         elif self._drag_mode == "trim_right":
@@ -304,7 +369,7 @@ class TimelineCanvas(QWidget):
             if asset is not None and asset.duration_seconds is not None:
                 maximum = (
                     asset.duration_seconds - clip.source_end
-                ) / clip.playback_rate
+                ) / clip.speed_rate_at_elapsed(clip.duration)
             snapped_delta = min(maximum, max(minimum, snapped_delta))
 
         if guide is not None:
@@ -444,6 +509,86 @@ class TimelineCanvas(QWidget):
                 return clip, rectangle
         return None
 
+    def _speed_graph_bounds(self, rectangle: QRectF) -> tuple[float, float]:
+        return rectangle.top() + 26.0, rectangle.bottom() - 5.0
+
+    def _speed_keyframe_point(
+        self,
+        clip: TimelineClip,
+        rectangle: QRectF,
+        source_offset: float,
+        playback_rate: float,
+    ) -> QPointF:
+        graph_top, graph_bottom = self._speed_graph_bounds(rectangle)
+        local_time = clip.timeline_time_at_source_offset(source_offset)
+        x = (
+            self.LABEL_WIDTH
+            + (clip.timeline_start + local_time) * self._pixels_per_second
+        )
+        normalized = (playback_rate - 0.1) / 15.9
+        y = graph_bottom - min(1.0, max(0.0, normalized)) * (graph_bottom - graph_top)
+        return QPointF(x, y)
+
+    def _keyframe_at(
+        self, point: QPoint,
+    ) -> tuple[TimelineClip, TransformKeyframe] | None:
+        for rectangle, clip in reversed(tuple(self._clip_rects.values())):
+            for frame in clip.keyframes:
+                x = (
+                    self.LABEL_WIDTH
+                    + (clip.timeline_start + frame.time_seconds)
+                    * self._pixels_per_second
+                )
+                y = rectangle.top() + 13.0
+                if math.hypot(point.x() - x, point.y() - y) <= 8.0:
+                    return clip, frame
+        return None
+
+    def _speed_keyframe_at(
+        self, point: QPoint,
+    ) -> tuple[TimelineClip, SpeedKeyframe] | None:
+        for rectangle, clip in reversed(tuple(self._clip_rects.values())):
+            for frame in clip.speed_keyframes:
+                handle = self._speed_keyframe_point(
+                    clip, rectangle, frame.time_seconds, frame.playback_rate,
+                )
+                if math.hypot(
+                    point.x() - handle.x(), point.y() - handle.y(),
+                ) <= 8.0:
+                    return clip, frame
+        return None
+
+    def _adjacent_clip(
+        self, clip: TimelineClip, *, previous: bool,
+    ) -> TimelineClip | None:
+        track = next(
+            (item for item in self._document.tracks if item.track_id == clip.track_id),
+            None,
+        )
+        if track is None:
+            return None
+        ordered = sorted(
+            track.clips, key=lambda item: (item.timeline_start, item.clip_id),
+        )
+        index = next(
+            (i for i, item in enumerate(ordered) if item.clip_id == clip.clip_id),
+            -1,
+        )
+        target_index = index - 1 if previous else index + 1
+        if not 0 <= target_index < len(ordered):
+            return None
+        adjacent = ordered[target_index]
+        if previous:
+            contiguous = math.isclose(
+                adjacent.timeline_end, clip.timeline_start, abs_tol=1e-4,
+            )
+        else:
+            contiguous = math.isclose(
+                clip.timeline_end, adjacent.timeline_start, abs_tol=1e-4,
+            )
+        return adjacent if contiguous else None
+
+
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -572,7 +717,17 @@ class TimelineCanvas(QWidget):
                     painter.setPen(QPen(QColor("#9a5a00"), 1))
                     painter.setBrush(QColor("#ffcb58"))
                     for keyframe in clip.keyframes:
-                        marker_x = left + keyframe.time_seconds * self._pixels_per_second
+                        key_time = keyframe.time_seconds
+                        if (
+                            self._drag_mode == "keyframe"
+                            and self._drag_clip is not None
+                            and self._drag_clip.clip_id == clip.clip_id
+                            and self._drag_keyframe_time is not None
+                            and abs(keyframe.time_seconds - self._drag_keyframe_time) <= 1e-6
+                            and self._drag_keyframe_target_time is not None
+                        ):
+                            key_time = self._drag_keyframe_target_time
+                        marker_x = left + key_time * self._pixels_per_second
                         marker_y = rectangle.top() + 13
                         painter.drawPolygon(QPolygonF([
                             QPointF(marker_x, marker_y - 5),
@@ -580,6 +735,43 @@ class TimelineCanvas(QWidget):
                             QPointF(marker_x, marker_y + 5),
                             QPointF(marker_x - 5, marker_y),
                         ]))
+
+                if clip.speed_keyframes:
+                    graph_points: list[QPointF] = []
+                    first_rate = clip.speed_rate_at_elapsed(0.0)
+                    graph_points.append(self._speed_keyframe_point(
+                        clip, rectangle, 0.0, first_rate,
+                    ))
+                    for speed_frame in clip.speed_keyframes:
+                        source_offset = speed_frame.time_seconds
+                        rate = speed_frame.playback_rate
+                        if (
+                            self._drag_mode == "speed_keyframe"
+                            and self._drag_clip is not None
+                            and self._drag_clip.clip_id == clip.clip_id
+                            and self._drag_speed_keyframe_offset is not None
+                            and abs(
+                                speed_frame.time_seconds
+                                - self._drag_speed_keyframe_offset
+                            ) <= 1e-6
+                            and self._drag_speed_keyframe_target_offset is not None
+                        ):
+                            source_offset = self._drag_speed_keyframe_target_offset
+                            rate = self._drag_speed_keyframe_target_rate
+                        graph_points.append(self._speed_keyframe_point(
+                            clip, rectangle, source_offset, rate,
+                        ))
+                    graph_points.append(self._speed_keyframe_point(
+                        clip, rectangle,
+                        clip.source_end - clip.source_start,
+                        clip.speed_rate_at_elapsed(clip.duration),
+                    ))
+                    painter.setPen(QPen(QColor("#f59e0b"), 1.5))
+                    painter.setBrush(QColor("#fbbf24"))
+                    if len(graph_points) >= 2:
+                        painter.drawPolyline(QPolygonF(graph_points))
+                    for point in graph_points[1:-1]:
+                        painter.drawEllipse(point, 3.5, 3.5)
 
         tracks_by_id = {track.track_id: (row, track) for row, track in enumerate(tracks)}
         clips_by_id = {clip.clip_id: clip for track in tracks for clip in track.clips}
@@ -692,6 +884,27 @@ class TimelineCanvas(QWidget):
             painter.setPen(QPen(QColor("#a5b4fc"), 1, Qt.PenStyle.DashLine))
             painter.drawRect(marquee)
 
+        if self._drag_clip is not None and self._drag_mode in {"slip", "roll"}:
+            original = self._clip_rects.get(self._drag_clip.clip_id)
+            if original is not None:
+                rectangle, _clip = original
+                painter.setBrush(QColor(245, 158, 11, 28))
+                painter.setPen(QPen(QColor("#f59e0b"), 2, Qt.PenStyle.DashLine))
+                painter.drawRoundedRect(rectangle.adjusted(1, 1, -1, -1), 6, 6)
+                if self._drag_mode == "roll":
+                    boundary_x = (
+                        self.LABEL_WIDTH
+                        + (
+                            self._drag_clip.timeline_end + self._drag_delta_seconds
+                            if self._roll_left_clip_id == self._drag_clip.clip_id
+                            else self._drag_clip.timeline_start + self._drag_delta_seconds
+                        ) * self._pixels_per_second
+                    )
+                    painter.drawLine(
+                        int(boundary_x), int(rectangle.top()),
+                        int(boundary_x), int(rectangle.bottom()),
+                    )
+
         if self._snap_guide_seconds is not None:
             guide_x = (
                 self.LABEL_WIDTH
@@ -764,6 +977,51 @@ class TimelineCanvas(QWidget):
                     self.playhead_changed.emit(
                         outgoing.timeline_end - transition.duration_seconds / 2.0
                     )
+            event.accept()
+            return
+        speed_keyframe_hit = self._speed_keyframe_at(point)
+        if speed_keyframe_hit is not None:
+            clip, speed_frame = speed_keyframe_hit
+            self._selected_clip_ids = {clip.clip_id}
+            self._selected_clip_id = clip.clip_id
+            self.clip_selected.emit(clip.clip_id)
+            self.clip_selection_changed.emit([clip.clip_id])
+            self.playhead_changed.emit(
+                clip.timeline_start
+                + clip.timeline_time_at_source_offset(speed_frame.time_seconds)
+            )
+            self._drag_clip = clip
+            self._drag_origin = point
+            self._drag_mode = "speed_keyframe"
+            self._drag_speed_keyframe_offset = speed_frame.time_seconds
+            self._drag_speed_keyframe_target_offset = speed_frame.time_seconds
+            self._drag_speed_keyframe_target_rate = speed_frame.playback_rate
+            self._drag_speed_keyframe_original_rate = speed_frame.playback_rate
+            self._drag_delta_seconds = 0.0
+            self._snap_guide_seconds = None
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.update()
+            event.accept()
+            return
+        keyframe_hit = self._keyframe_at(point)
+        if keyframe_hit is not None:
+            clip, keyframe = keyframe_hit
+            self._selected_clip_ids = {clip.clip_id}
+            self._selected_clip_id = clip.clip_id
+            self.clip_selected.emit(clip.clip_id)
+            self.clip_selection_changed.emit([clip.clip_id])
+            self.playhead_changed.emit(
+                clip.timeline_start + keyframe.time_seconds
+            )
+            self._drag_clip = clip
+            self._drag_origin = point
+            self._drag_mode = "keyframe"
+            self._drag_keyframe_time = keyframe.time_seconds
+            self._drag_keyframe_target_time = keyframe.time_seconds
+            self._drag_delta_seconds = 0.0
+            self._snap_guide_seconds = None
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.update()
             event.accept()
             return
         found = self._clip_at(point)
@@ -874,11 +1132,38 @@ class TimelineCanvas(QWidget):
         self._drag_origin = point
         edge_size = min(9.0, rectangle.width() / 4.0)
         offset = point.x() - rectangle.left()
-        self._drag_mode = (
-            "trim_left" if offset <= edge_size
-            else "trim_right" if rectangle.right() - point.x() <= edge_size
-            else "move"
-        )
+        left_edge = offset <= edge_size
+        right_edge = rectangle.right() - point.x() <= edge_size
+        if modifiers & Qt.KeyboardModifier.AltModifier:
+            adjacent = (
+                self._adjacent_clip(clip, previous=True) if left_edge
+                else self._adjacent_clip(clip, previous=False) if right_edge
+                else None
+            )
+            if adjacent is not None:
+                if left_edge:
+                    self._roll_left_clip_id = adjacent.clip_id
+                    self._roll_right_clip_id = clip.clip_id
+                else:
+                    self._roll_left_clip_id = clip.clip_id
+                    self._roll_right_clip_id = adjacent.clip_id
+                self._drag_mode = "roll"
+            else:
+                self._roll_left_clip_id = ""
+                self._roll_right_clip_id = ""
+                self._drag_mode = (
+                    "trim_left" if left_edge
+                    else "trim_right" if right_edge
+                    else "slip"
+                )
+        else:
+            self._roll_left_clip_id = ""
+            self._roll_right_clip_id = ""
+            self._drag_mode = (
+                "trim_left" if left_edge
+                else "trim_right" if right_edge
+                else "move"
+            )
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = clip.track_id
         self._snap_guide_seconds = None
@@ -945,6 +1230,14 @@ class TimelineCanvas(QWidget):
         delta = self._drag_delta_seconds
         target_track = self._track_at(int(event.position().y()))
         mode = self._drag_mode
+        keyframe_old = self._drag_keyframe_time
+        keyframe_new = self._drag_keyframe_target_time
+        speed_keyframe_old = self._drag_speed_keyframe_offset
+        speed_keyframe_new = self._drag_speed_keyframe_target_offset
+        speed_keyframe_rate = self._drag_speed_keyframe_target_rate
+        speed_keyframe_original_rate = self._drag_speed_keyframe_original_rate
+        roll_left = self._roll_left_clip_id
+        roll_right = self._roll_right_clip_id
         preview_track_id = self._drag_target_track_id
         released_target_track_id = (
             target_track.track_id if target_track
@@ -955,6 +1248,70 @@ class TimelineCanvas(QWidget):
         self._snap_guide_seconds = None
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = ""
+        self._drag_keyframe_time = None
+        self._drag_keyframe_target_time = None
+        self._drag_speed_keyframe_offset = None
+        self._drag_speed_keyframe_target_offset = None
+        self._roll_left_clip_id = ""
+        self._roll_right_clip_id = ""
+        if mode == "keyframe":
+            if (
+                keyframe_old is not None and keyframe_new is not None
+                and abs(keyframe_new - keyframe_old) > 1e-6
+            ):
+                self.clip_keyframe_move_requested.emit(
+                    clip.clip_id, keyframe_old, keyframe_new,
+                )
+            self.update()
+            event.accept()
+            return
+        if mode == "speed_keyframe":
+            if (
+                speed_keyframe_old is not None
+                and speed_keyframe_new is not None
+                and (
+                    abs(speed_keyframe_new - speed_keyframe_old) > 1e-6
+                    or abs(
+                        speed_keyframe_rate - speed_keyframe_original_rate
+                    ) > 1e-4
+                )
+            ):
+                self.clip_speed_keyframe_move_requested.emit(
+                    clip.clip_id,
+                    speed_keyframe_old,
+                    speed_keyframe_new,
+                    speed_keyframe_rate,
+                )
+            self.update()
+            event.accept()
+            return
+        if mode == "slip":
+            reference_time = clip.duration / 2.0
+            target_time = reference_time + delta
+            reference_source = clip.source_offset_at_timeline_time(reference_time)
+            if target_time < 0.0:
+                target_source = target_time * clip.playback_rate_at_source_offset(0.0)
+            elif target_time > clip.duration:
+                source_duration = clip.source_end - clip.source_start
+                target_source = (
+                    source_duration
+                    + (target_time - clip.duration)
+                    * clip.playback_rate_at_source_offset(source_duration)
+                )
+            else:
+                target_source = clip.source_offset_at_timeline_time(target_time)
+            delta_source = target_source - reference_source
+            if abs(delta_source) > 1e-6:
+                self.clip_slip_requested.emit(clip.clip_id, delta_source)
+            self.update()
+            event.accept()
+            return
+        if mode == "roll":
+            if abs(delta) > 1e-6 and roll_left and roll_right:
+                self.clip_roll_requested.emit(roll_left, roll_right, delta)
+            self.update()
+            event.accept()
+            return
         if (
             abs(delta) < 0.025
             and mode == "move"
@@ -981,10 +1338,20 @@ class TimelineCanvas(QWidget):
                     clip.clip_id, start, released_target_track_id,
                 )
         elif mode == "trim_left":
-            source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
+            source_start = (
+                clip.source_position_at_elapsed(delta)
+                if delta >= 0.0
+                else clip.source_start + delta * clip.playback_rate
+            )
+            source_start = max(0.0, min(clip.source_end - 0.05, source_start))
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
         elif mode == "trim_right":
-            source_end = max(clip.source_start + 0.05, clip.source_end + delta * clip.playback_rate)
+            source_end = (
+                clip.source_position_at_elapsed(clip.duration + delta)
+                if delta <= 0.0
+                else clip.source_end + delta * clip.speed_rate_at_elapsed(clip.duration)
+            )
+            source_end = max(clip.source_start + 0.05, source_end)
             self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
         self.update()
         event.accept()
@@ -1776,6 +2143,49 @@ class RilumaEditorWindow(QMainWindow):
         self.transform_clip_label.setWordWrap(True)
         layout.addWidget(self.transform_clip_label)
 
+        speed_heading = QLabel("Velocidad")
+        speed_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
+        layout.addWidget(speed_heading)
+        speed_form = QFormLayout()
+        speed_form.setContentsMargins(0, 0, 0, 0)
+        speed_form.setHorizontalSpacing(8)
+        speed_form.setVerticalSpacing(6)
+        self.speed_rate_spin = self._make_transform_spin(
+            0.1, 16.0, 1.0, 0.1, "x",
+        )
+        self.speed_interpolation_combo = QComboBox()
+        self.speed_interpolation_combo.addItem("Lineal", "linear")
+        self.speed_interpolation_combo.addItem("Acelerar", "ease_in")
+        self.speed_interpolation_combo.addItem("Desacelerar", "ease_out")
+        self.speed_interpolation_combo.addItem("Suave", "ease_in_out")
+        self.speed_interpolation_combo.currentIndexChanged.connect(
+            self._set_current_speed_keyframe_interpolation
+        )
+        speed_form.addRow("Velocidad del punto", self.speed_rate_spin)
+        speed_form.addRow("Curva al siguiente", self.speed_interpolation_combo)
+        layout.addLayout(speed_form)
+        speed_actions = QHBoxLayout()
+        self.apply_global_speed_button = QPushButton("Aplicar global")
+        self.apply_global_speed_button.clicked.connect(
+            self._apply_global_clip_speed
+        )
+        speed_actions.addWidget(self.apply_global_speed_button)
+        self.add_speed_keyframe_button = QPushButton("◇ Añadir punto")
+        self.add_speed_keyframe_button.setObjectName("accentButton")
+        self.add_speed_keyframe_button.clicked.connect(
+            self._add_current_speed_keyframe
+        )
+        self.remove_speed_keyframe_button = QPushButton("Quitar")
+        self.remove_speed_keyframe_button.clicked.connect(
+            self._remove_current_speed_keyframe
+        )
+        speed_actions.addWidget(self.add_speed_keyframe_button, 1)
+        speed_actions.addWidget(self.remove_speed_keyframe_button)
+        layout.addLayout(speed_actions)
+        self.speed_keyframe_count_label = QLabel("Velocidad constante")
+        self.speed_keyframe_count_label.setObjectName("muted")
+        layout.addWidget(self.speed_keyframe_count_label)
+
         self.inspector_tabs = QTabWidget()
         self.inspector_tabs.setDocumentMode(True)
         video_page = QWidget()
@@ -2496,6 +2906,14 @@ class RilumaEditorWindow(QMainWindow):
             self._move_clips_between_tracks
         )
         self.timeline.clip_trim_requested.connect(self._trim_clip)
+        self.timeline.clip_keyframe_move_requested.connect(
+            self._move_clip_keyframe
+        )
+        self.timeline.clip_speed_keyframe_move_requested.connect(
+            self._move_clip_speed_keyframe
+        )
+        self.timeline.clip_slip_requested.connect(self._slip_clip)
+        self.timeline.clip_roll_requested.connect(self._roll_edit)
         self.timeline.marker_selected.connect(self._select_timeline_marker)
         self.timeline.marker_rename_requested.connect(self._rename_timeline_marker)
         self.timeline.marker_delete_requested.connect(self._delete_timeline_marker)
@@ -3263,6 +3681,63 @@ class RilumaEditorWindow(QMainWindow):
             else "Selecciona un clip visual o de texto"
         )
         self._refresh_audio_inspector(track, clip, asset)
+        transition_clip_ids = {
+            clip_id
+            for transition in self._editor.document.transitions
+            for clip_id in (transition.from_clip_id, transition.to_clip_id)
+        }
+        speed_editable = bool(
+            clip is not None
+            and track is not None
+            and asset is not None
+            and asset.media_type in ("video", "audio")
+            and not track.locked
+            and clip.clip_id not in transition_clip_ids
+        )
+        speed_frame = None
+        if speed_editable:
+            local_speed_time = self._clip_local_time(clip)
+            source_offset = clip.source_offset_at_timeline_time(local_speed_time)
+            current_speed = clip.playback_rate_at_source_offset(source_offset)
+            speed_tolerance = (
+                0.5 / self._editor.document.frame_rate
+            ) * current_speed
+            speed_frame = next(
+                (
+                    frame for frame in clip.speed_keyframes
+                    if abs(frame.time_seconds - source_offset) <= speed_tolerance + 1e-6
+                ),
+                None,
+            )
+            self.speed_rate_spin.blockSignals(True)
+            self.speed_rate_spin.setValue(
+                speed_frame.playback_rate if speed_frame else current_speed
+            )
+            self.speed_rate_spin.blockSignals(False)
+            self.speed_interpolation_combo.blockSignals(True)
+            interpolation_index = self.speed_interpolation_combo.findData(
+                speed_frame.interpolation if speed_frame else "linear"
+            )
+            self.speed_interpolation_combo.setCurrentIndex(max(0, interpolation_index))
+            self.speed_interpolation_combo.blockSignals(False)
+            self.apply_global_speed_button.setEnabled(True)
+            self.add_speed_keyframe_button.setEnabled(True)
+            self.add_speed_keyframe_button.setText(
+                "◇ Actualizar punto" if speed_frame else "◇ Añadir punto"
+            )
+            self.remove_speed_keyframe_button.setEnabled(speed_frame is not None)
+            self.speed_interpolation_combo.setEnabled(speed_frame is not None)
+            self.speed_rate_spin.setEnabled(True)
+            self.speed_keyframe_count_label.setText(
+                f"{len(clip.speed_keyframes)} puntos · {current_speed:.2f}x"
+            )
+        else:
+            self.speed_rate_spin.setEnabled(False)
+            self.speed_interpolation_combo.setEnabled(False)
+            self.apply_global_speed_button.setEnabled(False)
+            self.add_speed_keyframe_button.setEnabled(False)
+            self.remove_speed_keyframe_button.setEnabled(False)
+            self.speed_keyframe_count_label.setText("Selecciona vídeo o audio")
         if clip is not None:
             local_time = self._clip_local_time(clip)
             self.keyframe_count_label.setText(
@@ -3672,6 +4147,7 @@ class RilumaEditorWindow(QMainWindow):
                 source_start,
                 source_end,
                 playback_rate=source_clip.playback_rate,
+                speed_keyframes=source_clip.speed_keyframes,
                 label=f"Voz aislada · {source_clip.label or path.stem}",
             )
         except (OSError, TypeError, ValueError, TimelineEditError) as exc:
@@ -3772,6 +4248,166 @@ class RilumaEditorWindow(QMainWindow):
         self.statusBar().showMessage(
             "Curva de interpolación actualizada.", 3500,
         )
+
+    def _apply_global_clip_speed(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        try:
+            self._editor.set_clip_speed(
+                clip.clip_id,
+                self.speed_rate_spin.value(),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo cambiar la velocidad: {exc}", 4500,
+            )
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            "Velocidad constante aplicada; se han quitado los puntos de curva.",
+            3500,
+        )
+
+    def _add_current_speed_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        source_offset = clip.source_offset_at_timeline_time(
+            self._clip_local_time(clip),
+        )
+        try:
+            self._editor.set_clip_speed_keyframe(
+                clip.clip_id,
+                source_offset,
+                self.speed_rate_spin.value(),
+                str(self.speed_interpolation_combo.currentData() or "linear"),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo actualizar la curva de velocidad: {exc}", 4500,
+            )
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Punto de velocidad actualizado.", 3000)
+
+    def _remove_current_speed_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        source_offset = clip.source_offset_at_timeline_time(
+            self._clip_local_time(clip),
+        )
+        tolerance = (
+            0.5 / self._editor.document.frame_rate
+        ) * clip.speed_rate_at_elapsed(self._clip_local_time(clip))
+        try:
+            self._editor.remove_clip_speed_keyframe(
+                clip.clip_id,
+                source_offset,
+                tolerance_seconds=tolerance,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Punto de velocidad eliminado.", 3000)
+
+    def _set_current_speed_keyframe_interpolation(self, _index: int) -> None:
+        clip = self._selected_clip()
+        if clip is None or not clip.speed_keyframes:
+            return
+        local_time = self._clip_local_time(clip)
+        source_offset = clip.source_offset_at_timeline_time(local_time)
+        tolerance = (
+            0.5 / self._editor.document.frame_rate
+        ) * clip.speed_rate_at_elapsed(local_time)
+        try:
+            self._editor.set_clip_speed_keyframe_interpolation(
+                clip.clip_id,
+                source_offset,
+                str(self.speed_interpolation_combo.currentData() or "linear"),
+                tolerance_seconds=tolerance,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            self._refresh_transform_inspector()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _move_clip_keyframe(
+        self, clip_id: str, old_time: float, new_time: float,
+    ) -> None:
+        try:
+            self._editor.move_clip_keyframe(
+                clip_id,
+                old_time,
+                new_time,
+                tolerance_seconds=0.5 / self._editor.document.frame_rate,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _move_clip_speed_keyframe(
+        self,
+        clip_id: str,
+        old_offset: float,
+        new_offset: float,
+        playback_rate: float,
+    ) -> None:
+        clip = self._find_clip(clip_id)[1]
+        tolerance = (
+            0.5 / self._editor.document.frame_rate
+        ) * (
+            clip.playback_rate_at_source_offset(old_offset)
+            if clip is not None else 1.0
+        )
+        try:
+            self._editor.move_clip_speed_keyframe(
+                clip_id,
+                old_offset,
+                new_offset,
+                playback_rate,
+                tolerance_seconds=tolerance,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _slip_clip(self, clip_id: str, delta_source_seconds: float) -> None:
+        try:
+            self._editor.slip_clip(clip_id, delta_source_seconds)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo aplicar Slip: {exc}", 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Slip aplicado: contenido movido sin desplazar el clip.", 3000)
+
+    def _roll_edit(
+        self, left_clip_id: str, right_clip_id: str, delta_seconds: float,
+    ) -> None:
+        try:
+            self._editor.roll_edit(left_clip_id, right_clip_id, delta_seconds)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo aplicar Roll: {exc}", 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Roll aplicado: corte compartido desplazado.", 3000)
 
     def _add_current_keyframe(self) -> None:
         clip = self._selected_clip()
@@ -4397,7 +5033,9 @@ class RilumaEditorWindow(QMainWindow):
                     self._show_asset_preview(asset)
                 if self.player is not None:
                     self._playing_clip_id = clip.clip_id
-                    source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
+                    local_time = self._playhead_seconds - clip.timeline_start
+                    source_time = clip.source_position_at_elapsed(local_time)
+                    self.player.setPlaybackRate(clip.speed_rate_at_elapsed(local_time))
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
 
@@ -4654,10 +5292,12 @@ class RilumaEditorWindow(QMainWindow):
         if source_time >= clip.source_end - 0.025:
             self._advance_playback(clip)
             return
-        self._playhead_seconds = max(
-            0.0,
-            clip.timeline_start + (source_time - clip.source_start) / clip.playback_rate,
+        local_time = clip.timeline_time_at_source_offset(
+            source_time - clip.source_start
         )
+        self._playhead_seconds = max(0.0, clip.timeline_start + local_time)
+        if self.player is not None:
+            self.player.setPlaybackRate(clip.speed_rate_at_elapsed(local_time))
         self.timeline.set_state(
             self._editor.document, clip.clip_id, self._playhead_seconds,
             float(self.zoom_slider.value()),

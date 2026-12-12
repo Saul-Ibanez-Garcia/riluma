@@ -24,6 +24,7 @@ from .ports import TimelineRenderRuntimePort
 from .timeline_renderer import TimelineRenderError, render_timeline_document
 from riluma_backend.domain.timeline_models import (
     AudioKeyframe,
+    SpeedKeyframe,
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
@@ -168,8 +169,42 @@ def build_preview_segment_document(
 
             clip_offset_start = overlap_start - clip.timeline_start
             clip_offset_end = overlap_end - clip.timeline_start
-            source_start = clip.source_start + clip_offset_start * clip.playback_rate
-            source_end = clip.source_start + clip_offset_end * clip.playback_rate
+            source_offset_start = clip.source_offset_at_timeline_time(clip_offset_start)
+            source_offset_end = clip.source_offset_at_timeline_time(clip_offset_end)
+            source_start = clip.source_start + source_offset_start
+            source_end = clip.source_start + source_offset_end
+            segment_speed_rate = clip.playback_rate_at_source_offset(source_offset_start)
+            speed_interpolation = next(
+                (
+                    frame.interpolation for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds <= source_offset_start + 1e-6
+                ),
+                "linear",
+            )
+            end_speed_interpolation = next(
+                (
+                    frame.interpolation for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds <= source_offset_end + 1e-6
+                ),
+                "linear",
+            )
+            segment_speed_keyframes = (
+                SpeedKeyframe(0.0, segment_speed_rate, speed_interpolation),
+                *(
+                    replace(
+                        frame,
+                        time_seconds=frame.time_seconds - source_offset_start,
+                    )
+                    for frame in clip.speed_keyframes
+                    if source_offset_start + 1e-6 < frame.time_seconds
+                    < source_offset_end - 1e-6
+                ),
+                SpeedKeyframe(
+                    source_offset_end - source_offset_start,
+                    clip.playback_rate_at_source_offset(source_offset_end),
+                    end_speed_interpolation,
+                ),
+            ) if clip.speed_keyframes else ()
             segment_keyframes = clip.keyframes
             if clip.keyframes:
                 start_transform = replace(
@@ -224,6 +259,8 @@ def build_preview_segment_document(
                 timeline_start=overlap_start - start,
                 source_start=source_start,
                 source_end=source_end,
+                playback_rate=segment_speed_rate,
+                speed_keyframes=segment_speed_keyframes,
                 keyframes=segment_keyframes,
                 volume=audio_volume,
                 audio_keyframes=audio_keyframes,

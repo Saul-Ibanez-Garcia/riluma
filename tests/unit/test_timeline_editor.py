@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 
 import pytest
 
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    AudioKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
-    TimelineMarker, TimelineTrack,
+    AudioKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip,
+    TimelineDocument, TimelineMarker, TimelineTrack, TransformKeyframe,
 )
 
 
@@ -1009,3 +1010,245 @@ def test_move_group_between_tracks_rejects_incompatible_or_locked_destinations_a
         )
     assert locked_editor.document == locked_document
     assert not locked_editor.can_undo
+
+
+
+def test_speed_curve_points_retime_clip_and_support_update_remove_and_undo():
+    editor = make_editor()
+    clip = add_clip(editor)
+    editor.set_clip_keyframe(
+        clip.clip_id, 2.0, position_x=20.0,
+    )
+    editor.set_clip_audio_keyframe(clip.clip_id, 3.0, volume=0.5)
+
+    editor.set_clip_speed_keyframe(clip.clip_id, 0.0, 1.0)
+    before_ramp = editor._find_clip(clip.clip_id)[1]
+    transform_source_offset = before_ramp.source_offset_at_timeline_time(
+        before_ramp.keyframes[0].time_seconds,
+    )
+    audio_source_offset = before_ramp.source_offset_at_timeline_time(
+        before_ramp.audio_keyframes[0].time_seconds,
+    )
+    updated = editor.set_clip_speed_keyframe(
+        clip.clip_id, 8.0, 2.0, "ease_in_out",
+    )
+
+    assert updated.duration == pytest.approx(8.0 * math.log(2.0), rel=1e-6)
+    assert len(updated.speed_keyframes) == 2
+    assert updated.keyframes[0].time_seconds == pytest.approx(
+        updated.timeline_time_at_source_offset(transform_source_offset),
+    )
+    assert updated.audio_keyframes[0].time_seconds == pytest.approx(
+        updated.timeline_time_at_source_offset(audio_source_offset),
+    )
+    assert updated.speed_rate_at_elapsed(updated.duration / 2.0) == pytest.approx(
+        math.sqrt(2.0), abs=0.05,
+    )
+
+    moved = editor.move_clip_speed_keyframe(
+        clip.clip_id, 8.0, 7.0, 2.0,
+        tolerance_seconds=0.01,
+    )
+    assert moved.speed_keyframes[-1].time_seconds == pytest.approx(7.0)
+    interpolated = editor.set_clip_speed_keyframe_interpolation(
+        clip.clip_id, 0.0, "ease_out", tolerance_seconds=0.01,
+    )
+    assert interpolated.speed_keyframes[0].interpolation == "ease_out"
+
+    removed = editor.remove_clip_speed_keyframe(
+        clip.clip_id, 7.0, tolerance_seconds=0.01,
+    )
+    assert len(removed.speed_keyframes) == 1
+    assert editor.undo()
+    assert len(editor._find_clip(clip.clip_id)[1].speed_keyframes) == 2
+
+
+def test_global_speed_removes_curve_and_preserves_keyframe_timing_scale():
+    editor = make_editor()
+    clip = add_clip(editor)
+    editor.set_clip_speed_keyframe(clip.clip_id, 0.0, 1.0)
+    editor.set_clip_speed_keyframe(clip.clip_id, 8.0, 2.0)
+    editor.set_clip_keyframe(clip.clip_id, 1.0, position_x=10.0)
+    before_constant = editor._find_clip(clip.clip_id)[1]
+    keyframe_source_offset = before_constant.source_offset_at_timeline_time(
+        before_constant.keyframes[0].time_seconds,
+    )
+
+    updated = editor.set_clip_speed(clip.clip_id, 2.0)
+
+    assert updated.speed_keyframes == ()
+    assert updated.duration == pytest.approx(4.0)
+    assert updated.keyframes[0].time_seconds == pytest.approx(
+        keyframe_source_offset / 2.0,
+    )
+    assert editor.undo()
+    assert len(editor._find_clip(clip.clip_id)[1].speed_keyframes) == 2
+
+
+def test_speed_curve_is_preserved_when_splitting_and_trimming_clip():
+    editor = make_editor()
+    clip = add_clip(editor)
+    editor.set_clip_speed_keyframe(clip.clip_id, 0.0, 1.0)
+    editor.set_clip_speed_keyframe(clip.clip_id, 8.0, 2.0)
+    original = editor._find_clip(clip.clip_id)[1]
+    split_time = original.timeline_time_at_source_offset(4.0) + original.timeline_start
+
+    right = editor.split_clip(clip.clip_id, split_time, right_clip_id="speed-right")
+    left = editor._find_clip(clip.clip_id)[1]
+    assert left.source_end == pytest.approx(6.0)
+    assert right.source_start == pytest.approx(6.0)
+    assert left.timeline_end == pytest.approx(right.timeline_start)
+    assert left.duration + right.duration == pytest.approx(original.duration, abs=1e-5)
+    assert left.speed_keyframes
+    assert right.speed_keyframes[0].time_seconds == pytest.approx(0.0)
+
+    trimmed = editor.trim_clip(
+        right.clip_id,
+        right.source_start + 1.0,
+        right.source_end,
+    )
+    assert trimmed.speed_keyframes[0].time_seconds == pytest.approx(0.0)
+    assert trimmed.source_start == pytest.approx(7.0)
+    assert all(
+        point.time_seconds <= trimmed.source_end - trimmed.source_start + 1e-6
+        for point in trimmed.speed_keyframes
+    )
+
+
+def test_move_transform_keyframe_is_reversible_and_rejects_collisions():
+    editor = make_editor()
+    clip = add_clip(editor)
+    editor.set_clip_keyframe(clip.clip_id, 1.0, position_x=10.0)
+    editor.set_clip_keyframe(clip.clip_id, 3.0, position_x=30.0)
+
+    moved = editor.move_clip_keyframe(
+        clip.clip_id, 1.0, 2.0, tolerance_seconds=0.01,
+    )
+    assert [frame.time_seconds for frame in moved.keyframes] == [2.0, 3.0]
+    assert moved.keyframes[0].position_x == pytest.approx(10.0)
+    with pytest.raises(TimelineEditError, match="Ya existe"):
+        editor.move_clip_keyframe(
+            clip.clip_id, 2.0, 3.0, tolerance_seconds=0.01,
+        )
+    assert editor.undo()
+    assert [frame.time_seconds for frame in editor._find_clip(clip.clip_id)[1].keyframes] == [1.0, 3.0]
+
+
+def test_slip_preserves_timeline_duration_and_roll_moves_contiguous_cut():
+    editor = make_editor()
+    first = editor.insert_clip(
+        "video-1", "asset-1", 5.0, 0.0, 4.0, clip_id="left",
+    )
+    second = editor.insert_clip(
+        "video-1", "asset-1", 9.0, 4.0, 8.0, clip_id="right",
+    )
+    slipped = editor.slip_clip(first.clip_id, 1.0)
+    assert slipped.timeline_start == pytest.approx(5.0)
+    assert slipped.duration == pytest.approx(first.duration)
+    assert slipped.source_start == pytest.approx(1.0)
+    assert slipped.source_end == pytest.approx(5.0)
+
+    # Rebuild a contiguous pair with source headroom for both sides.
+    editor = make_editor()
+    editor.insert_clip(
+        "video-1", "asset-1", 5.0, 2.0, 6.0, clip_id="roll-left",
+    )
+    editor.insert_clip(
+        "video-1", "asset-1", 9.0, 6.0, 10.0, clip_id="roll-right",
+    )
+    left_before = editor._find_clip("roll-left")[1]
+    right_before = editor._find_clip("roll-right")[1]
+    left_after, right_after = editor.roll_edit("roll-left", "roll-right", 1.0)
+
+    assert left_after.timeline_start == pytest.approx(left_before.timeline_start)
+    assert left_after.timeline_end == pytest.approx(right_after.timeline_start)
+    assert right_after.timeline_end == pytest.approx(right_before.timeline_end)
+    assert left_after.source_end == pytest.approx(7.0)
+    assert right_after.source_start == pytest.approx(7.0)
+    assert editor.undo()
+    assert editor._find_clip("roll-left")[1] == left_before
+    assert editor._find_clip("roll-right")[1] == right_before
+
+
+def test_slip_and_roll_respect_source_limits_and_transitions_atomically():
+    editor = make_editor()
+    add_clip(editor)
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="antes del inicio"):
+        editor.slip_clip("clip-1", -3.0)
+    assert editor.document == before
+
+    editor.insert_clip("video-1", "asset-1", 13.0, 10.0, 15.0, clip_id="next")
+    editor.add_transition("clip-1", "next", 1.0)
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="transiciones asociadas"):
+        editor.slip_clip("clip-1", 0.5)
+    with pytest.raises(TimelineEditError, match="transiciones asociadas"):
+        editor.roll_edit("clip-1", "next", 0.25)
+    assert editor.document == before
+
+
+
+def test_roll_uses_integrated_speed_curves_to_preserve_the_shared_edit_duration():
+    editor = make_editor()
+    left = TimelineClip(
+        "variable-left", "asset-1", "video-1", 5.0, 0.0, 4.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(4.0, 2.0),
+        ),
+    )
+    right_start = left.timeline_end
+    right = TimelineClip(
+        "variable-right", "asset-1", "video-1", right_start, 4.0, 8.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.5),
+            SpeedKeyframe(4.0, 1.0),
+        ),
+    )
+    editor._replace_track(replace(
+        editor._track("video-1"),
+        clips=(left, right),
+    ))
+
+    source_delta = right.source_offset_at_timeline_time(0.5)
+    left_after, right_after = editor.roll_edit(
+        left.clip_id, right.clip_id, 0.5,
+    )
+
+    assert left_after.timeline_end == pytest.approx(right_after.timeline_start)
+    assert left_after.duration == pytest.approx(left.duration + 0.5, abs=1e-5)
+    assert right_after.duration == pytest.approx(right.duration - 0.5, abs=1e-5)
+    assert right_after.source_start == pytest.approx(
+        right.source_start + source_delta, abs=1e-6,
+    )
+    assert right_after.timeline_end == pytest.approx(right.timeline_end, abs=1e-5)
+    assert right_after.speed_rate_at_elapsed(0.0) == pytest.approx(
+        right.playback_rate_at_source_offset(source_delta), abs=1e-5,
+    )
+
+
+
+def test_roll_clamps_incoming_audio_fades_to_the_shortened_clip():
+    editor = make_editor()
+    left = editor.insert_clip(
+        "video-1", "asset-1", 5.0, 2.0, 6.0, clip_id="fade-left",
+    )
+    right = editor.insert_clip(
+        "video-1", "asset-1", 9.0, 6.0, 10.0, clip_id="fade-right",
+    )
+    right_track = editor._track("video-1")
+    right = replace(right, fade_in_seconds=0.5, fade_out_seconds=3.5)
+    editor._replace_track(replace(
+        right_track,
+        clips=tuple(right if clip.clip_id == right.clip_id else clip for clip in right_track.clips),
+    ))
+
+    _left_after, right_after = editor.roll_edit(
+        left.clip_id, right.clip_id, 0.75,
+    )
+
+    assert right_after.duration == pytest.approx(3.25)
+    assert right_after.fade_in_seconds == pytest.approx(0.0)
+    assert right_after.fade_out_seconds == pytest.approx(3.25)
+    assert right_after.fade_in_seconds + right_after.fade_out_seconds <= right_after.duration + 1e-6

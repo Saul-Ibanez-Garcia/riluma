@@ -12,6 +12,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QGraphicsPixmapItem, QGraphicsScene, QGraphicsTextItem
 
 from riluma_backend.domain.timeline_models import (
+    SpeedKeyframe,
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
@@ -585,6 +586,35 @@ def test_live_monitor_applies_ducking_around_narration_intervals(qapp, monkeypat
         compositor.seek(3.2)
         assert music_layer.audio_output.volume == pytest.approx(
             target_gain + ((1.0 - target_gain) * 0.5),
+        )
+    finally:
+        compositor.close()
+
+
+
+def test_live_monitor_maps_variable_speed_to_source_time(qapp):
+    clip = TimelineClip(
+        "speed-clip", "video", "video-1", 3.0, 1.0, 11.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(10.0, 2.0),
+        ),
+    )
+    document = TimelineDocument(
+        "Curva en vivo",
+        assets=(TimelineAsset("video", "/tmp/speed-live.mp4", "video", 12.0),),
+        tracks=(TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,)),),
+    )
+    compositor = LiveTimelineCompositor(QGraphicsScene(), qapp)
+    try:
+        compositor.set_document(document)
+        source_offset = 5.0
+        timeline_position = (
+            clip.timeline_start + clip.timeline_time_at_source_offset(source_offset)
+        )
+        assert compositor._clip_source_time(clip, timeline_position) == pytest.approx(
+            clip.source_start + source_offset,
+            abs=1e-6,
         )
     finally:
         compositor.close()

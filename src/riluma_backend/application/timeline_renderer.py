@@ -412,9 +412,45 @@ def build_timeline_render_command(
             continue
         clip = item.clip
         layer_label = f"vlayer{layer_index}"
+        visual_input = f"[{item.input_index}:v:0]"
+        if clip.speed_keyframes:
+            speed_sections = clip.speed_profile_sections(samples_per_curve=12)
+            split_labels = [f"vspeed_src{layer_index}_{i}" for i in range(len(speed_sections))]
+            graph.append(
+                f"[{item.input_index}:v:0]split={len(speed_sections)}"
+                + "".join(f"[{label}]" for label in split_labels)
+            )
+            segment_labels: list[str] = []
+            for segment_index, (
+                source_start_offset, source_end_offset,
+                _local_start, average_rate,
+            ) in enumerate(speed_sections):
+                segment_label = f"vspeed_seg{layer_index}_{segment_index}"
+                graph.append(
+                    f"[{split_labels[segment_index]}]"
+                    f"trim=start={_number(source_start_offset)}:"
+                    f"end={_number(source_end_offset)},"
+                    f"setpts=(PTS-STARTPTS)/{_number(average_rate)}"
+                    f"[{segment_label}]"
+                )
+                segment_labels.append(segment_label)
+            speed_concat_label = f"vspeed_concat{layer_index}"
+            graph.append(
+                f"{''.join(f'[{label}]' for label in segment_labels)}"
+                f"concat=n={len(segment_labels)}:v=1:a=0,"
+                f"trim=duration={_number(clip.duration)},"
+                f"setpts=PTS-STARTPTS+{_number(clip.timeline_start)}/TB"
+                f"[{speed_concat_label}]"
+            )
+            visual_input = f"[{speed_concat_label}]"
+            initial_setpts: list[str] = []
+        else:
+            initial_setpts = [
+                f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
+                f"{_number(clip.timeline_start)}/TB",
+            ]
         filters = [
-            f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
-            f"{_number(clip.timeline_start)}/TB",
+            *initial_setpts,
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "setsar=1",
         ]
@@ -467,7 +503,7 @@ def build_timeline_render_command(
             filters.append(f"colorchannelmixer=aa={_number(clip.opacity)}")
 
         graph.append(
-            f"[{item.input_index}:v:0]{','.join(filters)}[{layer_label}]"
+            f"{visual_input}{','.join(filters)}[{layer_label}]"
         )
         position_x = _keyframe_expression(clip, "position_x")
         position_y = _keyframe_expression(clip, "position_y")
@@ -488,11 +524,46 @@ def build_timeline_render_command(
     for audio_index, (input_index, track, clip, _asset) in enumerate(audio_sources, start=1):
         source_duration = _number(clip.source_end - clip.source_start)
         delay_ms = max(0, round(clip.timeline_start * 1000))
-        filters = [
-            f"atrim=duration={source_duration}",
-            "asetpts=PTS-STARTPTS",
-            *_atempo_filters(clip.playback_rate),
-        ]
+        audio_input = f"[{input_index}:a:0]"
+        if clip.speed_keyframes:
+            speed_sections = clip.speed_profile_sections(samples_per_curve=12)
+            split_labels = [f"aspeed_src{audio_index}_{i}" for i in range(len(speed_sections))]
+            graph.append(
+                f"[{input_index}:a:0]asplit={len(speed_sections)}"
+                + "".join(f"[{label}]" for label in split_labels)
+            )
+            segment_labels: list[str] = []
+            for segment_index, (
+                source_start_offset, source_end_offset,
+                _local_start, average_rate,
+            ) in enumerate(speed_sections):
+                segment_label = f"aspeed_seg{audio_index}_{segment_index}"
+                segment_filters = [
+                    f"atrim=start={_number(source_start_offset)}:"
+                    f"end={_number(source_end_offset)}",
+                    "asetpts=PTS-STARTPTS",
+                    *_atempo_filters(average_rate),
+                ]
+                graph.append(
+                    f"[{split_labels[segment_index]}]"
+                    f"{','.join(segment_filters)}[{segment_label}]"
+                )
+                segment_labels.append(segment_label)
+            speed_concat_label = f"aspeed_concat{audio_index}"
+            graph.append(
+                f"{''.join(f'[{label}]' for label in segment_labels)}"
+                f"concat=n={len(segment_labels)}:v=0:a=1,"
+                f"atrim=duration={_number(clip.duration)},"
+                f"asetpts=PTS-STARTPTS[{speed_concat_label}]"
+            )
+            audio_input = f"[{speed_concat_label}]"
+            filters: list[str] = []
+        else:
+            filters = [
+                f"atrim=duration={source_duration}",
+                "asetpts=PTS-STARTPTS",
+                *_atempo_filters(clip.playback_rate),
+            ]
         if clip.audio_noise_reduction > 0.0:
             reduction_db = _number(clip.audio_noise_reduction * 30.0)
             filters.append(f"afftdn=nr={reduction_db}:nf=-30:tn=1")
@@ -544,7 +615,7 @@ def build_timeline_render_command(
             "asetpts=PTS-STARTPTS",
         ])
         label = f"aclip{audio_index}"
-        graph.append(f"[{input_index}:a:0]{','.join(filters)}[{label}]")
+        graph.append(f"{audio_input}{','.join(filters)}[{label}]")
         audio_labels.append(label)
         if track.audio_role == "voice":
             voice_labels.append(label)

@@ -111,6 +111,7 @@ class TimelineEditor:
         source_end: float,
         *,
         playback_rate: float = 1.0,
+        speed_keyframes: tuple[SpeedKeyframe, ...] = (),
         clip_id: str | None = None,
         label: str = "",
         position_x: float = 0.0,
@@ -129,6 +130,7 @@ class TimelineEditor:
             source_start=source_start,
             source_end=source_end,
             playback_rate=playback_rate,
+            speed_keyframes=speed_keyframes,
             label=label,
             position_x=position_x,
             position_y=position_y,
@@ -145,11 +147,48 @@ class TimelineEditor:
         tolerance = 1e-6
         if not clip.timeline_start + tolerance < position < clip.timeline_end - tolerance:
             raise TimelineEditError("El corte debe quedar dentro del clip, no en sus extremos.")
-        source_position = clip.source_start + (position - clip.timeline_start) * clip.playback_rate
+        split_offset = position - clip.timeline_start
+        source_offset = clip.source_offset_at_timeline_time(split_offset)
+        source_position = clip.source_start + source_offset
+        split_speed_rate = clip.playback_rate_at_source_offset(source_offset)
+        split_speed_key = next(
+            (
+                frame for frame in clip.speed_keyframes
+                if abs(frame.time_seconds - source_offset) <= 1e-6
+            ),
+            None,
+        )
+        split_interpolation = (
+            split_speed_key.interpolation
+            if split_speed_key is not None
+            else next(
+                (
+                    frame.interpolation for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds < source_offset
+                ),
+                "linear",
+            )
+        )
+        left_speed_keyframes = (
+            *(
+                frame for frame in clip.speed_keyframes
+                if frame.time_seconds < source_offset - 1e-6
+            ),
+            SpeedKeyframe(
+                source_offset, split_speed_rate, split_interpolation,
+            ),
+        ) if clip.speed_keyframes else ()
+        right_speed_keyframes = (
+            SpeedKeyframe(0.0, split_speed_rate, split_interpolation),
+            *(
+                replace(frame, time_seconds=frame.time_seconds - source_offset)
+                for frame in clip.speed_keyframes
+                if frame.time_seconds > source_offset + 1e-6
+            ),
+        ) if clip.speed_keyframes else ()
         right_id = right_clip_id or str(uuid4())
         if any(existing.clip_id == right_id for item in self._document.tracks for existing in item.clips):
             raise TimelineEditError(f"Ya existe el clip '{right_id}'.")
-        split_offset = position - clip.timeline_start
         split_transform = clip.transform_at(split_offset)
         split_audio_volume = clip.audio_volume_at(split_offset)
         left_keyframes = clip.keyframes
@@ -199,7 +238,9 @@ class TimelineEditor:
         right_fade_in = max(0.0, clip.fade_in_seconds - split_offset)
         right_fade_out = min(clip.fade_out_seconds, right_duration)
         left_clip = replace(
-            clip, source_end=source_position, keyframes=left_keyframes,
+            clip, source_end=source_position,
+            speed_keyframes=left_speed_keyframes,
+            keyframes=left_keyframes,
             audio_keyframes=left_audio_keyframes,
             fade_in_seconds=left_fade_in,
             fade_out_seconds=left_fade_out,
@@ -209,6 +250,8 @@ class TimelineEditor:
             clip_id=right_id,
             timeline_start=position,
             source_start=source_position,
+            playback_rate=split_speed_rate,
+            speed_keyframes=right_speed_keyframes,
             position_x=split_transform.position_x if clip.keyframes else clip.position_x,
             position_y=split_transform.position_y if clip.keyframes else clip.position_y,
             scale_x=split_transform.scale_x if clip.keyframes else clip.scale_x,
@@ -244,8 +287,56 @@ class TimelineEditor:
         asset = self._asset(clip.asset_id)
         if asset.duration_seconds is not None and new_end > asset.duration_seconds + 1e-6:
             raise TimelineEditError("El recorte supera la duración del medio.")
-        trim_offset = (new_start - clip.source_start) / clip.playback_rate
-        new_duration = (new_end - new_start) / clip.playback_rate
+        source_offset_start = new_start - clip.source_start
+        source_offset_end = new_end - clip.source_start
+        trim_offset = clip.timeline_time_at_source_offset(source_offset_start)
+        trim_end_time = clip.timeline_time_at_source_offset(source_offset_end)
+        new_speed_rate = clip.playback_rate_at_source_offset(source_offset_start)
+        new_speed_keyframes: tuple[SpeedKeyframe, ...] = ()
+        if clip.speed_keyframes:
+            interpolation = next(
+                (
+                    frame.interpolation for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds <= source_offset_start + 1e-6
+                ),
+                "linear",
+            )
+            end_interpolation = next(
+                (
+                    frame.interpolation
+                    for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds <= source_offset_end + 1e-6
+                ),
+                "linear",
+            )
+            new_speed_keyframes = (
+                SpeedKeyframe(0.0, new_speed_rate, interpolation),
+                *(
+                    replace(
+                        frame,
+                        time_seconds=frame.time_seconds - source_offset_start,
+                    )
+                    for frame in clip.speed_keyframes
+                    if source_offset_start + 1e-6 < frame.time_seconds
+                    < source_offset_end - 1e-6
+                ),
+                SpeedKeyframe(
+                    new_end - new_start,
+                    clip.playback_rate_at_source_offset(source_offset_end),
+                    end_interpolation,
+                ),
+            )
+        new_duration = replace(
+            clip,
+            source_start=new_start,
+            source_end=new_end,
+            playback_rate=new_speed_rate,
+            speed_keyframes=new_speed_keyframes,
+            keyframes=(),
+            audio_keyframes=(),
+            fade_in_seconds=0.0,
+            fade_out_seconds=0.0,
+        ).duration
         new_timeline_start = clip.timeline_start + trim_offset
         keyframes = clip.keyframes
         if keyframes:
@@ -255,7 +346,7 @@ class TimelineEditor:
                 *(
                     replace(frame, time_seconds=frame.time_seconds - trim_offset)
                     for frame in clip.keyframes
-                    if trim_offset + 1e-6 < frame.time_seconds <= trim_offset + new_duration + 1e-6
+                    if trim_offset + 1e-6 < frame.time_seconds <= trim_end_time + 1e-6
                 ),
             )
         audio_keyframes = clip.audio_keyframes
@@ -267,10 +358,10 @@ class TimelineEditor:
                 *(
                     replace(frame, time_seconds=frame.time_seconds - trim_offset)
                     for frame in clip.audio_keyframes
-                    if trim_offset + 1e-6 < frame.time_seconds <= trim_offset + new_duration + 1e-6
+                    if trim_offset + 1e-6 < frame.time_seconds <= trim_end_time + 1e-6
                 ),
             )
-        removed_tail = max(0.0, clip.duration - (trim_offset + new_duration))
+        removed_tail = max(0.0, clip.duration - trim_end_time)
         fade_in = max(0.0, min(
             new_duration, clip.fade_in_seconds - max(0.0, trim_offset),
         ))
@@ -283,6 +374,8 @@ class TimelineEditor:
             updated_clip = replace(
                 clip, timeline_start=new_timeline_start,
                 source_start=new_start, source_end=new_end,
+                playback_rate=new_speed_rate,
+                speed_keyframes=new_speed_keyframes,
                 keyframes=keyframes,
                 volume=audio_volume,
                 audio_keyframes=audio_keyframes,
@@ -293,6 +386,269 @@ class TimelineEditor:
         except ValueError as exc:
             raise TimelineEditError(str(exc)) from exc
         return updated_clip
+
+
+    def slip_clip(self, clip_id: str, delta_source_seconds: float) -> TimelineClip:
+        """Desliza el contenido fuente sin mover ni cambiar la duración del clip."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        self._require_transition_free(clip_id)
+        try:
+            delta = float(delta_source_seconds)
+            if not math.isfinite(delta):
+                raise ValueError("El desplazamiento Slip debe ser finito.")
+            new_start = clip.source_start + delta
+            new_end = clip.source_end + delta
+            asset = self._asset(clip.asset_id)
+            if new_start < -1e-6:
+                raise ValueError("Slip no puede leer antes del inicio del medio.")
+            if asset.duration_seconds is not None and new_end > asset.duration_seconds + 1e-6:
+                raise ValueError("Slip no puede superar el final del medio.")
+            updated = replace(
+                clip,
+                source_start=max(0.0, new_start),
+                source_end=new_end,
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+    def roll_edit(
+        self,
+        left_clip_id: str,
+        right_clip_id: str,
+        delta_seconds: float,
+    ) -> tuple[TimelineClip, TimelineClip]:
+        """Mueve el corte compartido preservando el inicio y final del conjunto."""
+        left_track, left = self._find_clip(left_clip_id)
+        right_track, right = self._find_clip(right_clip_id)
+        if left_track.track_id != right_track.track_id:
+            raise TimelineEditError("Roll requiere dos clips de la misma pista.")
+        self._require_unlocked(left_track)
+        self._require_transition_free(left_clip_id)
+        self._require_transition_free(right_clip_id)
+        ordered = sorted(
+            left_track.clips,
+            key=lambda item: (item.timeline_start, item.clip_id),
+        )
+        left_index = next(
+            (i for i, item in enumerate(ordered) if item.clip_id == left_clip_id),
+            -1,
+        )
+        if left_index < 0 or left_index + 1 >= len(ordered) or ordered[left_index + 1].clip_id != right_clip_id:
+            raise TimelineEditError("Roll requiere dos clips consecutivos de la misma pista.")
+        if not math.isclose(left.timeline_end, right.timeline_start, abs_tol=1e-4):
+            raise TimelineEditError("Roll requiere clips contiguos sin huecos ni solapamientos.")
+
+        try:
+            delta = float(delta_seconds)
+            if not math.isfinite(delta):
+                raise ValueError("El desplazamiento Roll debe ser finito.")
+            left_rate = left.playback_rate_at_source_offset(
+                left.source_end - left.source_start,
+            )
+            right_rate = right.playback_rate_at_source_offset(0.0)
+            left_asset = self._asset(left.asset_id)
+            frame_duration = 1.0 / self._document.frame_rate
+            minimum_delta = max(
+                frame_duration - left.duration,
+                -right.source_start / right_rate,
+            )
+            maximum_delta = min(
+                (
+                    (left_asset.duration_seconds - left.source_end) / left_rate
+                    if left_asset.duration_seconds is not None else float("inf")
+                ),
+                right.duration - frame_duration,
+            )
+            if delta < minimum_delta - 1e-6 or delta > maximum_delta + 1e-6:
+                raise ValueError("El Roll supera los límites de fuente de alguno de los clips.")
+
+            new_left_end = (
+                left.source_end + delta * left_rate
+                if delta >= 0.0
+                else left.source_position_at_elapsed(left.duration + delta)
+            )
+            right_source_delta = (
+                right.source_offset_at_timeline_time(delta)
+                if delta >= 0.0
+                else delta * right_rate
+            )
+            new_right_start = right.source_start + right_source_delta
+            new_left_source_duration = new_left_end - left.source_start
+            new_right_source_duration = right.source_end - new_right_start
+            left_speed_keys = (
+                *(
+                    frame for frame in left.speed_keyframes
+                    if frame.time_seconds < new_left_source_duration - 1e-6
+                ),
+                SpeedKeyframe(
+                    new_left_source_duration,
+                    left.playback_rate_at_source_offset(new_left_source_duration),
+                    next(
+                        (
+                            frame.interpolation for frame in reversed(left.speed_keyframes)
+                            if frame.time_seconds <= new_left_source_duration + 1e-6
+                        ),
+                        "linear",
+                    ),
+                ),
+            ) if left.speed_keyframes else ()
+            candidate_left = replace(
+                left,
+                source_end=new_left_end,
+                speed_keyframes=left_speed_keys,
+                keyframes=(),
+                audio_keyframes=(),
+                fade_in_seconds=0.0,
+                fade_out_seconds=0.0,
+            )
+            updated_left = replace(
+                candidate_left,
+                keyframes=tuple(
+                    frame for frame in left.keyframes
+                    if frame.time_seconds <= candidate_left.duration + 1e-6
+                ),
+                audio_keyframes=tuple(
+                    frame for frame in left.audio_keyframes
+                    if frame.time_seconds <= candidate_left.duration + 1e-6
+                ),
+                fade_in_seconds=left.fade_in_seconds,
+                fade_out_seconds=left.fade_out_seconds,
+            )
+            left_fade_in = min(left.fade_in_seconds, updated_left.duration)
+            left_fade_out = min(left.fade_out_seconds, updated_left.duration)
+            if left_fade_in + left_fade_out > updated_left.duration:
+                left_fade_out = max(0.0, updated_left.duration - left_fade_in)
+            updated_left = replace(
+                updated_left,
+                fade_in_seconds=left_fade_in,
+                fade_out_seconds=left_fade_out,
+            )
+
+            right_changes: dict[str, object] = {
+                "source_start": new_right_start,
+                "timeline_start": right.timeline_start + delta,
+            }
+            if delta >= 0.0:
+                removed_output_time = delta
+                speed_rate_at_new_start = right.playback_rate_at_source_offset(
+                    right_source_delta,
+                )
+                speed_interpolation = next(
+                    (
+                        frame.interpolation
+                        for frame in reversed(right.speed_keyframes)
+                        if frame.time_seconds <= right_source_delta + 1e-6
+                    ),
+                    "linear",
+                )
+                right_changes["playback_rate"] = speed_rate_at_new_start
+                right_changes["speed_keyframes"] = (
+                    SpeedKeyframe(
+                        0.0, speed_rate_at_new_start, speed_interpolation,
+                    ),
+                    *(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - right_source_delta,
+                        )
+                        for frame in right.speed_keyframes
+                        if frame.time_seconds > right_source_delta + 1e-6
+                    ),
+                ) if right.speed_keyframes else ()
+                right_changes["keyframes"] = (
+                    (
+                        replace(
+                            right.transform_at(removed_output_time),
+                            time_seconds=0.0,
+                        ),
+                    )
+                    + tuple(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - removed_output_time,
+                        )
+                        for frame in right.keyframes
+                        if (
+                            frame.time_seconds > removed_output_time + 1e-6
+                            and frame.time_seconds <= right.duration - removed_output_time + 1e-6
+                        )
+                    )
+                ) if right.keyframes else ()
+                if right.audio_keyframes:
+                    right_volume = right.audio_volume_at(removed_output_time)
+                    right_changes["volume"] = right_volume
+                    right_changes["audio_keyframes"] = (
+                        AudioKeyframe(0.0, right_volume),
+                        *(
+                            replace(
+                                frame,
+                                time_seconds=frame.time_seconds - removed_output_time,
+                            )
+                            for frame in right.audio_keyframes
+                            if (
+                                frame.time_seconds > removed_output_time + 1e-6
+                                and frame.time_seconds <= right.duration - removed_output_time + 1e-6
+                            )
+                        ),
+                    )
+                remaining_right_duration = max(
+                    0.0, right.duration - removed_output_time,
+                )
+                remaining_fade_in = min(
+                    remaining_right_duration,
+                    max(0.0, right.fade_in_seconds - removed_output_time),
+                )
+                right_changes["fade_in_seconds"] = remaining_fade_in
+                right_changes["fade_out_seconds"] = min(
+                    right.fade_out_seconds,
+                    max(0.0, remaining_right_duration - remaining_fade_in),
+                )
+            else:
+                source_extension = -right_source_delta
+                if right.speed_keyframes:
+                    right_changes["playback_rate"] = right_rate
+                    right_changes["speed_keyframes"] = (
+                        SpeedKeyframe(
+                            0.0, right_rate,
+                            right.speed_keyframes[0].interpolation,
+                        ),
+                        *(
+                            replace(
+                                frame,
+                                time_seconds=frame.time_seconds + source_extension,
+                            )
+                            for frame in right.speed_keyframes
+                        ),
+                    )
+                right_changes["keyframes"] = tuple(
+                    replace(frame, time_seconds=frame.time_seconds - delta)
+                    for frame in right.keyframes
+                )
+                right_changes["audio_keyframes"] = tuple(
+                    replace(frame, time_seconds=frame.time_seconds - delta)
+                    for frame in right.audio_keyframes
+                )
+                right_changes["fade_in_seconds"] = 0.0
+
+            updated_right = replace(right, **right_changes)
+            if (
+                updated_left.duration < frame_duration
+                or updated_right.duration < frame_duration
+            ):
+                raise ValueError("Roll debe conservar al menos un fotograma en cada clip.")
+            updated_clips = tuple(
+                updated_left if clip.clip_id == left_clip_id
+                else updated_right if clip.clip_id == right_clip_id
+                else clip
+                for clip in left_track.clips
+            )
+            self._replace_track(replace(left_track, clips=updated_clips))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated_left, updated_right
 
     def move_clip(
         self, clip_id: str, timeline_start: float, *, target_track_id: str | None = None,
@@ -340,26 +696,227 @@ class TimelineEditor:
                 raise ValueError("La velocidad del clip debe estar entre 0.1x y 16x.")
         except (TypeError, ValueError, OverflowError) as exc:
             raise TimelineEditError(str(exc)) from exc
-        new_duration = (clip.source_end - clip.source_start) / new_rate
-        time_scale = new_duration / clip.duration
-        keyframes = tuple(
-            replace(frame, time_seconds=frame.time_seconds * time_scale)
-            for frame in clip.keyframes
-        )
-        audio_keyframes = tuple(
-            replace(frame, time_seconds=frame.time_seconds * time_scale)
-            for frame in clip.audio_keyframes
-        )
-        updated_clip = replace(
-            clip,
-            playback_rate=new_rate,
-            keyframes=keyframes,
-            audio_keyframes=audio_keyframes,
-            fade_in_seconds=clip.fade_in_seconds * time_scale,
-            fade_out_seconds=clip.fade_out_seconds * time_scale,
+        updated_clip = self._retime_speed_curve(
+            clip, (), playback_rate=new_rate,
         )
         self._replace_clip(track, updated_clip)
         return updated_clip
+
+
+    @staticmethod
+    def _retime_speed_curve(
+        clip: TimelineClip,
+        speed_keyframes: tuple[SpeedKeyframe, ...],
+        *,
+        playback_rate: float | None = None,
+    ) -> TimelineClip:
+        """Mantiene cada automatización ligada a su posición en el medio fuente."""
+        candidate = replace(
+            clip,
+            playback_rate=(
+                clip.playback_rate if playback_rate is None else playback_rate
+            ),
+            speed_keyframes=speed_keyframes,
+            keyframes=(),
+            audio_keyframes=(),
+            fade_in_seconds=0.0,
+            fade_out_seconds=0.0,
+        )
+
+        def map_local_time(local_time: float) -> float:
+            source_offset = clip.source_offset_at_timeline_time(local_time)
+            return candidate.timeline_time_at_source_offset(source_offset)
+
+        keyframes = tuple(
+            replace(frame, time_seconds=map_local_time(frame.time_seconds))
+            for frame in clip.keyframes
+        )
+        audio_keyframes = tuple(
+            replace(frame, time_seconds=map_local_time(frame.time_seconds))
+            for frame in clip.audio_keyframes
+        )
+        fade_in = map_local_time(clip.fade_in_seconds)
+        fade_out_start = max(0.0, clip.duration - clip.fade_out_seconds)
+        fade_out = candidate.duration - map_local_time(fade_out_start)
+        return replace(
+            candidate,
+            keyframes=keyframes,
+            audio_keyframes=audio_keyframes,
+            fade_in_seconds=min(candidate.duration, max(0.0, fade_in)),
+            fade_out_seconds=min(candidate.duration, max(0.0, fade_out)),
+        )
+
+    def set_clip_speed_keyframe(
+        self,
+        clip_id: str,
+        source_offset_seconds: float,
+        playback_rate: float,
+        interpolation: str = "linear",
+    ) -> TimelineClip:
+        """Añade o actualiza un punto de velocidad en segundos de fuente relativos."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        self._require_transition_free(clip_id)
+        try:
+            offset = float(source_offset_seconds)
+            keyframe = SpeedKeyframe(
+                time_seconds=offset,
+                playback_rate=playback_rate,
+                interpolation=interpolation,
+            )
+            source_duration = clip.source_end - clip.source_start
+            if keyframe.time_seconds > source_duration + 1e-6:
+                raise ValueError("El punto de velocidad supera la duración de fuente del clip.")
+            remaining = tuple(
+                frame for frame in clip.speed_keyframes
+                if abs(frame.time_seconds - keyframe.time_seconds) > 1e-6
+            )
+            updated = self._retime_speed_curve(
+                clip,
+                tuple(sorted(
+                    (*remaining, keyframe),
+                    key=lambda frame: frame.time_seconds,
+                )),
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+    def remove_clip_speed_keyframe(
+        self,
+        clip_id: str,
+        source_offset_seconds: float,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Elimina el punto de velocidad más próximo dentro de la tolerancia."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        self._require_transition_free(clip_id)
+        try:
+            target = float(source_offset_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(target) or not math.isfinite(tolerance)
+                or target < 0.0 or tolerance < 0.0
+            ):
+                raise ValueError("El tiempo o la tolerancia del punto de velocidad no son válidos.")
+            if not clip.speed_keyframes:
+                raise ValueError("El clip no contiene puntos de velocidad.")
+            nearest = min(
+                clip.speed_keyframes,
+                key=lambda frame: abs(frame.time_seconds - target),
+            )
+            if abs(nearest.time_seconds - target) > tolerance + 1e-6:
+                raise ValueError("No hay un punto de velocidad en la posición actual.")
+            updated = self._retime_speed_curve(
+                clip,
+                tuple(
+                    frame for frame in clip.speed_keyframes if frame != nearest
+                ),
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+    def move_clip_speed_keyframe(
+        self,
+        clip_id: str,
+        source_offset_seconds: float,
+        new_source_offset_seconds: float,
+        playback_rate: float,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Mueve y cambia un punto de la curva sin crear puntos duplicados."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        self._require_transition_free(clip_id)
+        try:
+            old_offset = float(source_offset_seconds)
+            new_offset = float(new_source_offset_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(old_offset) or not math.isfinite(new_offset)
+                or not math.isfinite(tolerance) or tolerance < 0.0
+            ):
+                raise ValueError("La posición del punto de velocidad no es válida.")
+            nearest = min(
+                clip.speed_keyframes,
+                key=lambda frame: abs(frame.time_seconds - old_offset),
+                default=None,
+            )
+            if nearest is None or abs(nearest.time_seconds - old_offset) > tolerance + 1e-6:
+                raise ValueError("No se encontró el punto de velocidad que se quiere mover.")
+            moved = SpeedKeyframe(
+                time_seconds=new_offset,
+                playback_rate=playback_rate,
+                interpolation=nearest.interpolation,
+            )
+            if moved.time_seconds > clip.source_end - clip.source_start + 1e-6:
+                raise ValueError("El punto de velocidad no puede salir del clip.")
+            if any(
+                frame != nearest
+                and abs(frame.time_seconds - moved.time_seconds) <= 1e-6
+                for frame in clip.speed_keyframes
+            ):
+                raise ValueError("Ya existe un punto de velocidad en ese instante.")
+            updated = self._retime_speed_curve(
+                clip,
+                tuple(sorted(
+                    (
+                        moved if frame == nearest else frame
+                        for frame in clip.speed_keyframes
+                    ),
+                    key=lambda frame: frame.time_seconds,
+                )),
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+    def set_clip_speed_keyframe_interpolation(
+        self,
+        clip_id: str,
+        source_offset_seconds: float,
+        interpolation: str,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        self._require_transition_free(clip_id)
+        try:
+            target = float(source_offset_seconds)
+            tolerance = float(tolerance_seconds)
+            nearest = min(
+                clip.speed_keyframes,
+                key=lambda frame: abs(frame.time_seconds - target),
+                default=None,
+            )
+            if (
+                nearest is None
+                or not math.isfinite(target)
+                or not math.isfinite(tolerance)
+                or tolerance < 0.0
+                or abs(nearest.time_seconds - target) > tolerance + 1e-6
+            ):
+                raise ValueError("No hay un punto de velocidad en la posición actual.")
+            updated_frame = replace(nearest, interpolation=interpolation)
+            updated = self._retime_speed_curve(
+                clip,
+                tuple(
+                    updated_frame if frame == nearest else frame
+                    for frame in clip.speed_keyframes
+                ),
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
 
     def set_clip_keyframe(
         self,
@@ -411,6 +968,56 @@ class TimelineEditor:
             )
             self._replace_clip(track, updated)
         except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return updated
+
+
+    def move_clip_keyframe(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        new_time_seconds: float,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Mueve un rombo de transformación desde la propia línea de tiempo."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            old_time = float(time_seconds)
+            new_time = float(new_time_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(old_time) or not math.isfinite(new_time)
+                or not math.isfinite(tolerance) or tolerance < 0.0
+                or new_time < 0.0 or new_time > clip.duration + 1e-6
+            ):
+                raise ValueError("El tiempo de destino del fotograma clave no es válido.")
+            nearest = min(
+                clip.keyframes,
+                key=lambda frame: abs(frame.time_seconds - old_time),
+                default=None,
+            )
+            if nearest is None or abs(nearest.time_seconds - old_time) > tolerance + 1e-6:
+                raise ValueError("No se encontró el fotograma clave que se quiere mover.")
+            if any(
+                frame != nearest and abs(frame.time_seconds - new_time) <= 1e-6
+                for frame in clip.keyframes
+            ):
+                raise ValueError("Ya existe un fotograma clave en ese instante.")
+            updated_frame = replace(nearest, time_seconds=new_time)
+            updated = replace(
+                clip,
+                keyframes=tuple(sorted(
+                    (
+                        updated_frame if frame == nearest else frame
+                        for frame in clip.keyframes
+                    ),
+                    key=lambda frame: frame.time_seconds,
+                )),
+            )
+            self._replace_clip(track, updated)
+        except (TypeError, ValueError, OverflowError) as exc:
             raise TimelineEditError(str(exc)) from exc
         return updated
 
@@ -1423,13 +2030,49 @@ class TimelineEditor:
         if segment_duration <= 1e-6:
             raise TimelineEditError("El fragmento resultante sería demasiado corto.")
 
-        source_start = clip.source_start + start_offset * clip.playback_rate
-        source_end = clip.source_start + end_offset * clip.playback_rate
+        source_offset_start = clip.source_offset_at_timeline_time(start_offset)
+        source_offset_end = clip.source_offset_at_timeline_time(end_offset)
+        source_start = clip.source_start + source_offset_start
+        source_end = clip.source_start + source_offset_end
+        start_rate = clip.playback_rate_at_source_offset(source_offset_start)
+        speed_interpolation = next(
+            (
+                frame.interpolation for frame in reversed(clip.speed_keyframes)
+                if frame.time_seconds <= source_offset_start + 1e-6
+            ),
+            "linear",
+        )
+        end_speed_interpolation = next(
+            (
+                frame.interpolation for frame in reversed(clip.speed_keyframes)
+                if frame.time_seconds <= source_offset_end + 1e-6
+            ),
+            "linear",
+        )
+        speed_keyframes = (
+            SpeedKeyframe(0.0, start_rate, speed_interpolation),
+            *(
+                replace(
+                    frame,
+                    time_seconds=frame.time_seconds - source_offset_start,
+                )
+                for frame in clip.speed_keyframes
+                if source_offset_start + 1e-6 < frame.time_seconds
+                < source_offset_end - 1e-6
+            ),
+            SpeedKeyframe(
+                source_offset_end - source_offset_start,
+                clip.playback_rate_at_source_offset(source_offset_end),
+                end_speed_interpolation,
+            ),
+        ) if clip.speed_keyframes else ()
         changes = {
             "clip_id": clip_id,
             "timeline_start": timeline_start,
             "source_start": source_start,
             "source_end": source_end,
+            "playback_rate": start_rate,
+            "speed_keyframes": speed_keyframes,
         }
         if clip.keyframes:
             initial = clip.transform_at(start_offset)

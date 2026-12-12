@@ -260,6 +260,124 @@ class AudioKeyframe:
         }
 
 
+
+@dataclass(frozen=True, slots=True)
+class SpeedKeyframe:
+    """Punto de la curva de velocidad en segundos de fuente relativos al clip."""
+
+    time_seconds: float
+    playback_rate: float = 1.0
+    interpolation: str = "linear"
+
+    def __post_init__(self) -> None:
+        time_seconds = _finite_number(
+            self.time_seconds, "tiempo del punto de velocidad", minimum=0.0,
+        )
+        playback_rate = _finite_number(
+            self.playback_rate, "velocidad del punto", minimum=0.0,
+        )
+        interpolation = str(self.interpolation or "").strip().lower()
+        if not 0.1 <= playback_rate <= 16.0:
+            raise ValueError("La velocidad debe estar entre 0.1x y 16x.")
+        if interpolation not in KEYFRAME_INTERPOLATIONS:
+            raise ValueError("La curva de velocidad no es válida.")
+        object.__setattr__(self, "time_seconds", time_seconds)
+        object.__setattr__(self, "playback_rate", playback_rate)
+        object.__setattr__(self, "interpolation", interpolation)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "SpeedKeyframe":
+        return cls(
+            time_seconds=value.get("time_seconds", 0.0),
+            playback_rate=value.get("playback_rate", 1.0),
+            interpolation=value.get("interpolation", "linear"),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "time_seconds": self.time_seconds,
+            "playback_rate": self.playback_rate,
+            "interpolation": self.interpolation,
+        }
+
+
+def _curve_progress(progress: float, interpolation: str) -> float:
+    value = min(1.0, max(0.0, float(progress)))
+    if interpolation == "ease_in":
+        return value * value
+    if interpolation == "ease_out":
+        return 1.0 - (1.0 - value) ** 2
+    if interpolation == "ease_in_out":
+        return (
+            2.0 * value * value
+            if value < 0.5
+            else 1.0 - 2.0 * (1.0 - value) ** 2
+        )
+    return value
+
+
+def _speed_rate_at(
+    source_offset: float,
+    base_rate: float,
+    keyframes: tuple[SpeedKeyframe, ...],
+) -> float:
+    if not keyframes or source_offset < keyframes[0].time_seconds:
+        return base_rate
+    if source_offset >= keyframes[-1].time_seconds:
+        return keyframes[-1].playback_rate
+    for left, right in zip(keyframes, keyframes[1:]):
+        if source_offset <= right.time_seconds:
+            span = right.time_seconds - left.time_seconds
+            progress = (source_offset - left.time_seconds) / span
+            progress = _curve_progress(progress, left.interpolation)
+            return left.playback_rate + (
+                right.playback_rate - left.playback_rate
+            ) * progress
+    return keyframes[-1].playback_rate
+
+
+def _integrate_speed_curve(
+    source_start: float,
+    source_end: float,
+    base_rate: float,
+    keyframes: tuple[SpeedKeyframe, ...],
+) -> float:
+    """Integra dt=ds/velocidad con Simpson para mantener tiempos reversibles."""
+    start = max(0.0, float(source_start))
+    end = max(start, float(source_end))
+    if end - start <= 1e-12:
+        return 0.0
+    if not keyframes:
+        return (end - start) / base_rate
+    boundaries = sorted({
+        start,
+        end,
+        *(
+            frame.time_seconds for frame in keyframes
+            if start + 1e-9 < frame.time_seconds < end - 1e-9
+        ),
+    })
+    total_duration = 0.0
+    for interval_start, interval_end in zip(boundaries, boundaries[1:]):
+        steps = 32
+        step = (interval_end - interval_start) / steps
+        end_probe = interval_end - min(
+            1e-8, (interval_end - interval_start) * 1e-6,
+        )
+        weighted = (
+            1.0 / _speed_rate_at(interval_start, base_rate, keyframes)
+            + 1.0 / _speed_rate_at(end_probe, base_rate, keyframes)
+        )
+        for index in range(1, steps):
+            coefficient = 4.0 if index % 2 else 2.0
+            point = interval_start + step * index
+            weighted += coefficient / _speed_rate_at(
+                point, base_rate, keyframes,
+            )
+        total_duration += weighted * step / 3.0
+    return total_duration
+
+
 @dataclass(frozen=True, slots=True)
 class TimelineClip:
     """Instancia editable de un medio dentro de una pista."""
@@ -289,6 +407,7 @@ class TimelineClip:
     audio_noise_reduction: float = 0.0
     voice_denoise_model_path: str = ""
     group_id: str = ""
+    speed_keyframes: tuple[SpeedKeyframe, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -355,7 +474,22 @@ class TimelineClip:
         if any(not isinstance(frame, TransformKeyframe) for frame in keyframes):
             raise ValueError("El clip contiene un fotograma clave no válido.")
         keyframes = tuple(sorted(keyframes, key=lambda frame: frame.time_seconds))
-        clip_duration = (source_end - source_start) / playback_rate
+        speed_keyframes = tuple(self.speed_keyframes)
+        if any(not isinstance(frame, SpeedKeyframe) for frame in speed_keyframes):
+            raise ValueError("El clip contiene un punto de velocidad no válido.")
+        speed_keyframes = tuple(sorted(
+            speed_keyframes, key=lambda frame: frame.time_seconds,
+        ))
+        object.__setattr__(self, "speed_keyframes", speed_keyframes)
+        source_duration = source_end - source_start
+        for index, frame in enumerate(speed_keyframes):
+            if frame.time_seconds > source_duration + 1e-6:
+                raise ValueError("Un punto de velocidad supera la duración de fuente del clip.")
+            if index and frame.time_seconds - speed_keyframes[index - 1].time_seconds <= 1e-6:
+                raise ValueError("Un clip no puede contener dos puntos de velocidad en el mismo instante.")
+        clip_duration = _integrate_speed_curve(
+            0.0, source_duration, playback_rate, speed_keyframes,
+        )
         for index, frame in enumerate(keyframes):
             if frame.time_seconds > clip_duration + 1e-6:
                 raise ValueError("Un fotograma clave supera la duración del clip.")
@@ -388,7 +522,91 @@ class TimelineClip:
 
     @property
     def duration(self) -> float:
-        return (self.source_end - self.source_start) / self.playback_rate
+        return _integrate_speed_curve(
+            0.0, self.source_end - self.source_start,
+            self.playback_rate, self.speed_keyframes,
+        )
+
+    def playback_rate_at_source_offset(self, source_offset: float) -> float:
+        offset = min(
+            self.source_end - self.source_start,
+            max(0.0, float(source_offset)),
+        )
+        return _speed_rate_at(offset, self.playback_rate, self.speed_keyframes)
+
+    def timeline_time_at_source_offset(self, source_offset: float) -> float:
+        offset = min(
+            self.source_end - self.source_start,
+            max(0.0, float(source_offset)),
+        )
+        return _integrate_speed_curve(
+            0.0, offset, self.playback_rate, self.speed_keyframes,
+        )
+
+    def source_offset_at_timeline_time(self, time_seconds: float) -> float:
+        target = min(self.duration, max(0.0, float(time_seconds)))
+        source_duration = self.source_end - self.source_start
+        if target <= 1e-12:
+            return 0.0
+        if target >= self.duration - 1e-12:
+            return source_duration
+        if not self.speed_keyframes:
+            return min(source_duration, target * self.playback_rate)
+        low = 0.0
+        high = self.source_end - self.source_start
+        for _ in range(42):
+            middle = (low + high) / 2.0
+            if self.timeline_time_at_source_offset(middle) < target:
+                low = middle
+            else:
+                high = middle
+        return (low + high) / 2.0
+
+    def source_position_at_elapsed(self, time_seconds: float) -> float:
+        return self.source_start + self.source_offset_at_timeline_time(time_seconds)
+
+    def speed_rate_at_elapsed(self, time_seconds: float) -> float:
+        offset = self.source_offset_at_timeline_time(time_seconds)
+        return self.playback_rate_at_source_offset(offset)
+
+    def speed_profile_sections(
+        self, *, samples_per_curve: int = 12,
+    ) -> tuple[tuple[float, float, float, float], ...]:
+        """Devuelve (fuente inicial, final, inicio local, velocidad media)."""
+        source_duration = self.source_end - self.source_start
+        if not self.speed_keyframes:
+            return ((0.0, source_duration, 0.0, self.playback_rate),)
+        boundaries = sorted({
+            0.0,
+            source_duration,
+            *(frame.time_seconds for frame in self.speed_keyframes),
+        })
+        result: list[tuple[float, float, float, float]] = []
+        local_start = 0.0
+        for curve_start, curve_end in zip(boundaries, boundaries[1:]):
+            if curve_end - curve_start <= 1e-8:
+                continue
+            contains_curve = any(
+                curve_start - 1e-6 <= frame.time_seconds <= curve_end + 1e-6
+                for frame in self.speed_keyframes
+            )
+            sample_count = (
+                max(1, int(samples_per_curve))
+                if contains_curve and samples_per_curve > 1 else 1
+            )
+            for index in range(sample_count):
+                source_a = curve_start + (curve_end - curve_start) * index / sample_count
+                source_b = curve_start + (curve_end - curve_start) * (index + 1) / sample_count
+                elapsed = _integrate_speed_curve(
+                    source_a, source_b, self.playback_rate,
+                    self.speed_keyframes,
+                )
+                if elapsed <= 1e-9:
+                    continue
+                average_rate = (source_b - source_a) / elapsed
+                result.append((source_a, source_b, local_start, average_rate))
+                local_start += elapsed
+        return tuple(result)
 
     @property
     def timeline_end(self) -> float:
@@ -507,6 +725,7 @@ class TimelineClip:
     def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineClip":
         raw_keyframes = value.get("keyframes", [])
         raw_audio_keyframes = value.get("audio_keyframes", [])
+        raw_speed_keyframes = value.get("speed_keyframes", [])
         if (
             not isinstance(raw_keyframes, (list, tuple))
             or any(not isinstance(item, Mapping) for item in raw_keyframes)
@@ -517,6 +736,11 @@ class TimelineClip:
             or any(not isinstance(item, Mapping) for item in raw_audio_keyframes)
         ):
             raise ValueError("La lista de fotogramas de audio no es válida.")
+        if (
+            not isinstance(raw_speed_keyframes, (list, tuple))
+            or any(not isinstance(item, Mapping) for item in raw_speed_keyframes)
+        ):
+            raise ValueError("La lista de puntos de velocidad no es válida.")
         return cls(
             clip_id=value.get("clip_id", ""),
             asset_id=value.get("asset_id", ""),
@@ -525,6 +749,10 @@ class TimelineClip:
             source_start=value.get("source_start", 0.0),
             source_end=value.get("source_end", 0.0),
             playback_rate=value.get("playback_rate", 1.0),
+            speed_keyframes=tuple(
+                SpeedKeyframe.from_mapping(item)
+                for item in raw_speed_keyframes
+            ),
             enabled=value.get("enabled", True),
             label=value.get("label", ""),
             position_x=value.get("position_x", 0.0),
@@ -556,6 +784,9 @@ class TimelineClip:
             "source_start": self.source_start,
             "source_end": self.source_end,
             "playback_rate": self.playback_rate,
+            "speed_keyframes": [
+                frame.to_mapping() for frame in self.speed_keyframes
+            ],
             "enabled": self.enabled,
             "label": self.label,
             "position_x": self.position_x,
@@ -997,5 +1228,5 @@ class TimelineDocument:
 __all__ = [
     "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
     "TimelineClip", "TimelineDocument", "TimelineMarker", "TimelineTrack",
-    "TimelineTransition", "TransformKeyframe", "AudioKeyframe",
+    "TimelineTransition", "TransformKeyframe", "AudioKeyframe", "SpeedKeyframe",
 ]
