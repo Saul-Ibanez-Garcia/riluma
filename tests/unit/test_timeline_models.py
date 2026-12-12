@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from riluma_backend.domain.timeline_models import (
@@ -556,9 +558,9 @@ def test_speed_curve_integrates_source_time_and_round_trips_in_project_payload()
         ),
     )
 
-    assert clip.duration == pytest.approx(10.0 * __import__("math").log(2.0), rel=1e-6)
+    assert clip.duration == pytest.approx(10.0 * math.log(2.0), rel=1e-6)
     midpoint_time = clip.timeline_time_at_source_offset(5.0)
-    assert midpoint_time == pytest.approx(10.0 * __import__("math").log(1.5), rel=1e-6)
+    assert midpoint_time == pytest.approx(10.0 * math.log(1.5), rel=1e-6)
     assert clip.source_offset_at_timeline_time(midpoint_time) == pytest.approx(5.0, abs=1e-6)
     assert clip.source_position_at_elapsed(midpoint_time) == pytest.approx(5.0, abs=1e-6)
     assert clip.speed_rate_at_elapsed(midpoint_time) == pytest.approx(1.5, abs=1e-6)
