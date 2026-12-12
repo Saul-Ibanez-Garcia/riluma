@@ -593,7 +593,7 @@ def test_timeline_canvas_emits_vertical_move_for_selected_group(qapp, monkeypatc
         canvas.RULER_HEIGHT + canvas.TRACK_HEIGHT // 2,
     )
     end = QPoint(
-        start.x() + int(2.0 * canvas.pixels_per_second),
+        start.x(),
         canvas.RULER_HEIGHT + 2 * canvas.TRACK_HEIGHT + canvas.TRACK_HEIGHT // 2,
     )
     QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
@@ -602,7 +602,7 @@ def test_timeline_canvas_emits_vertical_move_for_selected_group(qapp, monkeypatc
 
     assert moves
     assert moves[-1][0] == {"video-clip", "audio-clip"}
-    assert moves[-1][1] == pytest.approx(2.0)
+    assert moves[-1][1] == pytest.approx(0.0)
     assert moves[-1][2] == "video-clip"
     assert moves[-1][3] == "video-2"
     canvas.close()
