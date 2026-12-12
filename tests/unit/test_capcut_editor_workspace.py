@@ -177,3 +177,78 @@ def test_export_button_runs_multipista_renderer_in_background(
     assert window.export_button.isEnabled()
 
     window.close()
+
+def test_capcut_workspace_opens_only_implemented_tool_panels(qapp):
+    window = RilumaEditorWindow()
+
+    assert window.tool_buttons_by_name["Multimedia"].isEnabled()
+    assert window.tool_buttons_by_name["Audio"].isEnabled()
+    assert window.tool_buttons_by_name["Texto"].isEnabled()
+    assert window.tool_buttons_by_name["Subtítulos"].isEnabled()
+    assert window.tool_buttons_by_name["Transiciones"].isEnabled()
+    assert not window.tool_buttons_by_name["Efectos"].isEnabled()
+    assert not window.tool_buttons_by_name["Filtros"].isEnabled()
+
+    window._select_tool("Audio")
+    assert window.tool_workspace.currentIndex() == window._tool_pages["Multimedia"]
+    assert window.asset_heading_label.text() == "Audio"
+    assert window._active_filter == "audio"
+
+    window._select_tool("Texto")
+    assert window.tool_workspace.currentIndex() == window._tool_pages["Texto"]
+    assert window.tool_buttons_by_name["Texto"].isChecked()
+
+    window._select_tool("Subtítulos")
+    assert window.tool_workspace.currentIndex() == window._tool_pages["Subtítulos"]
+
+    window._select_tool("Transiciones")
+    assert window.tool_workspace.currentIndex() == window._tool_pages["Transiciones"]
+
+    assert "background: #1d1f23" in window.styleSheet()
+    assert window.inspector_tabs.count() == 3
+    assert [window.inspector_tabs.tabText(i) for i in range(3)] == [
+        "Vídeo", "Audio", "Texto",
+    ]
+
+    window.close()
+
+
+def test_inspector_changes_context_for_audio_and_text_clips(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    audio_path = tmp_path / "narration.wav"
+    audio_path.write_bytes(b"fake audio")
+    monkeypatch.setattr(
+        editor_window, "probe_media", lambda _path, _stream: (8.0, {"audio"}),
+    )
+
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+
+    assert window._register_asset(audio_path)
+    audio_asset = window.timeline_document.assets[0]
+    audio_clip = window._editor.insert_clip(
+        "audio-1", audio_asset.asset_id, 0.0, 0.0, 8.0,
+    )
+    window._select_clip(audio_clip.clip_id)
+
+    assert window.inspector_tabs.currentIndex() == 1
+    assert window.audio_volume_spin.isEnabled()
+
+    text_asset = TimelineAsset(
+        "title-asset", "", "text", text_content="Título de prueba",
+    )
+    window._editor.add_asset(text_asset)
+    text_track = window._editor.add_track("Títulos", "overlay")
+    text_clip = window._editor.insert_clip(
+        text_track.track_id, text_asset.asset_id, 0.0, 0.0, 3.0,
+    )
+    window._select_clip(text_clip.clip_id)
+
+    assert window.inspector_tabs.currentIndex() == 2
+    assert window.inspector_edit_text_button.isEnabled()
+    assert window.text_tool_edit_button.isEnabled()
+    assert window.subtitle_tool_edit_button.isEnabled()
+
+    window.close()
