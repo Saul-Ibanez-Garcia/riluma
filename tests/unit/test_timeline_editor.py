@@ -6,7 +6,8 @@ import pytest
 
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
+    AudioKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
+    TimelineMarker, TimelineTrack,
 )
 
 
@@ -496,3 +497,69 @@ def test_crossfade_duration_must_be_at_least_one_frame():
 
     with pytest.raises(TimelineEditError, match="al menos un fotograma"):
         editor.add_transition("clip-1", "clip-2", 0.001)
+
+def test_audio_volume_fades_track_gain_and_keyframes_are_reversible():
+    editor = make_editor()
+    clip = add_clip(editor)
+
+    updated = editor.set_clip_audio_properties(
+        clip.clip_id, volume=0.7, fade_in_seconds=0.5, fade_out_seconds=1.0,
+    )
+    assert updated.volume == pytest.approx(0.7)
+    assert updated.fade_in_seconds == pytest.approx(0.5)
+    assert updated.fade_out_seconds == pytest.approx(1.0)
+
+    track = editor.set_track_audio_volume("video-1", 0.4)
+    assert track.volume == pytest.approx(0.4)
+
+    keyed = editor.set_clip_audio_keyframe("clip-1", 1.0, volume=0.2)
+    keyed = editor.set_clip_audio_keyframe("clip-1", 3.0, volume=0.8)
+    assert keyed.audio_volume_at(2.0) == pytest.approx(0.5)
+    keyed = editor.set_clip_audio_keyframe_interpolation(
+        "clip-1", 1.0, "ease_in", tolerance_seconds=0.01,
+    )
+    assert keyed.audio_keyframes[0].interpolation == "ease_in"
+    keyed = editor.remove_clip_audio_keyframe(
+        "clip-1", 3.0, tolerance_seconds=0.01,
+    )
+    assert len(keyed.audio_keyframes) == 1
+
+    assert editor.undo()
+    assert len(editor.document.tracks[0].clips[0].audio_keyframes) == 2
+    assert editor.undo()
+    assert editor.undo()
+    assert editor.document.tracks[0].volume == pytest.approx(1.0)
+    assert editor.redo()
+
+
+def test_audio_automation_survives_split_trim_and_speed_changes():
+    editor = make_editor()
+    clip = add_clip(speed=1.0)
+    audio_frames = (
+        AudioKeyframe(0.0, 1.0),
+        AudioKeyframe(2.0, 0.25, "ease_in"),
+        AudioKeyframe(6.0, 0.75),
+    )
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(clip, audio_keyframes=audio_frames),
+    )
+
+    right = editor.split_clip("clip-1", 9.0, right_clip_id="clip-right")
+    left = next(
+        item for item in editor.document.tracks[0].clips
+        if item.clip_id == "clip-1"
+    )
+    assert left.audio_keyframes[-1].time_seconds == pytest.approx(4.0)
+    assert right.volume == pytest.approx(0.625)
+    assert right.audio_keyframes[0].time_seconds == 0.0
+    assert right.audio_keyframes[-1].time_seconds == pytest.approx(2.0)
+
+    trimmed = editor.trim_clip(
+        "clip-right", right.source_start + 1.0, right.source_end,
+    )
+    assert trimmed.audio_keyframes[0].time_seconds == 0.0
+    assert all(frame.time_seconds <= trimmed.duration for frame in trimmed.audio_keyframes)
+
+    sped = editor.set_clip_speed("clip-right", 2.0)
+    assert all(frame.time_seconds <= sped.duration for frame in sped.audio_keyframes)
