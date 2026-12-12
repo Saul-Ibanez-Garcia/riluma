@@ -252,3 +252,48 @@ def test_inspector_changes_context_for_audio_and_text_clips(
     assert window.subtitle_tool_edit_button.isEnabled()
 
     window.close()
+
+def test_text_workspace_button_creates_a_timeline_title(
+    qapp, monkeypatch,
+):
+    window = RilumaEditorWindow()
+    text_values = {
+        "text_content": "Título creado desde el panel",
+        "font_family": "DejaVu Sans",
+        "font_size": 68,
+        "font_color": "#FFFFFF",
+        "outline_color": "#000000",
+        "outline_width": 3.0,
+        "background_color": "",
+        "alignment": "center",
+    }
+    monkeypatch.setattr(
+        window, "_request_text_values",
+        lambda *_args, **_kwargs: text_values,
+    )
+    monkeypatch.setattr(
+        editor_window.QInputDialog, "getDouble",
+        lambda *_args, **_kwargs: (3.0, True),
+    )
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+
+    window._select_tool("Texto")
+    window.text_tool_add_title_button.click()
+
+    overlay_tracks = [
+        track for track in window.timeline_document.tracks
+        if track.kind == "overlay"
+    ]
+    assert len(overlay_tracks) == 1
+    assert len(overlay_tracks[0].clips) == 1
+    clip = overlay_tracks[0].clips[0]
+    asset = next(
+        asset for asset in window.timeline_document.assets
+        if asset.asset_id == clip.asset_id
+    )
+    assert asset.text_content == "Título creado desde el panel"
+    assert clip.label.startswith("Título:")
+    assert window._selected_clip_id == clip.clip_id
+
+    window.close()
