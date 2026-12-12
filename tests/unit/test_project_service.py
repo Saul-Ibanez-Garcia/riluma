@@ -493,7 +493,7 @@ def test_project_service_persists_inline_title_without_a_source_file(tmp_path: P
     service = ProjectService(tmp_path / "projects")
     destination = tmp_path / "Proyecto.riluma.json"
 
-    service.save_project(
+    service.save_document(
         destination,
         {
             "project_name": timeline.name,
