@@ -8,7 +8,7 @@ Selecciona un clip que pertenezca a la pista que quieres configurar y usa **Func
 - **Música** identifica las pistas que pueden reducir su nivel cuando haya voz.
 - **Efectos** y **General** participan en la mezcla normal sin activar ducking.
 
-Activa **Atenuar música cuando habla la voz** en las pistas de música. La relación de compresión y la atenuación máxima se pueden ajustar desde el inspector. El render usa el compresor sidechain de FFmpeg; el ajuste de atenuación limita la mezcla comprimida con la señal original para controlar la profundidad máxima. El monitor en vivo utiliza los intervalos de los clips de voz con rampas de ataque y recuperación, por lo que sirve como referencia de montaje, no como medidor RMS de la señal vocal.
+Activa **Atenuar música cuando habla la voz** en las pistas de música. El umbral, la relación de compresión, el ataque, la liberación y la atenuación máxima se pueden ajustar desde el inspector. El render usa el compresor sidechain de FFmpeg; el ajuste de atenuación limita la mezcla comprimida con la señal original para controlar la profundidad máxima. El monitor en vivo utiliza los intervalos de los clips de voz con rampas de ataque y recuperación, por lo que sirve como referencia de montaje, no como medidor RMS de la señal vocal.
 
 ## Normalización y limpieza
 
