@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:52:10.412Z",
+  "updated_at_utc": "2026-12-12T04:52:41.612Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -43,13 +43,13 @@
     "implementation_commit": "0e035a4c51604b7bf06e32328056b5bf06e76131",
     "validation": {
       "workflow_run_id": null,
-      "ci_status": "pending_after_latest_push",
+      "ci_status": "queued",
       "ci_conclusion": null,
       "checked_at_utc": "2026-12-12T04:46:52.067Z",
       "checked_head_sha": "0e035a4c51604b7bf06e32328056b5bf06e76131",
       "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48932559885",
       "test_job_status": "in_progress: Install system multimedia tools",
-      "local_tests": "not_run: no source checkout available in this environment",
+      "local_tests": "pending CI; local pytest no ejecutado en este entorno",
       "ffmpeg_geq_smoke_test": "passed locally with FFmpeg 7.1.5; animated geq alpha filter accepted",
       "ffmpeg_blend_modes_smoke_test": "passed locally with FFmpeg 7.1.5 for screen, lighten, addition, softlight, overlay and multiply",
       "test_scope_added": [
@@ -58,8 +58,8 @@
         "roll_edit: recorta o desplaza keyframes para ambos lados del corte",
         "set_clip_speed / speed keyframes: remapea tiempos al nuevo perfil de velocidad"
       ],
-      "previous_workflow_run_id": 48932559885,
-      "previous_run_note": "48932559885 valida el commit inicial 6c80d8d; debe repetirse para el commit actual."
+      "previous_workflow_run_id": 48932971757,
+      "previous_run_note": "48932971757 falló únicamente en Validate work continuity state por current_focus.status=in_review; corregido a in_progress."
     }
   },
   "current_focus": {

@@ -1648,3 +1648,22 @@ def test_roll_edit_keeps_mask_effect_keyframes_inside_both_clips(delta):
         assert [frame.time_seconds for frame in updated_right.effects[0].keyframes] == pytest.approx(
             [2.0, 4.0, 6.0, 8.0],
         )
+
+
+def test_slip_clip_keeps_mask_keyframes_in_local_timeline_time():
+    editor = make_editor()
+    clip = add_clip(editor)
+    effect = _animated_mask_effect()
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(clip, effects=(effect,)),
+    )
+
+    slipped = editor.slip_clip(clip.clip_id, 1.0)
+
+    assert slipped.source_start == pytest.approx(3.0)
+    assert slipped.source_end == pytest.approx(11.0)
+    assert slipped.effects[0].keyframes == effect.keyframes
+    assert slipped.effects[0].parameter_at("center_x", 2.0) == pytest.approx(
+        effect.parameter_at("center_x", 2.0),
+    )
