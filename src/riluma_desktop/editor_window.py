@@ -1684,7 +1684,13 @@ class RilumaEditorWindow(QMainWindow):
             self.remove_audio_keyframe_button,
         ):
             control.setEnabled(False)
-        return panel
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(294)
+        scroll.setWidget(panel)
+        return scroll
 
     @staticmethod
     def _make_transform_spin(
@@ -2810,8 +2816,17 @@ class RilumaEditorWindow(QMainWindow):
 
     def _apply_clip_audio(self) -> None:
         clip = self._selected_clip()
-        track, selected = self._find_clip(self._selected_clip_id)
+        track, _selected = self._find_clip(self._selected_clip_id)
         if clip is None or track is None:
+            return
+        fade_in = self.audio_fade_in_spin.value()
+        fade_out = self.audio_fade_out_spin.value()
+        if fade_in + fade_out > clip.duration + 1e-6:
+            self.statusBar().showMessage(
+                "La suma de los fundidos no puede superar la duración del clip.",
+                5000,
+            )
+            self._refresh_timeline()
             return
         try:
             if clip.audio_keyframes:
@@ -2827,8 +2842,8 @@ class RilumaEditorWindow(QMainWindow):
                 )
             self._editor.set_clip_audio_properties(
                 clip.clip_id,
-                fade_in_seconds=self.audio_fade_in_spin.value(),
-                fade_out_seconds=self.audio_fade_out_spin.value(),
+                fade_in_seconds=fade_in,
+                fade_out_seconds=fade_out,
             )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo ajustar el audio: {exc}", 5000)
