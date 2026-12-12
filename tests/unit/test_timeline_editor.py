@@ -568,3 +568,43 @@ def test_audio_automation_survives_split_trim_and_speed_changes():
 
     sped = editor.set_clip_speed("clip-right", 2.0)
     assert all(frame.time_seconds <= sped.duration for frame in sped.audio_keyframes)
+
+def test_audio_processing_and_track_routing_are_reversible():
+    editor = make_editor()
+    clip = add_clip(editor)
+
+    processed = editor.set_clip_audio_processing(
+        clip.clip_id,
+        normalize=True,
+        target_lufs=-15.0,
+        noise_reduction=0.4,
+        voice_denoise_model_path="/models/voice.rnnn",
+    )
+    assert processed.audio_normalize is True
+    assert processed.audio_target_lufs == pytest.approx(-15.0)
+    assert processed.audio_noise_reduction == pytest.approx(0.4)
+    assert processed.voice_denoise_model_path == "/models/voice.rnnn"
+
+    music_track = editor.set_track_audio_routing(
+        "audio-1",
+        role="music",
+        ducking_enabled=True,
+        ducking_ratio=6.0,
+        ducking_attenuation_db=14.0,
+        ducking_attack_ms=32,
+        ducking_release_ms=520,
+    )
+    assert music_track.audio_role == "music"
+    assert music_track.ducking_enabled is True
+    assert music_track.ducking_ratio == pytest.approx(6.0)
+    assert music_track.ducking_attenuation_db == pytest.approx(14.0)
+
+    assert editor.undo()
+    assert editor.document.tracks[1].audio_role == "standard"
+    assert editor.undo()
+    restored = editor.document.tracks[0].clips[0]
+    assert restored.audio_normalize is False
+    assert restored.audio_noise_reduction == 0.0
+    assert restored.voice_denoise_model_path == ""
+    assert editor.redo()
+    assert editor.document.tracks[0].clips[0].audio_normalize is True
