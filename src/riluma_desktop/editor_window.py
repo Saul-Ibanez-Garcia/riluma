@@ -601,7 +601,7 @@ class TimelineCanvas(QWidget):
             painter.drawLine(
                 int(marker_x), 14, int(marker_x), self.RULER_HEIGHT - 2,
             )
-            painter.setPen(QColor("#7b4b10" if selected else "#8d6b3f"))
+            painter.setPen(QColor("#f2c078" if selected else "#d6ad72"))
             painter.drawText(
                 int(marker_x + 7), 29,
                 marker.label[:16],
@@ -3913,13 +3913,23 @@ class RilumaEditorWindow(QMainWindow):
         has_selected_text = bool(
             selected_asset is not None and selected_asset.media_type == "text"
         )
+        selected_track = (
+            self._find_clip(selected_clip.clip_id)[0]
+            if selected_clip is not None else None
+        )
+        has_selected_subtitle = bool(
+            has_selected_text and selected_track is not None
+            and selected_track.kind == "subtitle"
+        )
         for text_button_name in (
             "edit_text_button", "text_tool_edit_button",
-            "subtitle_tool_edit_button", "inspector_edit_text_button",
+            "inspector_edit_text_button",
         ):
             text_button = getattr(self, text_button_name, None)
             if text_button is not None:
                 text_button.setEnabled(has_selected_text)
+        if hasattr(self, "subtitle_tool_edit_button"):
+            self.subtitle_tool_edit_button.setEnabled(has_selected_subtitle)
         if hasattr(self, "add_transition_button"):
             self.add_transition_button.setEnabled(
                 not self._selected_transition_id
