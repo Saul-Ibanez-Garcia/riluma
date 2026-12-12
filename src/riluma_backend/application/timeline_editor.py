@@ -6,8 +6,8 @@ import math
 from uuid import uuid4
 
 from ..domain.timeline_models import (
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
-    TimelineTransition, TransformKeyframe,
+    AudioKeyframe, TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker,
+    TimelineTrack, TimelineTransition, TransformKeyframe,
 )
 
 
@@ -445,6 +445,164 @@ class TimelineEditor:
             raise TimelineEditError(str(exc)) from exc
         self._replace_clip(track, updated_clip)
         return updated_clip
+
+    def set_clip_audio_properties(
+        self,
+        clip_id: str,
+        *,
+        volume: float | None = None,
+        fade_in_seconds: float | None = None,
+        fade_out_seconds: float | None = None,
+    ) -> TimelineClip:
+        """Actualiza volumen y fundidos de un clip con undo/redo."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        changes = {
+            key: value
+            for key, value in {
+                "volume": volume,
+                "fade_in_seconds": fade_in_seconds,
+                "fade_out_seconds": fade_out_seconds,
+            }.items()
+            if value is not None
+        }
+        if not changes:
+            return clip
+        try:
+            updated = replace(clip, **changes)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated)
+        return updated
+
+    def set_track_audio_volume(self, track_id: str, volume: float) -> TimelineTrack:
+        """Cambia el nivel general de una pista de audio con historial reversible."""
+        track = self._track(track_id)
+        self._require_unlocked(track)
+        try:
+            updated = replace(track, volume=volume)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_track(updated)
+        return updated
+
+    def set_clip_audio_keyframe(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        *,
+        volume: float | None = None,
+    ) -> TimelineClip:
+        """Inserta o actualiza un punto de automatización en tiempo local."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            key_time = float(time_seconds)
+            current = clip.audio_volume_at(key_time)
+            frame = AudioKeyframe(
+                time_seconds=key_time,
+                volume=current if volume is None else volume,
+                interpolation=next(
+                    (
+                        item.interpolation for item in clip.audio_keyframes
+                        if abs(item.time_seconds - key_time) <= 1e-6
+                    ),
+                    "linear",
+                ),
+            )
+            if frame.time_seconds > clip.duration + 1e-6:
+                raise ValueError("El fotograma de audio supera la duración del clip.")
+            remaining = tuple(
+                item for item in clip.audio_keyframes
+                if abs(item.time_seconds - frame.time_seconds) > 1e-6
+            )
+            updated = replace(
+                clip,
+                audio_keyframes=tuple(sorted(
+                    (*remaining, frame), key=lambda item: item.time_seconds,
+                )),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated)
+        return updated
+
+    def remove_clip_audio_keyframe(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Elimina el punto de automatización más cercano a la posición dada."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            target = float(time_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(target) or not math.isfinite(tolerance)
+                or target < 0.0 or tolerance < 0.0
+            ):
+                raise ValueError("El tiempo o la tolerancia del fotograma de audio no son válidos.")
+            if not clip.audio_keyframes:
+                raise ValueError("El clip no contiene fotogramas de audio.")
+            nearest = min(
+                clip.audio_keyframes,
+                key=lambda item: abs(item.time_seconds - target),
+            )
+            if abs(nearest.time_seconds - target) > tolerance + 1e-6:
+                raise ValueError("No hay un fotograma de audio en la posición actual.")
+            updated = replace(
+                clip,
+                audio_keyframes=tuple(
+                    item for item in clip.audio_keyframes if item != nearest
+                ),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated)
+        return updated
+
+    def set_clip_audio_keyframe_interpolation(
+        self,
+        clip_id: str,
+        time_seconds: float,
+        interpolation: str,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineClip:
+        """Cambia la curva de salida del punto de volumen seleccionado."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        try:
+            target = float(time_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(target) or not math.isfinite(tolerance)
+                or target < 0.0 or tolerance < 0.0
+            ):
+                raise ValueError("El tiempo o la tolerancia del fotograma de audio no son válidos.")
+            if not clip.audio_keyframes:
+                raise ValueError("El clip no contiene fotogramas de audio.")
+            nearest = min(
+                clip.audio_keyframes,
+                key=lambda item: abs(item.time_seconds - target),
+            )
+            if abs(nearest.time_seconds - target) > tolerance + 1e-6:
+                raise ValueError("No hay un fotograma de audio en la posición actual.")
+            updated_frame = replace(nearest, interpolation=interpolation)
+            updated = replace(
+                clip,
+                audio_keyframes=tuple(
+                    updated_frame if item == nearest else item
+                    for item in clip.audio_keyframes
+                ),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated)
+        return updated
 
     def reset_clip_transform(self, clip_id: str) -> TimelineClip:
         """Restablece la transformación base y elimina la animación del clip."""
