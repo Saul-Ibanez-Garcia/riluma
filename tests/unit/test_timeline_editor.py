@@ -1172,3 +1172,43 @@ def test_slip_and_roll_respect_source_limits_and_transitions_atomically():
     with pytest.raises(TimelineEditError, match="transiciones asociadas"):
         editor.roll_edit("clip-1", "next", 0.25)
     assert editor.document == before
+
+
+
+def test_roll_uses_integrated_speed_curves_to_preserve_the_shared_edit_duration():
+    editor = make_editor()
+    left = TimelineClip(
+        "variable-left", "asset-1", "video-1", 5.0, 0.0, 4.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(4.0, 2.0),
+        ),
+    )
+    right_start = left.timeline_end
+    right = TimelineClip(
+        "variable-right", "asset-1", "video-1", right_start, 4.0, 8.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.5),
+            SpeedKeyframe(4.0, 1.0),
+        ),
+    )
+    editor._replace_track(replace(
+        editor._track("video-1"),
+        clips=(left, right),
+    ))
+
+    source_delta = right.source_offset_at_timeline_time(0.5)
+    left_after, right_after = editor.roll_edit(
+        left.clip_id, right.clip_id, 0.5,
+    )
+
+    assert left_after.timeline_end == pytest.approx(right_after.timeline_start)
+    assert left_after.duration == pytest.approx(left.duration + 0.5, abs=1e-5)
+    assert right_after.duration == pytest.approx(right.duration - 0.5, abs=1e-5)
+    assert right_after.source_start == pytest.approx(
+        right.source_start + source_delta, abs=1e-6,
+    )
+    assert right_after.timeline_end == pytest.approx(right.timeline_end, abs=1e-5)
+    assert right_after.speed_rate_at_elapsed(0.0) == pytest.approx(
+        right.playback_rate_at_source_offset(source_delta), abs=1e-5,
+    )
