@@ -410,6 +410,8 @@ def main() -> int:
         "--hidden-import", "reel_constants",
         "--hidden-import", "riluma_desktop.main",
         "--hidden-import", "riluma_desktop.editor_window",
+        "--hidden-import", "riluma_desktop.audio_separation_worker",
+        "--hidden-import", "riluma_backend.infrastructure.audio_stem_separation",
         "--hidden-import", "riluma_desktop.media_helpers",
         "--hidden-import", "PySide6.QtMultimedia",
         "--hidden-import", "PySide6.QtMultimediaWidgets",
