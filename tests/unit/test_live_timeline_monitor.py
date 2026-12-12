@@ -485,3 +485,106 @@ def test_live_monitor_applies_clip_and_track_audio_gain(qapp, monkeypatch):
         assert compositor._layers["video-clip"].audio_output.volume == 0.0
     finally:
         compositor.close()
+
+def test_live_monitor_applies_ducking_around_narration_intervals(qapp, monkeypatch):
+    class FakeSignal:
+        def connect(self, callback):
+            self.callback = callback
+
+    class FakeAudioOutput:
+        def __init__(self, _parent=None):
+            self.volume = 1.0
+
+        def setVolume(self, value):
+            self.volume = value
+
+        def deleteLater(self):
+            pass
+
+    class FakePlayer:
+        class PlaybackState:
+            PlayingState = 1
+
+        def __init__(self, _parent=None):
+            self.errorOccurred = FakeSignal()
+            self._position = 0
+            self._state = 0
+
+        def setAudioOutput(self, output):
+            self.audio_output = output
+
+        def setVideoOutput(self, _output):
+            pass
+
+        def setSource(self, _source):
+            pass
+
+        def setPlaybackRate(self, _rate):
+            pass
+
+        def position(self):
+            return self._position
+
+        def setPosition(self, value):
+            self._position = value
+
+        def playbackState(self):
+            return self._state
+
+        def play(self):
+            self._state = self.PlaybackState.PlayingState
+
+        def pause(self):
+            self._state = 0
+
+        def stop(self):
+            self._state = 0
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(live_timeline_monitor, "QMediaPlayer", FakePlayer)
+    monkeypatch.setattr(live_timeline_monitor, "QAudioOutput", FakeAudioOutput)
+
+    music_asset = TimelineAsset("music", "/tmp/music.wav", "audio", 8.0)
+    voice_asset = TimelineAsset("voice", "/tmp/voice.wav", "audio", 8.0)
+    music_clip = TimelineClip("music-clip", "music", "music-track", 0.0, 0.0, 4.0)
+    voice_clip = TimelineClip("voice-clip", "voice", "voice-track", 1.0, 0.0, 2.0)
+    music_track = TimelineTrack(
+        "music-track", "Música", "audio", 0, (music_clip,),
+        audio_role="music",
+        ducking_enabled=True,
+        ducking_attenuation_db=12.0,
+        ducking_attack_ms=200,
+        ducking_release_ms=400,
+    )
+    voice_track = TimelineTrack(
+        "voice-track", "Voz", "audio", 1, (voice_clip,), audio_role="voice",
+    )
+    document = TimelineDocument(
+        "Ducking en vivo",
+        assets=(music_asset, voice_asset),
+        tracks=(music_track, voice_track),
+    )
+    compositor = LiveTimelineCompositor(QGraphicsScene(), qapp)
+
+    try:
+        compositor.set_document(document, position_seconds=0.0)
+        music_layer = compositor._layers["music-clip"]
+        target_gain = 10.0 ** (-12.0 / 20.0)
+        assert music_layer.audio_output.volume == pytest.approx(1.0)
+
+        compositor.seek(0.9)
+        assert music_layer.audio_output.volume == pytest.approx(
+            1.0 - ((1.0 - target_gain) * 0.5),
+        )
+
+        compositor.seek(1.5)
+        assert music_layer.audio_output.volume == pytest.approx(target_gain)
+
+        compositor.seek(3.2)
+        assert music_layer.audio_output.volume == pytest.approx(
+            target_gain + ((1.0 - target_gain) * 0.5),
+        )
+    finally:
+        compositor.close()
