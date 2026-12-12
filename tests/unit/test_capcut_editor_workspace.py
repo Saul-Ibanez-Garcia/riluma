@@ -362,10 +362,18 @@ def test_timeline_canvas_supports_control_and_shift_multi_selection(qapp):
     canvas.close()
 
 
-def test_editor_copy_paste_duplicate_and_group_commands(qapp, tmp_path: Path):
+def test_editor_copy_paste_duplicate_and_group_commands(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    monkeypatch.setattr(
+        editor_window.TimelineCanvas, "_request_asset_preview",
+        lambda *_args: None,
+    )
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"fake video")
     window = RilumaEditorWindow()
     asset = TimelineAsset(
-        "asset-edit", str(tmp_path / "source.mp4"), "video", 60.0,
+        "asset-edit", str(source), "video", 60.0,
     )
     window._editor.add_asset(asset)
     first = window._editor.insert_clip(
@@ -412,10 +420,18 @@ def test_editor_copy_paste_duplicate_and_group_commands(qapp, tmp_path: Path):
     window.close()
 
 
-def test_editor_ripple_delete_command_closes_gap_and_undo_restores_it(qapp, tmp_path: Path):
+def test_editor_ripple_delete_command_closes_gap_and_undo_restores_it(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    monkeypatch.setattr(
+        editor_window.TimelineCanvas, "_request_asset_preview",
+        lambda *_args: None,
+    )
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"fake video")
     window = RilumaEditorWindow()
     asset = TimelineAsset(
-        "asset-ripple", str(tmp_path / "source.mp4"), "video", 60.0,
+        "asset-ripple", str(source), "video", 60.0,
     )
     window._editor.add_asset(asset)
     first = window._editor.insert_clip(
