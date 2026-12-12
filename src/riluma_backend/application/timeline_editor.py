@@ -312,6 +312,10 @@ class TimelineEditor:
             source_end=new_end,
             playback_rate=new_speed_rate,
             speed_keyframes=new_speed_keyframes,
+            keyframes=(),
+            audio_keyframes=(),
+            fade_in_seconds=0.0,
+            fade_out_seconds=0.0,
         ).duration
         new_timeline_start = clip.timeline_start + trim_offset
         keyframes = clip.keyframes
@@ -657,6 +661,35 @@ class TimelineEditor:
         return updated_clip
 
 
+    @staticmethod
+    def _retime_speed_curve(
+        clip: TimelineClip,
+        speed_keyframes: tuple[SpeedKeyframe, ...],
+    ) -> TimelineClip:
+        """Ajusta los keyframes locales cuando cambia la duración de una curva."""
+        candidate = replace(
+            clip,
+            speed_keyframes=speed_keyframes,
+            keyframes=(),
+            audio_keyframes=(),
+            fade_in_seconds=0.0,
+            fade_out_seconds=0.0,
+        )
+        time_scale = candidate.duration / clip.duration
+        return replace(
+            candidate,
+            keyframes=tuple(
+                replace(frame, time_seconds=frame.time_seconds * time_scale)
+                for frame in clip.keyframes
+            ),
+            audio_keyframes=tuple(
+                replace(frame, time_seconds=frame.time_seconds * time_scale)
+                for frame in clip.audio_keyframes
+            ),
+            fade_in_seconds=clip.fade_in_seconds * time_scale,
+            fade_out_seconds=clip.fade_out_seconds * time_scale,
+        )
+
     def set_clip_speed_keyframe(
         self,
         clip_id: str,
@@ -667,6 +700,7 @@ class TimelineEditor:
         """Añade o actualiza un punto de velocidad en segundos de fuente relativos."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         self._require_transition_free(clip_id)
         try:
             offset = float(source_offset_seconds)
@@ -682,9 +716,9 @@ class TimelineEditor:
                 frame for frame in clip.speed_keyframes
                 if abs(frame.time_seconds - keyframe.time_seconds) > 1e-6
             )
-            updated = replace(
+            updated = self._retime_speed_curve(
                 clip,
-                speed_keyframes=tuple(sorted(
+                tuple(sorted(
                     (*remaining, keyframe),
                     key=lambda frame: frame.time_seconds,
                 )),
@@ -704,6 +738,7 @@ class TimelineEditor:
         """Elimina el punto de velocidad más próximo dentro de la tolerancia."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         try:
             target = float(source_offset_seconds)
             tolerance = float(tolerance_seconds)
@@ -720,9 +755,9 @@ class TimelineEditor:
             )
             if abs(nearest.time_seconds - target) > tolerance + 1e-6:
                 raise ValueError("No hay un punto de velocidad en la posición actual.")
-            updated = replace(
+            updated = self._retime_speed_curve(
                 clip,
-                speed_keyframes=tuple(
+                tuple(
                     frame for frame in clip.speed_keyframes if frame != nearest
                 ),
             )
@@ -743,6 +778,7 @@ class TimelineEditor:
         """Mueve y cambia un punto de la curva sin crear puntos duplicados."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         try:
             old_offset = float(source_offset_seconds)
             new_offset = float(new_source_offset_seconds)
@@ -772,9 +808,9 @@ class TimelineEditor:
                 for frame in clip.speed_keyframes
             ):
                 raise ValueError("Ya existe un punto de velocidad en ese instante.")
-            updated = replace(
+            updated = self._retime_speed_curve(
                 clip,
-                speed_keyframes=tuple(sorted(
+                tuple(sorted(
                     (
                         moved if frame == nearest else frame
                         for frame in clip.speed_keyframes
@@ -797,6 +833,7 @@ class TimelineEditor:
     ) -> TimelineClip:
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         try:
             target = float(source_offset_seconds)
             tolerance = float(tolerance_seconds)
@@ -814,9 +851,9 @@ class TimelineEditor:
             ):
                 raise ValueError("No hay un punto de velocidad en la posición actual.")
             updated_frame = replace(nearest, interpolation=interpolation)
-            updated = replace(
+            updated = self._retime_speed_curve(
                 clip,
-                speed_keyframes=tuple(
+                tuple(
                     updated_frame if frame == nearest else frame
                     for frame in clip.speed_keyframes
                 ),
