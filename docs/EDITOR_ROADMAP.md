@@ -126,8 +126,9 @@ Las transformaciones y sus fotogramas clave se almacenan en cada clip y se inclu
 - [x] Eliminar varios clips en una sola operación reversible.
 - [x] Ripple Delete por pista, con comprobaciones para impedir huecos ambiguos o solapamientos destructivos.
 - [x] Añadir comandos al menú Editar y atajos de teclado.
-- [ ] Edición de inserción/sobrescritura con desplazamiento temporal de varias pistas.
-- [ ] Ripple Delete global sincronizado entre todas las pistas.
+- [x] Inserción ripple de medios con apertura sincronizada del espacio en todas las pistas.
+- [x] Sobrescritura por intervalos, conservando los fragmentos no afectados sin desplazar contenido posterior.
+- [x] Ripple Delete global sincronizado, con recorte de clips que cruzan los intervalos y desplazamiento de marcadores.
 - [ ] Copiar transiciones junto con grupos de clips.
 - [ ] Selección con marco y arrastre de clips desde varias pistas.
 
