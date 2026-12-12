@@ -3858,6 +3858,9 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._selected_transition_id = transition_id
         self._selected_clip_id = transition.from_clip_id
+        self._selected_clip_ids = {
+            transition.from_clip_id, transition.to_clip_id,
+        }
         outgoing = self._find_clip(transition.from_clip_id)[1]
         if outgoing is not None:
             self._playhead_seconds = outgoing.timeline_end - transition.duration_seconds / 2.0
@@ -4058,17 +4061,29 @@ class RilumaEditorWindow(QMainWindow):
         ]
         has_selection = bool(selected_clips)
         grouped = any(clip.group_id for clip in selected_clips)
+        transition_clip_ids = {
+            clip_id
+            for transition in self._editor.document.transitions
+            for clip_id in (transition.from_clip_id, transition.to_clip_id)
+        }
+        selection_has_transition = any(
+            clip.clip_id in transition_clip_ids for clip in selected_clips
+        )
         same_track = len({
             self._find_clip(clip.clip_id)[0].track_id
             for clip in selected_clips
             if self._find_clip(clip.clip_id)[0] is not None
         }) == 1
-        self.edit_actions["copy"].setEnabled(has_selection)
+        self.edit_actions["copy"].setEnabled(has_selection and not selection_has_transition)
         self.edit_actions["delete"].setEnabled(has_selection)
-        self.edit_actions["duplicate"].setEnabled(has_selection)
-        self.edit_actions["group"].setEnabled(len(selected_clips) >= 2)
+        self.edit_actions["duplicate"].setEnabled(has_selection and not selection_has_transition)
+        self.edit_actions["group"].setEnabled(
+            len(selected_clips) >= 2 and not selection_has_transition
+        )
         self.edit_actions["ungroup"].setEnabled(grouped)
-        self.edit_actions["ripple_delete"].setEnabled(has_selection and same_track)
+        self.edit_actions["ripple_delete"].setEnabled(
+            has_selection and same_track and not selection_has_transition
+        )
         self.edit_actions["paste"].setEnabled(bool(self._clipboard_clips))
 
     def _trim_clip(self, clip_id: str, source_start: float, source_end: float) -> None:
