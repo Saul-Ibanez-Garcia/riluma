@@ -306,9 +306,13 @@ class TimelineEditor:
                     < source_offset_end - 1e-6
                 ),
             )
-        new_duration = _integrate_speed_duration(
-            0.0, new_end - new_start, new_speed_rate, new_speed_keyframes,
-        )
+        new_duration = replace(
+            clip,
+            source_start=new_start,
+            source_end=new_end,
+            playback_rate=new_speed_rate,
+            speed_keyframes=new_speed_keyframes,
+        ).duration
         new_timeline_start = clip.timeline_start + trim_offset
         keyframes = clip.keyframes
         if keyframes:
