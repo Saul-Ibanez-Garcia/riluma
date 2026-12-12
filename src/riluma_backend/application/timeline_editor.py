@@ -32,11 +32,23 @@ def _snapshot_effect_keyframe(
     effect: TimelineEffect,
     source_time: float,
     target_time: float,
-) -> EffectKeyframe:
+) -> EffectKeyframe | None:
+    source_time = max(0.0, source_time)
+    active_parameters = {
+        name: effect.parameter_at(name, source_time)
+        for name in effect.parameter_values
+        if any(
+            name in frame.parameter_values
+            and frame.time_seconds <= source_time + 1e-6
+            for frame in effect.keyframes
+        )
+    }
+    if not active_parameters:
+        return None
     return EffectKeyframe(
         time_seconds=max(0.0, target_time),
-        parameters=effect.parameters_at(max(0.0, source_time)),
-        interpolation=_effect_interpolation_at(effect, max(0.0, source_time)),
+        parameters=active_parameters,
+        interpolation=_effect_interpolation_at(effect, source_time),
     )
 
 
@@ -53,12 +65,15 @@ def _split_effect_stack(
             right_effects.append(effect)
             continue
         snapshot = _snapshot_effect_keyframe(effect, split_time, split_time)
-        left_frames = tuple(
-            frame for frame in effect.keyframes
-            if frame.time_seconds < split_time - 1e-6
-        ) + (snapshot,)
+        left_frames = (
+            *(
+                frame for frame in effect.keyframes
+                if frame.time_seconds < split_time - 1e-6
+            ),
+            *((snapshot,) if snapshot is not None else ()),
+        )
         right_frames = (
-            replace(snapshot, time_seconds=0.0),
+            *((replace(snapshot, time_seconds=0.0),) if snapshot is not None else ()),
             *(
                 replace(frame, time_seconds=frame.time_seconds - split_time)
                 for frame in effect.keyframes
@@ -84,7 +99,7 @@ def _trim_effect_stack(
         if start_time > 1e-6:
             snapshot = _snapshot_effect_keyframe(effect, start_time, 0.0)
             frames = (
-                snapshot,
+                *((snapshot,) if snapshot is not None else ()),
                 *(
                     replace(frame, time_seconds=frame.time_seconds - start_time)
                     for frame in effect.keyframes
