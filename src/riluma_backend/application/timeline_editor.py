@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from ..domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
-    TransformKeyframe,
+    TimelineTransition, TransformKeyframe,
 )
 
 
@@ -138,6 +138,7 @@ class TimelineEditor:
     def split_clip(self, clip_id: str, timeline_position: float, *, right_clip_id: str | None = None) -> TimelineClip:
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         position = float(timeline_position)
         tolerance = 1e-6
         if not clip.timeline_start + tolerance < position < clip.timeline_end - tolerance:
@@ -192,6 +193,7 @@ class TimelineEditor:
         """Ajusta los límites de fuente y desplaza el inicio según los fotogramas retirados."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         try:
             new_start, new_end = float(source_start), float(source_end)
         except (TypeError, ValueError, OverflowError) as exc:
@@ -231,6 +233,7 @@ class TimelineEditor:
     ) -> TimelineClip:
         source_track, clip = self._find_clip(clip_id)
         self._require_unlocked(source_track)
+        self._require_transition_free(clip_id)
         destination = self._track(target_track_id or source_track.track_id)
         self._require_unlocked(destination)
         updated_clip = replace(
@@ -259,6 +262,7 @@ class TimelineEditor:
     def set_clip_speed(self, clip_id: str, playback_rate: float) -> TimelineClip:
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         try:
             new_rate = float(playback_rate)
             if not 0.1 <= new_rate <= 16.0:
@@ -462,10 +466,167 @@ class TimelineEditor:
     def remove_clip(self, clip_id: str) -> None:
         track, _clip = self._find_clip(clip_id)
         self._require_unlocked(track)
+        self._require_transition_free(clip_id)
         updated_track = replace(
             track, clips=tuple(item for item in track.clips if item.clip_id != clip_id),
         )
         self._replace_track(updated_track)
+
+    def add_transition(
+        self,
+        from_clip_id: str,
+        to_clip_id: str,
+        duration_seconds: float = 0.5,
+        *,
+        kind: str = "crossfade",
+        transition_id: str | None = None,
+    ) -> TimelineTransition:
+        """Crea una disolución solapando clips visuales adyacentes y desplazando lo posterior."""
+        from_track, outgoing = self._find_clip(from_clip_id)
+        to_track, incoming = self._find_clip(to_clip_id)
+        if from_track.track_id != to_track.track_id:
+            raise TimelineEditError("Los clips deben estar en la misma pista para crear una transición.")
+        self._require_unlocked(from_track)
+        if from_track.kind not in {"video", "overlay"}:
+            raise TimelineEditError("Las transiciones solo están disponibles en pistas de vídeo.")
+        if self._asset(outgoing.asset_id).media_type not in {"video", "image"}:
+            raise TimelineEditError("El clip de origen no es visual.")
+        if self._asset(incoming.asset_id).media_type not in {"video", "image"}:
+            raise TimelineEditError("El clip de destino no es visual.")
+        self._require_transition_free(from_clip_id)
+        self._require_transition_free(to_clip_id)
+
+        ordered = sorted(from_track.clips, key=lambda item: (item.timeline_start, item.clip_id))
+        try:
+            index = next(i for i, item in enumerate(ordered) if item.clip_id == from_clip_id)
+        except StopIteration as exc:
+            raise TimelineEditError(f"No existe el clip '{from_clip_id}'.") from exc
+        if index + 1 >= len(ordered) or ordered[index + 1].clip_id != to_clip_id:
+            raise TimelineEditError("Selecciona dos clips consecutivos de la misma pista.")
+        tolerance = 1.0 / self._document.frame_rate + 1e-6
+        gap = incoming.timeline_start - outgoing.timeline_end
+        if gap < -1e-6:
+            raise TimelineEditError("Los clips ya se solapan; elimina ese solapamiento antes de añadir la transición.")
+        if gap > tolerance:
+            raise TimelineEditError("Los clips deben estar contiguos para añadir la transición.")
+
+        try:
+            duration = float(duration_seconds)
+            transition = TimelineTransition(
+                transition_id=transition_id or str(uuid4()),
+                from_clip_id=from_clip_id,
+                to_clip_id=to_clip_id,
+                kind=kind,
+                duration_seconds=duration,
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        if duration + 1e-6 < 1.0 / self._document.frame_rate:
+            raise TimelineEditError("La transición debe durar al menos un fotograma.")
+        maximum_duration = min(outgoing.duration, incoming.duration) - (1.0 / self._document.frame_rate)
+        if duration > maximum_duration + 1e-6:
+            raise TimelineEditError("La transición debe dejar al menos un fotograma visible de cada clip.")
+        transition_start = outgoing.timeline_end - duration
+        if any(
+            item.clip_id not in {from_clip_id, to_clip_id}
+            and item.enabled
+            and max(item.timeline_start, transition_start)
+            < min(item.timeline_end, outgoing.timeline_end) - 1e-6
+            for item in from_track.clips
+        ):
+            raise TimelineEditError("Otro clip ocupa el espacio de la transición en esta pista.")
+
+        shift_amount = incoming.timeline_start - transition_start
+        shifted = tuple(
+            replace(item, timeline_start=item.timeline_start - shift_amount)
+            if item.timeline_start >= incoming.timeline_start - 1e-6
+            else item
+            for item in from_track.clips
+        )
+        updated_track = replace(from_track, clips=shifted)
+        tracks = tuple(
+            updated_track if item.track_id == from_track.track_id else item
+            for item in self._document.tracks
+        )
+        self._commit(replace(
+            self._document,
+            tracks=tracks,
+            transitions=(*self._document.transitions, transition),
+        ))
+        return transition
+
+    def update_transition(
+        self,
+        transition_id: str,
+        duration_seconds: float,
+    ) -> TimelineTransition:
+        """Cambia la duración y desplaza de forma solidaria los clips posteriores."""
+        current = self._find_transition(transition_id)
+        track, outgoing = self._find_clip(current.from_clip_id)
+        _incoming_track, incoming = self._find_clip(current.to_clip_id)
+        self._require_unlocked(track)
+        try:
+            updated = replace(current, duration_seconds=duration_seconds)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        if updated.duration_seconds + 1e-6 < 1.0 / self._document.frame_rate:
+            raise TimelineEditError("La transición debe durar al menos un fotograma.")
+        maximum_duration = min(outgoing.duration, incoming.duration) - (1.0 / self._document.frame_rate)
+        if updated.duration_seconds > maximum_duration + 1e-6:
+            raise TimelineEditError("La transición debe dejar al menos un fotograma visible de cada clip.")
+        next_start = outgoing.timeline_end - updated.duration_seconds
+        previous_start = incoming.timeline_start
+        delta = previous_start - next_start
+        if any(
+            item.clip_id not in {outgoing.clip_id, incoming.clip_id}
+            and item.enabled
+            and max(item.timeline_start, next_start)
+            < min(item.timeline_end, outgoing.timeline_end) - 1e-6
+            for item in track.clips
+        ):
+            raise TimelineEditError("Otro clip ocupa el espacio solicitado para la transición.")
+        shifted = tuple(
+            replace(item, timeline_start=item.timeline_start - delta)
+            if item.timeline_start >= previous_start - 1e-6
+            else item
+            for item in track.clips
+        )
+        updated_track = replace(track, clips=shifted)
+        tracks = tuple(
+            updated_track if item.track_id == track.track_id else item
+            for item in self._document.tracks
+        )
+        transitions = tuple(
+            updated if item.transition_id == transition_id else item
+            for item in self._document.transitions
+        )
+        self._commit(replace(self._document, tracks=tracks, transitions=transitions))
+        return updated
+
+    def remove_transition(self, transition_id: str) -> None:
+        """Quita la disolución y recupera el montaje contiguo desplazando el resto."""
+        current = self._find_transition(transition_id)
+        track, outgoing = self._find_clip(current.from_clip_id)
+        _incoming_track, incoming = self._find_clip(current.to_clip_id)
+        self._require_unlocked(track)
+        delta = current.duration_seconds
+        restore_from = incoming.timeline_start
+        shifted = tuple(
+            replace(item, timeline_start=item.timeline_start + delta)
+            if item.timeline_start >= restore_from - 1e-6
+            else item
+            for item in track.clips
+        )
+        updated_track = replace(track, clips=shifted)
+        tracks = tuple(
+            updated_track if item.track_id == track.track_id else item
+            for item in self._document.tracks
+        )
+        transitions = tuple(
+            item for item in self._document.transitions
+            if item.transition_id != transition_id
+        )
+        self._commit(replace(self._document, tracks=tracks, transitions=transitions))
 
     def add_marker(
         self,
@@ -549,6 +710,24 @@ class TimelineEditor:
         self._history_index += 1
         self._document = self._history[self._history_index]
         return True
+
+    def _find_transition(self, transition_id: str) -> TimelineTransition:
+        transition = next(
+            (item for item in self._document.transitions if item.transition_id == transition_id),
+            None,
+        )
+        if transition is None:
+            raise TimelineEditError(f"No existe la transición '{transition_id}'.")
+        return transition
+
+    def _require_transition_free(self, clip_id: str) -> None:
+        if any(
+            clip_id in {item.from_clip_id, item.to_clip_id}
+            for item in self._document.transitions
+        ):
+            raise TimelineEditError(
+                "Quita primero la transición asociada antes de dividir, recortar, mover o eliminar este clip."
+            )
 
     def _asset(self, asset_id: str) -> TimelineAsset:
         for asset in self._document.assets:

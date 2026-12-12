@@ -14,6 +14,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
+    TimelineTransition,
 )
 
 
@@ -175,3 +176,41 @@ def test_preview_segment_preserves_interpolated_keyframes_in_local_time(tmp_path
     assert segment_clip.keyframes[0].position_x == pytest.approx(33.3333333)
     assert segment_clip.keyframes[1].time_seconds == pytest.approx(2.0)
     assert segment_clip.keyframes[1].position_x == pytest.approx(66.6666667)
+
+
+
+def test_incremental_preview_falls_back_to_complete_render_when_transitions_exist(
+    tmp_path: Path, monkeypatch,
+):
+    asset = TimelineAsset("video", "/tmp/transition-preview.mp4", "video", 12.0)
+    outgoing = TimelineClip("clip-a", "video", "video-1", 0.0, 0.0, 4.0)
+    incoming = TimelineClip("clip-b", "video", "video-1", 3.5, 4.0, 8.0)
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (outgoing, incoming))
+    transition = TimelineTransition(
+        "transition-1", "clip-a", "clip-b", duration_seconds=0.5,
+    )
+    document = TimelineDocument(
+        "Transition preview",
+        assets=(asset,),
+        tracks=(track,),
+        transitions=(transition,),
+    )
+    calls = []
+
+    def fake_full_render(selected_document, destination, **kwargs):
+        calls.append((selected_document, Path(destination), kwargs))
+        return Path(destination)
+
+    monkeypatch.setattr(timeline_preview, "render_timeline_preview", fake_full_render)
+    runtime = object()
+    output = tmp_path / "monitor.mp4"
+
+    result = timeline_preview.render_timeline_preview_incremental(
+        document, output, runtime=runtime,
+    )
+
+    assert result == output
+    assert len(calls) == 1
+    assert calls[0][0].transitions == (transition,)
+    assert calls[0][1] == output
+    assert calls[0][2]["runtime"] is runtime

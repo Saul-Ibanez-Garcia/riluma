@@ -485,3 +485,64 @@ def test_editor_creates_and_edits_title_clip_from_timeline_controls(
         assert window._editor.can_undo
     finally:
         window.close()
+
+
+
+def test_editor_creates_edits_and_removes_crossfade_from_timeline_toolbar(
+    qapp, monkeypatch, tmp_path: Path,
+):
+    window = RilumaEditorWindow(recovery_directory=tmp_path / "recovery")
+    window.show()
+    qapp.processEvents()
+    try:
+        source = tmp_path / "transition-source.mp4"
+        source.write_bytes(b"video")
+        asset = TimelineAsset("transition-video", str(source), "video", 10.0)
+        window._editor.add_asset(asset)
+        window._editor.insert_clip(
+            "video-1", asset.asset_id, 0.0, 0.0, 3.0, clip_id="clip-a",
+        )
+        window._editor.insert_clip(
+            "video-1", asset.asset_id, 3.0, 3.0, 6.0, clip_id="clip-b",
+        )
+        window._selected_clip_id = "clip-a"
+        window._refresh_timeline()
+        monkeypatch.setattr(
+            editor_window.QInputDialog, "getDouble",
+            lambda *_args, **_kwargs: (0.5, True),
+        )
+
+        window._add_transition_after_selected_clip()
+
+        transition = window.timeline_document.transitions[0]
+        incoming = window._find_clip("clip-b")[1]
+        assert incoming.timeline_start == pytest.approx(2.5)
+        assert transition.duration_seconds == pytest.approx(0.5)
+        assert window.edit_transition_button.isEnabled()
+        assert window.remove_transition_button.isEnabled()
+
+        window._selected_transition_id = ""
+        window.timeline.set_selected_transition("")
+        window.timeline.update()
+        qapp.processEvents()
+        transition_rect = window.timeline._transition_rects[transition.transition_id]
+        QTest.mouseClick(
+            window.timeline,
+            Qt.MouseButton.LeftButton,
+            pos=transition_rect.center().toPoint(),
+        )
+        assert window._selected_transition_id == transition.transition_id
+
+        monkeypatch.setattr(
+            editor_window.QInputDialog, "getDouble",
+            lambda *_args, **_kwargs: (1.0, True),
+        )
+        window._edit_selected_transition()
+        assert window._find_clip("clip-b")[1].timeline_start == pytest.approx(2.0)
+
+        window._remove_selected_transition()
+        assert window.timeline_document.transitions == ()
+        assert window._find_clip("clip-b")[1].timeline_start == pytest.approx(3.0)
+        assert not window.remove_transition_button.isEnabled()
+    finally:
+        window.close()

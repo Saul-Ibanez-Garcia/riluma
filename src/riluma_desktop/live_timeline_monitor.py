@@ -370,7 +370,21 @@ class LiveTimelineCompositor(QObject):
                 project_width / 2.0 + transform.position_x,
                 project_height / 2.0 + transform.position_y,
             )
-        item.setOpacity(transform.opacity)
+        transition = next(
+            (
+                item for item in self._document.transitions
+                if item.to_clip_id == layer.spec.clip.clip_id
+            ),
+            None,
+        )
+        transition_opacity = 1.0
+        if transition is not None:
+            elapsed = position - layer.spec.clip.timeline_start
+            transition_opacity = max(
+                0.0,
+                min(1.0, elapsed / transition.duration_seconds),
+            )
+        item.setOpacity(transform.opacity * transition_opacity)
 
     def _sync_layers(self, *, force_seek: bool = False) -> None:
         position = self._position

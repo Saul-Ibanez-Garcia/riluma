@@ -15,6 +15,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
+    TimelineTransition,
 )
 
 
@@ -77,7 +78,7 @@ def test_builds_multipista_video_audio_and_overlays(tmp_path: Path):
     assert "[0:v:0]" in graph
     assert "[1:v:0]" in graph
     assert "[2:v:0]" in graph
-    assert graph.index("[2:v:0]") < graph.index("[1:v:0]") < graph.index("[0:v:0]")
+    assert graph.index("[2:v:0]") < graph.index("[0:v:0]") < graph.index("[1:v:0]")
     assert "[0:a:0]" in graph
     assert "[3:a:0]" in graph
     assert "[4:a:0]" in graph
@@ -407,3 +408,30 @@ def test_render_graph_interpolates_animated_transform_properties(tmp_path: Path)
     assert "if(lt((t-" in graph
     assert "if(lt((T-" in graph
     assert "1-2*(1-(" in graph
+
+
+
+def test_render_graph_applies_alpha_fade_to_the_incoming_crossfade_clip(tmp_path: Path):
+    document = make_document(tmp_path)
+    video_track = document.tracks[0]
+    outgoing, incoming = video_track.clips
+    incoming = replace(incoming, timeline_start=outgoing.timeline_end - 0.6)
+    updated_track = replace(video_track, clips=(outgoing, incoming))
+    document = replace(
+        document,
+        tracks=(updated_track, *document.tracks[1:]),
+        transitions=(
+            TimelineTransition("crossfade-1", outgoing.clip_id, incoming.clip_id, duration_seconds=0.6),
+        ),
+    )
+
+    command = build_timeline_render_command(
+        document, tmp_path / "crossfade.mp4",
+        ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+
+    assert "fade=t=in:st=3.4:d=0.6:alpha=1" in graph
+    assert "afade=t=out:st=3.4:d=0.6:curve=tri" in graph
+    assert "afade=t=in:st=3.4:d=0.6:curve=tri" in graph
+    assert graph.index("[0:v:0]") < graph.index("[1:v:0]")

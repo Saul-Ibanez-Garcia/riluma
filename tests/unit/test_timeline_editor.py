@@ -411,3 +411,88 @@ def test_add_track_accepts_an_explicit_composition_order():
     assert overlay.order == -1
     assert editor.document.tracks[0].track_id == "video-1"
     assert next(track for track in editor.document.tracks if track.track_id == overlay.track_id).order < 0
+
+
+
+def test_crossfade_creation_duration_edit_removal_and_history_shift_following_clips():
+    editor = make_editor()
+    outgoing = add_clip(editor)
+    incoming = editor.insert_clip(
+        "video-1", "asset-1", outgoing.timeline_end, 10.0, 15.0,
+        clip_id="clip-2",
+    )
+    following = editor.insert_clip(
+        "video-1", "asset-1", incoming.timeline_end, 15.0, 19.0,
+        clip_id="clip-3",
+    )
+
+    transition = editor.add_transition("clip-1", "clip-2", 1.25)
+
+    clips = {clip.clip_id: clip for clip in editor.document.tracks[0].clips}
+    assert transition.kind == "crossfade"
+    assert clips["clip-2"].timeline_start == pytest.approx(outgoing.timeline_end - 1.25)
+    assert clips["clip-3"].timeline_start == pytest.approx(following.timeline_start - 1.25)
+    assert editor.document.transitions == (transition,)
+    assert editor.undo()
+    assert editor.document.transitions == ()
+    assert next(c for c in editor.document.tracks[0].clips if c.clip_id == "clip-2").timeline_start == pytest.approx(13.0)
+    assert editor.redo()
+
+    updated = editor.update_transition(transition.transition_id, 2.0)
+    clips = {clip.clip_id: clip for clip in editor.document.tracks[0].clips}
+    assert updated.duration_seconds == pytest.approx(2.0)
+    assert clips["clip-2"].timeline_start == pytest.approx(11.0)
+    assert clips["clip-3"].timeline_start == pytest.approx(16.0)
+
+    editor.remove_transition(transition.transition_id)
+    clips = {clip.clip_id: clip for clip in editor.document.tracks[0].clips}
+    assert editor.document.transitions == ()
+    assert clips["clip-2"].timeline_start == pytest.approx(13.0)
+    assert clips["clip-3"].timeline_start == pytest.approx(18.0)
+
+
+def test_clips_in_a_transition_cannot_be_moved_or_trimmed_until_transition_is_removed():
+    editor = make_editor()
+    outgoing = add_clip(editor)
+    editor.insert_clip(
+        "video-1", "asset-1", outgoing.timeline_end, 10.0, 15.0,
+        clip_id="clip-2",
+    )
+    editor.add_transition("clip-1", "clip-2", 0.5)
+
+    with pytest.raises(TimelineEditError, match="Quita primero la transición"):
+        editor.move_clip("clip-1", 1.0)
+
+    with pytest.raises(TimelineEditError, match="Quita primero la transición"):
+        editor.trim_clip("clip-2", 10.5, 15.0)
+
+
+def test_crossfade_rejects_a_gap_between_clips_and_a_locked_track():
+    editor = make_editor()
+    outgoing = add_clip(editor)
+    editor.insert_clip(
+        "video-1", "asset-1", 15.0, 10.0, 15.0, clip_id="clip-2",
+    )
+    with pytest.raises(TimelineEditError, match="contiguos"):
+        editor.add_transition("clip-1", "clip-2", 0.5)
+
+    locked = make_editor(locked=True)
+    left = add_clip(locked)
+    locked.insert_clip(
+        "video-1", "asset-1", left.timeline_end, 10.0, 15.0, clip_id="clip-2",
+    )
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        locked.add_transition("clip-1", "clip-2", 0.5)
+
+
+
+def test_crossfade_duration_must_be_at_least_one_frame():
+    editor = make_editor()
+    outgoing = add_clip(editor)
+    editor.insert_clip(
+        "video-1", "asset-1", outgoing.timeline_end, 10.0, 15.0,
+        clip_id="clip-2",
+    )
+
+    with pytest.raises(TimelineEditError, match="al menos un fotograma"):
+        editor.add_transition("clip-1", "clip-2", 0.001)

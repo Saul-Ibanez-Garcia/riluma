@@ -4,6 +4,7 @@ import pytest
 
 from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
+    TimelineTransition,
 )
 
 
@@ -323,3 +324,40 @@ def test_text_asset_requires_content_when_it_has_no_source_path():
         TimelineAsset("empty-text", "", "text", 2.0)
     with pytest.raises(ValueError, match="tamaño de texto"):
         TimelineAsset("bad-size", "", "text", 2.0, text_content="Hola", font_size=400)
+
+
+
+def test_crossfade_transition_round_trips_in_the_timeline_document():
+    asset = TimelineAsset("video", "/media/video.mp4", "video", 12.0)
+    outgoing = TimelineClip("clip-a", "video", "video-1", 0.0, 0.0, 4.0)
+    incoming = TimelineClip("clip-b", "video", "video-1", 3.5, 4.0, 8.0)
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (outgoing, incoming))
+    transition = TimelineTransition("transition-1", "clip-a", "clip-b", "crossfade", 0.5)
+    document = TimelineDocument(
+        "Crossfade", assets=(asset,), tracks=(track,), transitions=(transition,),
+    )
+
+    restored = TimelineDocument.from_payload(document.to_payload())
+
+    assert restored == document
+    assert restored.transitions[0].duration_seconds == pytest.approx(0.5)
+    assert restored.transitions[0].to_clip_id == "clip-b"
+
+
+def test_timeline_document_rejects_transition_with_wrong_overlap_or_missing_clip():
+    asset = TimelineAsset("video", "/media/video.mp4", "video", 12.0)
+    outgoing = TimelineClip("clip-a", "video", "video-1", 0.0, 0.0, 4.0)
+    incoming = TimelineClip("clip-b", "video", "video-1", 3.5, 4.0, 8.0)
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (outgoing, incoming))
+
+    with pytest.raises(ValueError, match="coincidir con el solapamiento"):
+        TimelineDocument(
+            "Bad overlap", assets=(asset,), tracks=(track,),
+            transitions=(TimelineTransition("t1", "clip-a", "clip-b", duration_seconds=0.75),),
+        )
+
+    with pytest.raises(ValueError, match="clip inexistente"):
+        TimelineDocument(
+            "Missing clip", assets=(asset,), tracks=(track,),
+            transitions=(TimelineTransition("t2", "clip-a", "missing"),),
+        )

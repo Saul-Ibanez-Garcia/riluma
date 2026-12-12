@@ -514,6 +514,56 @@ class TimelineMarker:
 
 
 @dataclass(frozen=True, slots=True)
+class TimelineTransition:
+    """Disolución no destructiva entre dos clips visuales adyacentes."""
+
+    transition_id: str
+    from_clip_id: str
+    to_clip_id: str
+    kind: str = "crossfade"
+    duration_seconds: float = 0.5
+
+    def __post_init__(self) -> None:
+        transition_id = _identifier(self.transition_id, "transición")
+        from_clip_id = _identifier(self.from_clip_id, "clip de origen")
+        to_clip_id = _identifier(self.to_clip_id, "clip de destino")
+        kind = str(self.kind or "").strip().lower()
+        if from_clip_id == to_clip_id:
+            raise ValueError("Una transición necesita dos clips diferentes.")
+        if kind != "crossfade":
+            raise ValueError(f"Tipo de transición no admitido: {kind}.")
+        duration = _finite_number(
+            self.duration_seconds, "duración de la transición", minimum=0.0,
+        )
+        if duration <= 0.0 or duration > 10.0:
+            raise ValueError("La duración de la transición debe estar entre 0 y 10 segundos.")
+        object.__setattr__(self, "transition_id", transition_id)
+        object.__setattr__(self, "from_clip_id", from_clip_id)
+        object.__setattr__(self, "to_clip_id", to_clip_id)
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "duration_seconds", duration)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "TimelineTransition":
+        return cls(
+            transition_id=value.get("transition_id", ""),
+            from_clip_id=value.get("from_clip_id", ""),
+            to_clip_id=value.get("to_clip_id", ""),
+            kind=value.get("kind", "crossfade"),
+            duration_seconds=value.get("duration_seconds", 0.5),
+        )
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {
+            "transition_id": self.transition_id,
+            "from_clip_id": self.from_clip_id,
+            "to_clip_id": self.to_clip_id,
+            "kind": self.kind,
+            "duration_seconds": self.duration_seconds,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class TimelineDocument:
     """Documento de montaje con referencias a fuentes y operaciones reversibles."""
 
@@ -525,6 +575,7 @@ class TimelineDocument:
     tracks: tuple[TimelineTrack, ...] = field(default_factory=tuple)
     schema_version: int = 1
     markers: tuple[TimelineMarker, ...] = field(default_factory=tuple)
+    transitions: tuple[TimelineTransition, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         name = str(self.name or "").strip()
@@ -538,6 +589,9 @@ class TimelineDocument:
             raise ValueError("La frecuencia de fotogramas debe estar entre 1 y 240 FPS.")
         assets, tracks = tuple(self.assets), tuple(self.tracks)
         markers = tuple(self.markers)
+        transitions = tuple(self.transitions)
+        if any(not isinstance(transition, TimelineTransition) for transition in transitions):
+            raise ValueError("La línea de tiempo contiene una transición no válida.")
         if any(not isinstance(marker, TimelineMarker) for marker in markers):
             raise ValueError("La línea de tiempo contiene un marcador no válido.")
         marker_ids = [marker.marker_id for marker in markers]
@@ -558,6 +612,66 @@ class TimelineDocument:
         if len(clip_ids) != len(set(clip_ids)):
             raise ValueError("La línea de tiempo no puede contener identificadores de clip duplicados.")
         assets_by_id = {asset.asset_id: asset for asset in assets}
+        tracks_by_id = {track.track_id: track for track in tracks}
+        clips_by_id = {
+            clip.clip_id: clip for track in tracks for clip in track.clips
+        }
+        transition_ids = [transition.transition_id for transition in transitions]
+        transition_pairs = [
+            (transition.from_clip_id, transition.to_clip_id)
+            for transition in transitions
+        ]
+        if len(transition_ids) != len(set(transition_ids)):
+            raise ValueError("La línea de tiempo no puede contener transiciones duplicadas.")
+        if len(transition_pairs) != len(set(transition_pairs)):
+            raise ValueError("No se puede repetir una transición entre los mismos clips.")
+        transition_clip_ids: set[str] = set()
+        for transition in transitions:
+            outgoing = clips_by_id.get(transition.from_clip_id)
+            incoming = clips_by_id.get(transition.to_clip_id)
+            if outgoing is None or incoming is None:
+                raise ValueError("La transición referencia un clip inexistente.")
+            if outgoing.clip_id in transition_clip_ids or incoming.clip_id in transition_clip_ids:
+                raise ValueError("Un clip solo puede participar en una transición en esta versión.")
+            transition_clip_ids.update((outgoing.clip_id, incoming.clip_id))
+            if outgoing.asset_id not in assets_by_id or incoming.asset_id not in assets_by_id:
+                raise ValueError("La transición referencia un medio inexistente.")
+            if outgoing.track_id != incoming.track_id:
+                raise ValueError("Los clips de una transición deben pertenecer a la misma pista.")
+            transition_track = tracks_by_id[outgoing.track_id]
+            if transition_track.kind not in {"video", "overlay"}:
+                raise ValueError("Las transiciones solo se admiten entre clips de vídeo o imagen.")
+            if (
+                assets_by_id[outgoing.asset_id].media_type not in {"video", "image"}
+                or assets_by_id[incoming.asset_id].media_type not in {"video", "image"}
+            ):
+                raise ValueError("La transición necesita dos clips visuales.")
+            if outgoing.timeline_start >= incoming.timeline_start:
+                raise ValueError("El clip de destino debe comenzar después del clip de origen.")
+            if transition.duration_seconds + 1e-6 < 1.0 / frame_rate:
+                raise ValueError("La transición debe durar al menos un fotograma.")
+            minimum_clip_duration = min(outgoing.duration, incoming.duration)
+            maximum_transition_duration = minimum_clip_duration - (1.0 / frame_rate)
+            if transition.duration_seconds > maximum_transition_duration + 1e-6:
+                raise ValueError("La transición debe dejar al menos un fotograma visible de cada clip.")
+            overlap = outgoing.timeline_end - incoming.timeline_start
+            if not math.isclose(
+                overlap, transition.duration_seconds, rel_tol=0.0, abs_tol=1e-4,
+            ):
+                raise ValueError("La duración de la transición debe coincidir con el solapamiento de clips.")
+            ordered = sorted(
+                transition_track.clips,
+                key=lambda clip: (clip.timeline_start, clip.clip_id),
+            )
+            outgoing_index = next(
+                index for index, clip in enumerate(ordered)
+                if clip.clip_id == outgoing.clip_id
+            )
+            if (
+                outgoing_index + 1 >= len(ordered)
+                or ordered[outgoing_index + 1].clip_id != incoming.clip_id
+            ):
+                raise ValueError("Una transición solo puede unir clips visuales adyacentes.")
         for track in tracks:
             for clip in track.clips:
                 asset = assets_by_id.get(clip.asset_id)
@@ -580,6 +694,7 @@ class TimelineDocument:
         object.__setattr__(self, "tracks", tracks)
         object.__setattr__(self, "schema_version", version)
         object.__setattr__(self, "markers", markers)
+        object.__setattr__(self, "transitions", transitions)
 
     @property
     def duration(self) -> float:
@@ -609,15 +724,18 @@ class TimelineDocument:
             raise ValueError("El archivo no tiene el formato de línea de tiempo de Riluma.")
         raw_assets, raw_tracks = value.get("assets", []), value.get("tracks", [])
         raw_markers = value.get("markers", [])
+        raw_transitions = value.get("transitions", [])
         if (
             not isinstance(raw_assets, (list, tuple))
             or not isinstance(raw_tracks, (list, tuple))
             or not isinstance(raw_markers, (list, tuple))
+            or not isinstance(raw_transitions, (list, tuple))
             or any(not isinstance(item, Mapping) for item in raw_assets)
             or any(not isinstance(item, Mapping) for item in raw_tracks)
             or any(not isinstance(item, Mapping) for item in raw_markers)
+            or any(not isinstance(item, Mapping) for item in raw_transitions)
         ):
-            raise ValueError("La biblioteca, las pistas o los marcadores de la línea de tiempo no son válidos.")
+            raise ValueError("La biblioteca, las pistas, los marcadores o las transiciones de la línea de tiempo no son válidos.")
         return cls(
             name=value.get("name", "Proyecto"),
             width=value.get("width", 1920),
@@ -627,6 +745,7 @@ class TimelineDocument:
             tracks=tuple(TimelineTrack.from_mapping(item) for item in raw_tracks),
             schema_version=value.get("schema_version", 1),
             markers=tuple(TimelineMarker.from_mapping(item) for item in raw_markers),
+            transitions=tuple(TimelineTransition.from_mapping(item) for item in raw_transitions),
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -640,11 +759,12 @@ class TimelineDocument:
             "assets": [asset.to_mapping() for asset in self.assets],
             "tracks": [track.to_mapping() for track in self.tracks],
             "markers": [marker.to_mapping() for marker in self.markers],
+            "transitions": [transition.to_mapping() for transition in self.transitions],
         }
 
 
 __all__ = [
     "ASSET_TYPES", "TRACK_TYPES", "TRACK_MEDIA_TYPES", "TimelineAsset",
     "TimelineClip", "TimelineDocument", "TimelineMarker", "TimelineTrack",
-    "TransformKeyframe",
+    "TimelineTransition", "TransformKeyframe",
 ]

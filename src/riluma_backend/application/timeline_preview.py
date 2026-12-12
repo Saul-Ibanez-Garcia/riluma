@@ -363,6 +363,21 @@ def render_timeline_preview_incremental(
     if not math.isfinite(segment_seconds) or segment_seconds <= 0:
         raise ValueError("La duración del fragmento debe ser mayor que cero.")
 
+    if document.transitions:
+        report = log or (lambda _message: None)
+        report(
+            "El proyecto contiene transiciones; se generará una previsualización completa "
+            "para conservar exactamente la composición entre bloques."
+        )
+        return render_timeline_preview(
+            document,
+            output_path,
+            runtime=runtime,
+            progress_callback=progress_callback,
+            cancel_event=cancel_event,
+            log=report,
+        )
+
     preview = build_preview_document(document)
     cache_root = Path(cache_directory or default_preview_cache_directory()).expanduser()
     cache_root.mkdir(parents=True, exist_ok=True)
