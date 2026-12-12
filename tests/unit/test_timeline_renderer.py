@@ -469,7 +469,7 @@ def test_audio_clip_and_track_volume_fades_and_automation_are_rendered(tmp_path:
     graph = command[command.index("-filter_complex") + 1]
 
     assert "[3:a:0]" in graph
-    assert "volume='if(lt((t-0),0.5),0.4," in graph
+    assert "volume='if(lt(t,0.5),0.4," in graph
     assert "afade=t=in:st=0:d=1:curve=tri" in graph
     assert "afade=t=out:st=6:d=2:curve=tri" in graph
     assert "amix=inputs=4" in graph
