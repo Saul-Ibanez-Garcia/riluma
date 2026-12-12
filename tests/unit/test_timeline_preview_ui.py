@@ -433,3 +433,55 @@ def test_editor_autosaves_and_restores_unsaved_marker_and_ui_state(
         assert not (recovery_directory / "clean_exit.marker").exists()
     finally:
         restored.close()
+
+
+
+def test_editor_creates_and_edits_title_clip_from_timeline_controls(
+    qapp, monkeypatch, tmp_path: Path,
+):
+    window = RilumaEditorWindow(recovery_directory=tmp_path / "recovery")
+    try:
+        requested = {
+            "text_content": "Título inicial",
+            "font_family": "DejaVu Sans",
+            "font_size": 68,
+            "font_color": "#FFFFFF",
+            "outline_color": "#000000",
+            "outline_width": 3.0,
+            "background_color": "",
+            "alignment": "center",
+        }
+        monkeypatch.setattr(window, "_request_text_values", lambda *_a, **_k: dict(requested))
+        monkeypatch.setattr(
+            editor_window.QInputDialog,
+            "getDouble",
+            lambda *_a, **_k: (3.5, True),
+        )
+
+        window._add_text_clip("overlay")
+
+        track, clip = window._find_clip(window._selected_clip_id)
+        asset = next(item for item in window.timeline_document.assets if item.asset_id == clip.asset_id)
+        assert track.kind == "overlay"
+        video_track = next(item for item in window.timeline_document.tracks if item.kind == "video")
+        assert track.order < video_track.order
+        assert asset.media_type == "text"
+        assert asset.text_content == "Título inicial"
+        assert clip.duration == pytest.approx(3.5)
+        assert clip.position_y == pytest.approx(-window.timeline_document.height * 0.16)
+        assert window.edit_text_button.isEnabled()
+
+        requested.update({
+            "text_content": "Título editado",
+            "font_size": 84,
+            "font_color": "#FFCC00",
+        })
+        window._edit_selected_text_clip()
+
+        updated = next(item for item in window.timeline_document.assets if item.asset_id == asset.asset_id)
+        assert updated.text_content == "Título editado"
+        assert updated.font_size == 84
+        assert updated.font_color == "#FFCC00"
+        assert window._editor.can_undo
+    finally:
+        window.close()

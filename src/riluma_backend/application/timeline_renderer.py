@@ -84,6 +84,66 @@ def _keyframe_expression(
     )
 
 
+
+def _drawtext_escape(value: str) -> str:
+    """Escapa texto para las capas de opciones y filtergraph de FFmpeg."""
+    escaped = str(value).replace("\\\\", "\\\\\\\\")
+    escaped = escaped.replace("\r\n", "\n").replace("\r", "\n")
+    escaped = escaped.replace("\n", "\\n")
+    for character in ("'", ":", ",", "[", "]", ";", "%"):
+        escaped = escaped.replace(character, "\\" + character)
+    return escaped
+
+
+def _ffmpeg_color(value: str) -> str:
+    return "0x" + value.lstrip("#").upper()
+
+
+def _text_filter(clip: TimelineClip, asset: TimelineAsset) -> str:
+    content = asset.text_content
+    if not content and asset.path:
+        try:
+            content = Path(asset.path).expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise TimelineRenderError(
+                f"No se pudo leer el texto de '{clip.label or asset.path}'."
+            ) from exc
+    if not content.strip():
+        raise TimelineRenderError(
+            f"El clip de texto '{clip.label or clip.clip_id}' está vacío."
+        )
+    text = _drawtext_escape(content)
+    font = _drawtext_escape(asset.font_family)
+    position_x = _keyframe_expression(clip, "position_x")
+    position_y = _keyframe_expression(clip, "position_y")
+    opacity = _keyframe_expression(clip, "opacity")
+    alignment_x = (
+        "(w-text_w)/2"
+        if asset.alignment == "center"
+        else ("w*0.05" if asset.alignment == "left" else "w*0.95-text_w")
+    )
+    options = [
+        f"text='{text}'",
+        f"font='{font}'",
+        f"fontcolor={_ffmpeg_color(asset.font_color)}",
+        f"fontsize={asset.font_size}",
+        f"borderw={_number(asset.outline_width)}",
+        f"bordercolor={_ffmpeg_color(asset.outline_color)}",
+        f"x='{alignment_x}+({position_x})'",
+        f"y='(h-text_h)/2+({position_y})'",
+        f"alpha='{opacity}'",
+        "expansion=none",
+        f"enable='gte(t,{_number(clip.timeline_start)})*lt(t,{_number(clip.timeline_end)})'",
+    ]
+    if asset.background_color:
+        options.extend([
+            "box=1",
+            f"boxcolor={_ffmpeg_color(asset.background_color)}@0.55",
+            "boxborderw=12",
+        ])
+    return "drawtext=" + ":".join(options)
+
+
 def _atempo_filters(playback_rate: float) -> list[str]:
     """Divide velocidades fuera del rango individual admitido por atempo."""
     remaining = float(playback_rate)
@@ -117,19 +177,18 @@ def _input_arguments(clip: TimelineClip, asset: TimelineAsset, frame_rate: float
 
 def _collect_clips(
     document: TimelineDocument,
-) -> tuple[list[tuple[TimelineTrack, TimelineClip, TimelineAsset]], list[tuple[TimelineTrack, TimelineClip, TimelineAsset]]]:
+) -> tuple[
+    list[tuple[TimelineTrack, TimelineClip, TimelineAsset]],
+    list[tuple[TimelineTrack, TimelineClip, TimelineAsset]],
+    list[tuple[TimelineTrack, TimelineClip, TimelineAsset]],
+]:
     assets = {asset.asset_id: asset for asset in document.assets}
     visual: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]] = []
     audio: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]] = []
+    text: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]] = []
 
     for track in sorted(document.tracks, key=lambda item: (item.order, item.track_id)):
         if track.hidden:
-            continue
-        if track.kind == "subtitle":
-            if any(clip.enabled for clip in track.clips):
-                raise TimelineRenderError(
-                    "Las pistas de subtítulos todavía no se renderizan desde el editor."
-                )
             continue
         for clip in sorted(track.clips, key=lambda item: (item.timeline_start, item.clip_id)):
             if not clip.enabled:
@@ -137,12 +196,27 @@ def _collect_clips(
             asset = assets.get(clip.asset_id)
             if asset is None:
                 raise TimelineRenderError(f"El clip '{clip.clip_id}' no tiene un medio asociado.")
+            entry = (track, clip, asset)
+            if asset.media_type == "text":
+                content = asset.text_content
+                if not content and asset.path:
+                    try:
+                        content = Path(asset.path).expanduser().read_text(encoding="utf-8")
+                    except (OSError, UnicodeError) as exc:
+                        raise TimelineRenderError(
+                            f"No se pudo leer el texto de '{clip.label or asset.path}'."
+                        ) from exc
+                if not content.strip():
+                    raise TimelineRenderError(
+                        f"El clip de texto '{clip.label or clip.clip_id}' está vacío."
+                    )
+                text.append(entry)
+                continue
             source = Path(asset.path).expanduser()
             if not source.is_file():
                 raise TimelineRenderError(
                     f"No se encuentra el medio de '{clip.label or source.name}': {source}"
                 )
-            entry = (track, clip, asset)
             if track.kind in ("video", "overlay"):
                 if asset.media_type not in ("video", "image"):
                     raise TimelineRenderError(
@@ -158,9 +232,9 @@ def _collect_clips(
                     )
                 audio.append(entry)
 
-    if not visual:
-        raise TimelineRenderError("Añade al menos un clip de vídeo o imagen a una pista visible.")
-    return visual, audio
+    if not visual and not text:
+        raise TimelineRenderError("Añade al menos un clip de vídeo, imagen o texto a una pista visible.")
+    return visual, audio, text
 
 
 def _validate_output(document: TimelineDocument, output_path: Path, inputs: list[tuple[TimelineTrack, TimelineClip, TimelineAsset]]) -> None:
@@ -205,7 +279,7 @@ def build_timeline_render_command(
     if type(audio_bitrate_kbps) is not int or not 32 <= audio_bitrate_kbps <= 512:
         raise TimelineRenderError("El bitrate de audio debe estar entre 32 y 512 kbps.")
 
-    visual_clips, explicit_audio_clips = _collect_clips(document)
+    visual_clips, explicit_audio_clips, text_clips = _collect_clips(document)
     destination = Path(output_path).expanduser().resolve(strict=False)
     command_output = (
         Path(temporary_output).expanduser().resolve(strict=False)
@@ -262,12 +336,29 @@ def build_timeline_render_command(
     ]
     current_base = "vbase0"
 
-    # La pista con menor orden aparece más arriba en la interfaz y debe
-    # componerse al final para quedar visualmente por encima de las inferiores.
-    for layer_index, item in enumerate(reversed(visual_inputs), start=1):
+    # Las capas se componen de abajo hacia arriba. El orden menor de pista
+    # representa una capa superior y, por eso, se procesa al final.
+    layers = [
+        (item.track.order, item.clip.timeline_start, item.clip.clip_id, "visual", item)
+        for item in visual_inputs
+    ] + [
+        (track.order, clip.timeline_start, clip.clip_id, "text", (track, clip, asset))
+        for track, clip, asset in text_clips
+    ]
+    for layer_index, (_order, _start, _clip_id, layer_kind, item) in enumerate(
+        sorted(layers, key=lambda value: (value[0], value[1], value[2]), reverse=True),
+        start=1,
+    ):
+        next_base = f"vbase{layer_index}"
+        if layer_kind == "text":
+            _track, text_clip, text_asset = item
+            graph.append(
+                f"[{current_base}]{_text_filter(text_clip, text_asset)}[{next_base}]"
+            )
+            current_base = next_base
+            continue
         clip = item.clip
         layer_label = f"vlayer{layer_index}"
-        next_base = f"vbase{layer_index}"
         filters = [
             f"setpts=(PTS-STARTPTS)/{_number(clip.playback_rate)}+"
             f"{_number(clip.timeline_start)}/TB",
