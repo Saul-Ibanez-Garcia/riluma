@@ -2205,7 +2205,15 @@ class RilumaEditorWindow(QMainWindow):
             "video": "Vídeo", "audio": "Audio",
             "overlay": "Superposición", "subtitle": "Subtítulos",
         }.get(kind, "Pista")
-        track = self._editor.add_track(f"{label} {count}", kind)
+        track_order = None
+        if kind in {"overlay", "subtitle"}:
+            track_order = min(
+                (item.order for item in self._editor.document.tracks),
+                default=0,
+            ) - 1
+        track = self._editor.add_track(
+            f"{label} {count}", kind, order=track_order,
+        )
         self._refresh_timeline()
         return track
 
