@@ -562,7 +562,10 @@ def test_audio_inspector_exposes_processing_and_music_ducking(qapp, tmp_path):
         window.audio_role_combo.setCurrentIndex(music_index)
         assert window.audio_ducking_check.isEnabled()
         window.audio_ducking_check.setChecked(True)
+        window.audio_ducking_threshold_spin.setValue(0.04)
         window.audio_ducking_ratio_spin.setValue(6.0)
+        window.audio_ducking_attack_spin.setValue(35.0)
+        window.audio_ducking_release_spin.setValue(650.0)
         window.audio_ducking_attenuation_spin.setValue(15.0)
         window._apply_track_audio_routing()
 
@@ -570,7 +573,10 @@ def test_audio_inspector_exposes_processing_and_music_ducking(qapp, tmp_path):
         assert track is not None
         assert track.audio_role == "music"
         assert track.ducking_enabled is True
+        assert track.ducking_threshold == pytest.approx(0.04)
         assert track.ducking_ratio == pytest.approx(6.0)
+        assert track.ducking_attack_ms == 35
+        assert track.ducking_release_ms == 650
         assert track.ducking_attenuation_db == pytest.approx(15.0)
         assert window._editor.can_undo
     finally:
