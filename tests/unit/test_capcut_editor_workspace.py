@@ -711,6 +711,7 @@ def test_timeline_canvas_drag_moves_speed_curve_point_and_slip_roll_gestures(qap
     assert speed_moves[-1][0] == "speed-clip"
     assert speed_moves[-1][1] == pytest.approx(4.0)
     assert speed_moves[-1][2] != pytest.approx(4.0)
+    assert speed_moves[-1][3] == pytest.approx(2.0, abs=0.05)
 
     # Slip: Alt + drag in the body changes only the source offset.
     plain_clip = TimelineClip(
