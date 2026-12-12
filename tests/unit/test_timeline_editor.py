@@ -1022,14 +1022,25 @@ def test_speed_curve_points_retime_clip_and_support_update_remove_and_undo():
     editor.set_clip_audio_keyframe(clip.clip_id, 3.0, volume=0.5)
 
     editor.set_clip_speed_keyframe(clip.clip_id, 0.0, 1.0)
+    before_ramp = editor._find_clip(clip.clip_id)[1]
+    transform_source_offset = before_ramp.source_offset_at_timeline_time(
+        before_ramp.keyframes[0].time_seconds,
+    )
+    audio_source_offset = before_ramp.source_offset_at_timeline_time(
+        before_ramp.audio_keyframes[0].time_seconds,
+    )
     updated = editor.set_clip_speed_keyframe(
         clip.clip_id, 8.0, 2.0, "ease_in_out",
     )
 
     assert updated.duration == pytest.approx(8.0 * math.log(2.0), rel=1e-6)
     assert len(updated.speed_keyframes) == 2
-    assert updated.keyframes[0].time_seconds < 2.0
-    assert updated.audio_keyframes[0].time_seconds < 3.0
+    assert updated.keyframes[0].time_seconds == pytest.approx(
+        updated.timeline_time_at_source_offset(transform_source_offset),
+    )
+    assert updated.audio_keyframes[0].time_seconds == pytest.approx(
+        updated.timeline_time_at_source_offset(audio_source_offset),
+    )
     assert updated.speed_rate_at_elapsed(updated.duration / 2.0) == pytest.approx(
         math.sqrt(2.0), abs=0.05,
     )
@@ -1058,14 +1069,17 @@ def test_global_speed_removes_curve_and_preserves_keyframe_timing_scale():
     editor.set_clip_speed_keyframe(clip.clip_id, 0.0, 1.0)
     editor.set_clip_speed_keyframe(clip.clip_id, 8.0, 2.0)
     editor.set_clip_keyframe(clip.clip_id, 1.0, position_x=10.0)
-    old_duration = editor._find_clip(clip.clip_id)[1].duration
+    before_constant = editor._find_clip(clip.clip_id)[1]
+    keyframe_source_offset = before_constant.source_offset_at_timeline_time(
+        before_constant.keyframes[0].time_seconds,
+    )
 
     updated = editor.set_clip_speed(clip.clip_id, 2.0)
 
     assert updated.speed_keyframes == ()
     assert updated.duration == pytest.approx(4.0)
     assert updated.keyframes[0].time_seconds == pytest.approx(
-        1.0 * updated.duration / old_duration,
+        keyframe_source_offset / 2.0,
     )
     assert editor.undo()
     assert len(editor._find_clip(clip.clip_id)[1].speed_keyframes) == 2
