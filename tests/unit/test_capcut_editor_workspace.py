@@ -882,7 +882,8 @@ def test_effects_panel_adds_configures_reorders_duplicates_and_removes_effects(
 
     window.effect_enabled_check.setChecked(False)
     assert not window._selected_clip().effects[0].enabled
-    assert preview_requests == [True, True, True]
+    assert preview_requests == [True, True]
+    assert not editor_window._document_requires_rendered_preview(window.timeline_document)
 
     window._duplicate_selected_clip_effect()
     assert len(window._selected_clip().effects) == 2
@@ -945,5 +946,49 @@ def test_effects_panel_disables_mutations_for_locked_tracks_and_audio_clips(
     window._select_clip(visual_clip.clip_id)
     assert not window.effect_library_add_button.isEnabled()
     assert not window.effect_enabled_check.isEnabled()
+
+    window.close()
+
+
+
+def test_effects_inspector_tracks_selected_clip_not_the_clip_playing_in_monitor(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    first_path = tmp_path / "selected-shot.mp4"
+    second_path = tmp_path / "playing-shot.mp4"
+    first_path.write_bytes(b"first video")
+    second_path.write_bytes(b"second video")
+    monkeypatch.setattr(
+        editor_window, "probe_media",
+        lambda _path, _stream: (8.0, {"video"}),
+    )
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+
+    assert window._register_asset(first_path)
+    first_asset = next(a for a in window.timeline_document.assets if a.path.endswith("selected-shot.mp4"))
+    first_clip = window._editor.insert_clip(
+        "video-1", first_asset.asset_id, 0.0, 0.0, 4.0,
+    )
+    assert window._register_asset(second_path)
+    second_asset = next(a for a in window.timeline_document.assets if a.path.endswith("playing-shot.mp4"))
+    second_clip = window._editor.insert_clip(
+        "video-1", second_asset.asset_id, 4.0, 0.0, 4.0,
+    )
+    effect = window._editor.add_clip_effect(
+        first_clip.clip_id, "gaussian_blur", {"sigma": 3.0},
+    )
+    window._select_clip(first_clip.clip_id)
+
+    # Mientras se reproduce el segundo clip, el inspector de efectos debe seguir
+    # apuntando al clip seleccionado, no a la fuente que está sonando.
+    window._playing_clip_id = second_clip.clip_id
+    window._monitor_asset_id = second_asset.asset_id
+    window._refresh_transform_inspector()
+
+    assert window._selected_clip().clip_id == first_clip.clip_id
+    assert window.effect_stack_list.count() == 1
+    assert window.effect_stack_list.item(0).data(Qt.ItemDataRole.UserRole) == effect.effect_id
 
     window.close()

@@ -84,7 +84,7 @@ EFFECT_PARAMETER_LABELS = {
 def _document_requires_rendered_preview(document: TimelineDocument) -> bool:
     """Los ajustes FFmpeg necesitan el mismo compositor en monitor y exportación."""
     return any(
-        clip.has_color_grading or bool(clip.effects)
+        clip.has_color_grading or any(effect.enabled for effect in clip.effects)
         for track in document.tracks
         if not track.hidden
         for clip in track.clips
@@ -4120,6 +4120,15 @@ class RilumaEditorWindow(QMainWindow):
     ) -> None:
         if not hasattr(self, "effect_stack_list"):
             return
+        selected_clip = self._selected_clip()
+        if selected_clip is None:
+            track, clip, asset = None, None, None
+        else:
+            track, clip = self._find_clip(selected_clip.clip_id)
+            asset = next(
+                (item for item in self._editor.document.assets if item.asset_id == selected_clip.asset_id),
+                None,
+            )
         can_view = bool(
             clip is not None
             and track is not None
