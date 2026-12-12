@@ -807,6 +807,17 @@ def test_color_grading_controls_apply_to_video_and_request_rendered_preview(
     assert updated.has_color_grading
     assert preview_requests == [True]
     assert window.color_temperature_spin.isEnabled()
+    assert window.color_before_check.isEnabled()
+    window.color_before_check.setChecked(True)
+    assert window._color_before_preview
+    comparison_document = window._document_for_preview()
+    assert not comparison_document.tracks[0].clips[0].has_color_grading
+    assert updated.has_color_grading
+    assert preview_requests == [True, True]
+
+    window.color_before_check.setChecked(False)
+    assert not window._color_before_preview
+    assert preview_requests == [True, True, True]
 
     window.reset_color_button.click()
     reset_clip = window._selected_clip()

@@ -84,7 +84,9 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 
 - Keyframes, rampas de velocidad, mezcla de audio y automatización.
 - [x] Corrección de color básica no destructiva por clip: exposición, contraste, saturación, temperatura, matiz, luces y sombras; controles en el inspector y filtros aplicados al render FFmpeg.
-- [ ] Biblioteca de LUT, scopes de color, comparación antes/después y efectos configurables.
+- [ ] Biblioteca de LUT y scopes de color.
+- [x] Comparación temporal antes/después para revisar la corrección sin alterar el proyecto.
+- [ ] Pila de efectos configurables.
 - Proxies, caché de fotogramas y optimización para GPU.
 - Gestión de fuentes offline, relink y paquetes portables de proyecto.
 

@@ -41,6 +41,7 @@ from project_service import ProjectService
 from project_recovery import ProjectRecoveryService
 from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
+from riluma_backend.application.timeline_preview import build_ungraded_document
 from riluma_backend.domain.timeline_models import (
     SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
     TimelineMarker, TimelineTrack, TransformKeyframe,
@@ -1810,6 +1811,8 @@ class RilumaEditorWindow(QMainWindow):
         self._preview_path = ""
         self._preview_document: TimelineDocument | None = None
         self._preview_mode = False
+        self._color_before_preview = False
+        self._preview_refresh_pending = False
         self._live_compositor_mode = False
         self._live_compositor = None
         self._closing_after_render = False
@@ -2317,6 +2320,12 @@ class RilumaEditorWindow(QMainWindow):
         color_note.setObjectName("muted")
         color_note.setWordWrap(True)
         video_layout.addWidget(color_note)
+        self.color_before_check = QCheckBox("Ver original sin corrección de color")
+        self.color_before_check.setToolTip(
+            "Compara la secuencia sin los ajustes de color. No modifica el proyecto."
+        )
+        self.color_before_check.toggled.connect(self._toggle_color_before_after)
+        video_layout.addWidget(self.color_before_check)
         self.reset_color_button = QPushButton("Restablecer color")
         self.reset_color_button.clicked.connect(self._reset_clip_color_grading)
         self.reset_color_button.setEnabled(False)
@@ -3837,6 +3846,23 @@ class RilumaEditorWindow(QMainWindow):
             spin.blockSignals(False)
             spin.setEnabled(can_color_grade)
         self.reset_color_button.setEnabled(can_color_grade)
+        has_color_grading = any(
+            item.has_color_grading
+            for candidate in self._editor.document.tracks
+            if not candidate.hidden
+            for item in candidate.clips
+            if item.enabled
+        )
+        self.color_before_check.blockSignals(True)
+        if not has_color_grading:
+            self._color_before_preview = False
+        self.color_before_check.setChecked(self._color_before_preview)
+        self.color_before_check.setEnabled(bool(
+            has_visual_clip
+            and asset.media_type in ("video", "image")
+            and has_color_grading
+        ))
+        self.color_before_check.blockSignals(False)
         self.keyframe_button.setEnabled(can_transform)
         self.remove_keyframe_button.setEnabled(can_transform)
 
@@ -4538,6 +4564,32 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._refresh_timeline()
         self.statusBar().showMessage("Fotograma clave eliminado.", 3500)
+
+    def _toggle_color_before_after(self, enabled: bool) -> None:
+        has_color_grading = any(
+            clip.has_color_grading
+            for track in self._editor.document.tracks
+            if not track.hidden
+            for clip in track.clips
+            if clip.enabled
+        )
+        if not has_color_grading:
+            self._color_before_preview = False
+            self.color_before_check.blockSignals(True)
+            self.color_before_check.setChecked(False)
+            self.color_before_check.blockSignals(False)
+            return
+        self._color_before_preview = bool(enabled)
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._preview_refresh_pending = True
+            self._preview_worker.cancel()
+            self.statusBar().showMessage(
+                "Actualizando la comparación de color cuando termine la vista anterior…",
+                4500,
+            )
+            return
+        self._invalidate_timeline_preview()
+        self._prepare_timeline_preview()
 
     def _reset_clip_color_grading(self) -> None:
         defaults = (0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
@@ -5529,6 +5581,8 @@ class RilumaEditorWindow(QMainWindow):
         if self.player is not None:
             self.player.stop()
         self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
+        self._color_before_preview = False
+        self._preview_refresh_pending = False
         self._project_path = None
         self._selected_clip_id = ""
         self._selected_clip_ids.clear()
@@ -5565,6 +5619,8 @@ class RilumaEditorWindow(QMainWindow):
         self._playing_clip_id = ""
         self._active_media_path = ""
         self._editor = TimelineEditor(document)
+        self._color_before_preview = False
+        self._preview_refresh_pending = False
         self._project_path = Path(path).expanduser().resolve(strict=False)
         self._selected_clip_id = ""
         self._selected_clip_ids.clear()
@@ -5725,6 +5781,13 @@ class RilumaEditorWindow(QMainWindow):
         self.play_button.setText("▶")
         self._refresh_timeline()
 
+    def _document_for_preview(self) -> TimelineDocument:
+        document = self._editor.document
+        return (
+            build_ungraded_document(document)
+            if self._color_before_preview else document
+        )
+
     def _prepare_timeline_preview(self) -> None:
         if self.player is None or self.video_item is None:
             self.statusBar().showMessage(
@@ -5738,7 +5801,7 @@ class RilumaEditorWindow(QMainWindow):
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self.statusBar().showMessage("La previsualización ya se está preparando.", 4000)
             return
-        document = self._editor.document
+        document = self._document_for_preview()
         if document.duration <= 0:
             self.statusBar().showMessage("La línea de tiempo está vacía.", 3500)
             return
@@ -5795,7 +5858,11 @@ class RilumaEditorWindow(QMainWindow):
         self.preview_stack.setCurrentWidget(self.video_widget)
         self._refresh_transform_inspector()
         self.preview_button.setText("Actualizar previsualización")
-        self.preview_note.setText("Montaje completo · bloques en caché")
+        self.preview_note.setText(
+            "Vista original · sin corrección de color"
+            if self._color_before_preview
+            else "Montaje completo · bloques en caché"
+        )
         self.play_button.setText("▶")
         self.player.setPosition(int(self._playhead_seconds * 1000))
         self.statusBar().showMessage(
@@ -5806,7 +5873,7 @@ class RilumaEditorWindow(QMainWindow):
     def _timeline_preview_completed(self, output_path: str) -> None:
         worker = self._preview_worker
         self._close_preview_progress()
-        if worker is None or worker.document != self._editor.document:
+        if worker is None or worker.document != self._document_for_preview():
             self.statusBar().showMessage(
                 "El montaje cambió durante la preparación; vuelve a generar la previsualización.",
                 6000,
@@ -5862,7 +5929,11 @@ class RilumaEditorWindow(QMainWindow):
         self.export_button.setEnabled(True)
         if self._closing_after_preview:
             self._closing_after_preview = False
+            self._preview_refresh_pending = False
             self.close()
+        elif self._preview_refresh_pending:
+            self._preview_refresh_pending = False
+            QTimer.singleShot(0, self._prepare_timeline_preview)
 
     def _clear_preview_cache(self) -> None:
         if self._preview_mode and self.player is not None:
