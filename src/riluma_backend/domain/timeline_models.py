@@ -545,11 +545,13 @@ class TimelineClip:
 
     def source_offset_at_timeline_time(self, time_seconds: float) -> float:
         target = min(self.duration, max(0.0, float(time_seconds)))
+        source_duration = self.source_end - self.source_start
+        if target <= 1e-12:
+            return 0.0
+        if target >= self.duration - 1e-12:
+            return source_duration
         if not self.speed_keyframes:
-            return min(
-                self.source_end - self.source_start,
-                target * self.playback_rate,
-            )
+            return min(source_duration, target * self.playback_rate)
         low = 0.0
         high = self.source_end - self.source_start
         for _ in range(42):
