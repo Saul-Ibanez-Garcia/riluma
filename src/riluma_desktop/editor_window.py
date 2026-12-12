@@ -975,6 +975,10 @@ class TimelineCanvas(QWidget):
             self._selected_clip_id = clip.clip_id
             self.clip_selected.emit(clip.clip_id)
             self.clip_selection_changed.emit([clip.clip_id])
+            self.playhead_changed.emit(
+                clip.timeline_start
+                + clip.timeline_time_at_source_offset(speed_frame.time_seconds)
+            )
             self._drag_clip = clip
             self._drag_origin = point
             self._drag_mode = "speed_keyframe"
@@ -995,6 +999,9 @@ class TimelineCanvas(QWidget):
             self._selected_clip_id = clip.clip_id
             self.clip_selected.emit(clip.clip_id)
             self.clip_selection_changed.emit([clip.clip_id])
+            self.playhead_changed.emit(
+                clip.timeline_start + keyframe.time_seconds
+            )
             self._drag_clip = clip
             self._drag_origin = point
             self._drag_mode = "keyframe"
