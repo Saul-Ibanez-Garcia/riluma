@@ -160,6 +160,10 @@ def test_export_button_runs_multipista_renderer_in_background(
         fake_render,
     )
 
+    monkeypatch.setattr(
+        RilumaEditorWindow, "_request_asset_preview",
+        lambda *_args, **_kwargs: None,
+    )
     window = RilumaEditorWindow()
     assert window._register_asset(source)
     asset = window.timeline_document.assets[0]
@@ -474,6 +478,9 @@ def test_insert_overwrite_and_global_ripple_commands_are_exposed(qapp, tmp_path:
     assert window.edit_actions["insert"].isEnabled()
     assert window.edit_actions["overwrite"].isEnabled()
     assert window.edit_actions["ripple_delete_global"].isEnabled()
+    window._copy_selected_clips()
+    assert window.edit_actions["paste_insert"].isEnabled()
+    assert window.edit_actions["paste_overwrite"].isEnabled()
 
     window._overwrite_selected_asset()
     assert window._selected_clip() is not None
