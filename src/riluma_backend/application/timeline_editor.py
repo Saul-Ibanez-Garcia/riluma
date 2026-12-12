@@ -167,10 +167,15 @@ class TimelineEditor:
                 "linear",
             )
         )
-        left_speed_keyframes = tuple(
-            frame for frame in clip.speed_keyframes
-            if frame.time_seconds < source_offset - 1e-6
-        )
+        left_speed_keyframes = (
+            *(
+                frame for frame in clip.speed_keyframes
+                if frame.time_seconds < source_offset - 1e-6
+            ),
+            SpeedKeyframe(
+                source_offset, split_speed_rate, split_interpolation,
+            ),
+        ) if clip.speed_keyframes else ()
         right_speed_keyframes = (
             SpeedKeyframe(0.0, split_speed_rate, split_interpolation),
             *(
@@ -294,6 +299,14 @@ class TimelineEditor:
                 ),
                 "linear",
             )
+            end_interpolation = next(
+                (
+                    frame.interpolation
+                    for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds <= source_offset_end + 1e-6
+                ),
+                "linear",
+            )
             new_speed_keyframes = (
                 SpeedKeyframe(0.0, new_speed_rate, interpolation),
                 *(
@@ -304,6 +317,11 @@ class TimelineEditor:
                     for frame in clip.speed_keyframes
                     if source_offset_start + 1e-6 < frame.time_seconds
                     < source_offset_end - 1e-6
+                ),
+                SpeedKeyframe(
+                    new_end - new_start,
+                    clip.playback_rate_at_source_offset(source_offset_end),
+                    end_interpolation,
                 ),
             )
         new_duration = replace(
@@ -458,10 +476,23 @@ class TimelineEditor:
             new_right_start = right.source_start + right_source_delta
             new_left_source_duration = new_left_end - left.source_start
             new_right_source_duration = right.source_end - new_right_start
-            left_speed_keys = tuple(
-                frame for frame in left.speed_keyframes
-                if frame.time_seconds <= new_left_source_duration + 1e-6
-            )
+            left_speed_keys = (
+                *(
+                    frame for frame in left.speed_keyframes
+                    if frame.time_seconds < new_left_source_duration - 1e-6
+                ),
+                SpeedKeyframe(
+                    new_left_source_duration,
+                    left.playback_rate_at_source_offset(new_left_source_duration),
+                    next(
+                        (
+                            frame.interpolation for frame in reversed(left.speed_keyframes)
+                            if frame.time_seconds <= new_left_source_duration + 1e-6
+                        ),
+                        "linear",
+                    ),
+                ),
+            ) if left.speed_keyframes else ()
             candidate_left = replace(
                 left,
                 source_end=new_left_end,
@@ -566,13 +597,21 @@ class TimelineEditor:
                 )
             else:
                 source_extension = -right_source_delta
-                right_changes["speed_keyframes"] = tuple(
-                    replace(
-                        frame,
-                        time_seconds=frame.time_seconds + source_extension,
+                if right.speed_keyframes:
+                    right_changes["playback_rate"] = right_rate
+                    right_changes["speed_keyframes"] = (
+                        SpeedKeyframe(
+                            0.0, right_rate,
+                            right.speed_keyframes[0].interpolation,
+                        ),
+                        *(
+                            replace(
+                                frame,
+                                time_seconds=frame.time_seconds + source_extension,
+                            )
+                            for frame in right.speed_keyframes
+                        ),
                     )
-                    for frame in right.speed_keyframes
-                )
                 right_changes["keyframes"] = tuple(
                     replace(frame, time_seconds=frame.time_seconds - delta)
                     for frame in right.keyframes
@@ -1995,6 +2034,13 @@ class TimelineEditor:
             ),
             "linear",
         )
+        end_speed_interpolation = next(
+            (
+                frame.interpolation for frame in reversed(clip.speed_keyframes)
+                if frame.time_seconds <= source_offset_end + 1e-6
+            ),
+            "linear",
+        )
         speed_keyframes = (
             SpeedKeyframe(0.0, start_rate, speed_interpolation),
             *(
@@ -2005,6 +2051,11 @@ class TimelineEditor:
                 for frame in clip.speed_keyframes
                 if source_offset_start + 1e-6 < frame.time_seconds
                 < source_offset_end - 1e-6
+            ),
+            SpeedKeyframe(
+                source_offset_end - source_offset_start,
+                clip.playback_rate_at_source_offset(source_offset_end),
+                end_speed_interpolation,
             ),
         ) if clip.speed_keyframes else ()
         changes = {
