@@ -44,9 +44,9 @@ from riluma_backend.application.timeline_editor import TimelineEditError, Timeli
 from riluma_backend.application.timeline_preview import build_ungraded_document
 from riluma_backend.domain.timeline_visual_presets import CLIP_VISUAL_PRESETS
 from riluma_backend.domain.timeline_models import (
-    EFFECT_PARAMETER_SPECS, EFFECT_BLEND_MODES, SpeedKeyframe,
-    TimelineAsset, TimelineClip, TimelineDocument, TimelineEffect,
-    TimelineMarker, TimelineTrack, TransformKeyframe,
+    EFFECT_PARAMETER_SPECS, SpeedKeyframe, TimelineAsset, TimelineClip,
+    TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack,
+    TransformKeyframe,
 )
 from .preview_worker import TimelinePreviewWorker
 from .audio_separation_worker import AudioSeparationWorker
@@ -90,15 +90,6 @@ EFFECT_PARAMETER_LABELS = {
     "height": "Altura de máscara",
     "feather": "Suavizado del borde",
     "invert": "Invertir máscara (0/1)",
-}
-
-EFFECT_BLEND_MODE_LABELS = {
-    "screen": "Trama (Screen)",
-    "lighten": "Aclarar",
-    "addition": "Añadir",
-    "softlight": "Luz suave",
-    "overlay": "Superponer",
-    "multiply": "Multiplicar",
 }
 
 
@@ -4273,9 +4264,7 @@ class RilumaEditorWindow(QMainWindow):
                     QLabel("Este efecto no tiene parámetros ajustables.")
                 )
             for name, (minimum, maximum, default) in specifications.items():
-                effect_time = self._clip_local_time(found_clip) if found_clip is not None else 0.0
-                effect_values = effect.parameters_at(effect_time)
-                value = effect_values.get(name, default)
+                value = effect.parameter_values.get(name, default)
                 step = max((maximum - minimum) / 100.0, 0.01)
                 spin = self._make_transform_spin(minimum, maximum, value, step, "")
                 spin.setDecimals(2)
@@ -4288,75 +4277,6 @@ class RilumaEditorWindow(QMainWindow):
                     spin,
                 )
                 self.effect_parameter_spins[name] = spin
-
-        self.effect_blend_mode_combo = None
-        self.effect_keyframe_add_button = None
-        self.effect_keyframe_remove_button = None
-        self.effect_keyframe_interpolation_combo = None
-        if effect is not None and effect.kind == "glow":
-            blend_combo = QComboBox()
-            for mode in sorted(EFFECT_BLEND_MODES):
-                blend_combo.addItem(EFFECT_BLEND_MODE_LABELS[mode], mode)
-            blend_index = blend_combo.findData(effect.blend_mode)
-            blend_combo.setCurrentIndex(max(0, blend_index))
-            blend_combo.setEnabled(can_edit)
-            blend_combo.currentIndexChanged.connect(self._set_selected_effect_blend_mode)
-            self.effect_parameter_form.addRow("Modo de mezcla", blend_combo)
-            self.effect_blend_mode_combo = blend_combo
-        elif effect is not None and effect.kind in {"ellipse_mask", "rectangle_mask"}:
-            effect_time = self._clip_local_time(found_clip) if found_clip is not None else 0.0
-            frame_tolerance = 0.5 / self._editor.document.frame_rate
-            current_frame = next(
-                (
-                    frame for frame in effect.keyframes
-                    if abs(frame.time_seconds - effect_time) <= frame_tolerance
-                ),
-                None,
-            )
-            active_curve_frame = next(
-                (
-                    frame for frame in reversed(effect.keyframes)
-                    if frame.time_seconds <= effect_time + frame_tolerance
-                ),
-                None,
-            )
-            frame_actions = QWidget()
-            frame_layout = QHBoxLayout(frame_actions)
-            frame_layout.setContentsMargins(0, 0, 0, 0)
-            frame_layout.setSpacing(6)
-            add_frame = QPushButton("◇ Añadir / actualizar")
-            add_frame.setEnabled(can_edit)
-            add_frame.clicked.connect(self._add_selected_effect_keyframe)
-            remove_frame = QPushButton("Eliminar actual")
-            remove_frame.setEnabled(can_edit and current_frame is not None)
-            remove_frame.clicked.connect(self._remove_selected_effect_keyframe)
-            frame_layout.addWidget(add_frame)
-            frame_layout.addWidget(remove_frame)
-            self.effect_parameter_form.addRow("Animación", frame_actions)
-
-            interpolation_combo = QComboBox()
-            for label, value in (
-                ("Lineal", "linear"),
-                ("Acelerar", "ease_in"),
-                ("Desacelerar", "ease_out"),
-                ("Suave", "ease_in_out"),
-            ):
-                interpolation_combo.addItem(label, value)
-            interpolation_combo.setCurrentIndex(max(
-                0,
-                interpolation_combo.findData(
-                    active_curve_frame.interpolation if active_curve_frame else "linear"
-                ),
-            ))
-            interpolation_combo.setEnabled(can_edit)
-            self.effect_parameter_form.addRow("Curva hacia el siguiente", interpolation_combo)
-            self.effect_parameter_form.addRow(
-                "Fotogramas de máscara",
-                QLabel(str(len(effect.keyframes))),
-            )
-            self.effect_keyframe_add_button = add_frame
-            self.effect_keyframe_remove_button = remove_frame
-            self.effect_keyframe_interpolation_combo = interpolation_combo
 
         row = self.effect_stack_list.currentRow()
         count = self.effect_stack_list.count()
@@ -4437,92 +4357,14 @@ class RilumaEditorWindow(QMainWindow):
             return
         _track, clip, effect = selected
         try:
-            if effect.keyframes:
-                local_time = self._clip_local_time(clip)
-                values = effect.parameters_at(local_time)
-                values[parameter] = spin.value()
-                interpolation = (
-                    self.effect_keyframe_interpolation_combo.currentData()
-                    if self.effect_keyframe_interpolation_combo is not None
-                    else "linear"
-                )
-                self._editor.set_clip_effect_keyframe(
-                    clip.clip_id, effect.effect_id, local_time, values, interpolation,
-                )
-            else:
-                self._editor.update_clip_effect(
-                    clip.clip_id, effect.effect_id, parameters={parameter: spin.value()},
-                )
+            self._editor.update_clip_effect(
+                clip.clip_id, effect.effect_id, parameters={parameter: spin.value()},
+            )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo actualizar el efecto: {exc}", 5000)
             self._refresh_transform_inspector()
             return
         self._after_clip_effect_edit()
-
-    def _set_selected_effect_blend_mode(self, _index: int = -1) -> None:
-        selected = self._selected_effect_for_edit()
-        if selected is None or self.effect_blend_mode_combo is None:
-            return
-        _track, clip, effect = selected
-        mode = str(self.effect_blend_mode_combo.currentData() or "screen")
-        try:
-            self._editor.update_clip_effect(
-                clip.clip_id, effect.effect_id, blend_mode=mode,
-            )
-        except (TypeError, ValueError, TimelineEditError) as exc:
-            self.statusBar().showMessage(f"No se pudo cambiar el modo de mezcla: {exc}", 5000)
-            self._refresh_transform_inspector()
-            return
-        self._after_clip_effect_edit()
-
-    def _add_selected_effect_keyframe(self) -> None:
-        selected = self._selected_effect_for_edit()
-        if selected is None:
-            return
-        _track, clip, effect = selected
-        if effect.kind not in {"ellipse_mask", "rectangle_mask"}:
-            return
-        local_time = self._clip_local_time(clip)
-        values = {
-            name: spin.value()
-            for name, spin in self.effect_parameter_spins.items()
-        }
-        interpolation = (
-            self.effect_keyframe_interpolation_combo.currentData()
-            if self.effect_keyframe_interpolation_combo is not None
-            else "linear"
-        )
-        try:
-            self._editor.set_clip_effect_keyframe(
-                clip.clip_id, effect.effect_id, local_time, values, interpolation,
-            )
-        except (TypeError, ValueError, TimelineEditError) as exc:
-            self.statusBar().showMessage(f"No se pudo crear el fotograma de máscara: {exc}", 5000)
-            self._refresh_transform_inspector()
-            return
-        self._after_clip_effect_edit()
-        self.statusBar().showMessage(
-            f"Fotograma de máscara guardado en {local_time:.2f} s.", 3500,
-        )
-
-    def _remove_selected_effect_keyframe(self) -> None:
-        selected = self._selected_effect_for_edit()
-        if selected is None:
-            return
-        _track, clip, effect = selected
-        local_time = self._clip_local_time(clip)
-        tolerance = 0.5 / self._editor.document.frame_rate
-        try:
-            self._editor.remove_clip_effect_keyframe(
-                clip.clip_id, effect.effect_id, local_time,
-                tolerance_seconds=tolerance,
-            )
-        except (TypeError, ValueError, TimelineEditError) as exc:
-            self.statusBar().showMessage(f"No se pudo eliminar el fotograma de máscara: {exc}", 4500)
-            self._refresh_transform_inspector()
-            return
-        self._after_clip_effect_edit()
-        self.statusBar().showMessage("Fotograma de máscara eliminado.", 3000)
 
     def _set_selected_clip_effect_enabled(self, enabled: bool) -> None:
         selected = self._selected_effect_for_edit()
@@ -4565,8 +4407,7 @@ class RilumaEditorWindow(QMainWindow):
         try:
             duplicate = self._editor.add_clip_effect(
                 clip.clip_id, effect.kind, effect.parameter_values,
-                enabled=effect.enabled, blend_mode=effect.blend_mode,
-                keyframes=effect.keyframes,
+                enabled=effect.enabled,
             )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo duplicar el efecto: {exc}", 4500)

@@ -16,7 +16,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineClip,
     TimelineDocument,
     TimelineTrack,
-    AudioKeyframe, EffectKeyframe, SpeedKeyframe, TimelineTransition, TimelineEffect,
+    AudioKeyframe, SpeedKeyframe, TimelineTransition, TimelineEffect,
 )
 
 
@@ -756,37 +756,3 @@ def test_renderer_builds_a_real_glow_branch_and_applies_editable_alpha_masks(tmp
     assert graph.index("gblur=sigma=2:steps=2") < graph.index("split=2[vfx_glow_base_")
     assert graph.index("blend=all_mode=screen") < graph.index("sqrt(pow(")
     assert graph.index("alpha(X,Y)*") < graph.index("negate")
-
-
-def test_renderer_uses_animated_mask_parameters_and_configurable_glow_blend(tmp_path: Path):
-    document = make_document(tmp_path)
-    track = document.tracks[0]
-    clip = track.clips[0]
-    glow = TimelineEffect(
-        "soft-glow", "glow",
-        {"amount": 0.55, "radius": 10.0, "threshold": 0.6},
-        blend_mode="softlight",
-    )
-    mask = TimelineEffect(
-        "animated-mask", "ellipse_mask",
-        {"center_x": 0.5, "center_y": 0.5, "width": 0.8, "height": 0.8, "feather": 0.08, "invert": 0.0},
-        keyframes=(
-            EffectKeyframe(0.5, {"center_x": 0.2, "width": 0.4, "feather": 0.0}),
-            EffectKeyframe(2.5, {"center_x": 0.8, "width": 1.0, "feather": 0.2}, "ease_in_out"),
-        ),
-    )
-    updated = replace(clip, effects=(glow, mask))
-    effected = replace(
-        document,
-        tracks=(replace(track, clips=(updated, *track.clips[1:])), *document.tracks[1:]),
-    )
-    command = build_timeline_render_command(
-        effected, tmp_path / "animated-mask.mp4", ffmpeg_path="ffmpeg", audio_probe=audio_probe,
-    )
-    graph = command[command.index("-filter_complex") + 1]
-
-    assert "blend=all_mode=softlight:all_opacity=0.55" in graph
-    assert "T-" in graph
-    assert "if(lt((T-" in graph
-    assert "sqrt(pow(" in graph
-    assert "1-(" in graph

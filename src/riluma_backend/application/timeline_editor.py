@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ..domain.timeline_visual_presets import get_clip_visual_preset
 from ..domain.timeline_models import (
-    TRACK_MEDIA_TYPES, AudioKeyframe, EffectKeyframe, TimelineAsset, TimelineClip,
+    TRACK_MEDIA_TYPES, AudioKeyframe, TimelineAsset, TimelineClip,
     TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack, TimelineTransition,
     TransformKeyframe,
 )
@@ -1142,8 +1142,6 @@ class TimelineEditor:
         *,
         effect_id: str | None = None,
         enabled: bool = True,
-        blend_mode: str = "screen",
-        keyframes: tuple[EffectKeyframe, ...] = (),
     ) -> TimelineEffect:
         """Añade un efecto visual al final de la pila de un clip."""
         track, clip = self._find_clip(clip_id)
@@ -1156,8 +1154,6 @@ class TimelineEditor:
                 kind=kind,
                 parameters=parameters or {},
                 enabled=enabled,
-                blend_mode=blend_mode,
-                keyframes=keyframes,
             )
             updated_clip = replace(clip, effects=(*clip.effects, effect))
         except (TypeError, ValueError) as exc:
@@ -1172,9 +1168,8 @@ class TimelineEditor:
         *,
         parameters: Mapping[str, float] | None = None,
         enabled: bool | None = None,
-        blend_mode: str | None = None,
     ) -> TimelineEffect:
-        """Actualiza parámetros, mezcla o activación sin cambiar el orden."""
+        """Actualiza parámetros o activación, conservando el orden de la pila."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
         effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
@@ -1189,8 +1184,6 @@ class TimelineEditor:
             changes["parameters"] = merged
         if enabled is not None:
             changes["enabled"] = enabled
-        if blend_mode is not None:
-            changes["blend_mode"] = blend_mode
         if not changes:
             return effect
         try:
@@ -1204,112 +1197,6 @@ class TimelineEditor:
             raise TimelineEditError(str(exc)) from exc
         self._replace_clip(track, updated_clip)
         return updated_effect
-
-    def set_clip_effect_keyframe(
-        self,
-        clip_id: str,
-        effect_id: str,
-        time_seconds: float,
-        parameters: Mapping[str, float],
-        interpolation: str = "linear",
-    ) -> TimelineEffect:
-        """Inserta o actualiza valores animados en tiempo local del clip."""
-        track, clip = self._find_clip(clip_id)
-        self._require_unlocked(track)
-        effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
-        if effect is None:
-            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
-        if effect.kind not in {"ellipse_mask", "rectangle_mask"}:
-            raise TimelineEditError("Los fotogramas de efecto solo se admiten en máscaras geométricas.")
-        try:
-            key_time = float(time_seconds)
-            if not math.isfinite(key_time) or key_time < 0.0 or key_time > clip.duration + 1e-6:
-                raise ValueError("El tiempo del fotograma de máscara supera la duración del clip.")
-            if not isinstance(parameters, Mapping) or not parameters:
-                raise ValueError("Indica al menos un parámetro para animar la máscara.")
-            existing = next(
-                (
-                    frame for frame in effect.keyframes
-                    if abs(frame.time_seconds - key_time) <= 1e-6
-                ),
-                None,
-            )
-            merged = existing.parameter_values if existing is not None else {}
-            merged.update(parameters)
-            frame = EffectKeyframe(
-                time_seconds=key_time,
-                parameters=merged,
-                interpolation=interpolation if existing is None else interpolation,
-            )
-            remaining = tuple(
-                item for item in effect.keyframes
-                if abs(item.time_seconds - key_time) > 1e-6
-            )
-            updated_effect = replace(
-                effect,
-                keyframes=tuple(sorted(
-                    (*remaining, frame),
-                    key=lambda item: item.time_seconds,
-                )),
-            )
-            updated_clip = replace(
-                clip,
-                effects=tuple(
-                    updated_effect if item.effect_id == effect_id else item
-                    for item in clip.effects
-                ),
-            )
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise TimelineEditError(str(exc)) from exc
-        self._replace_clip(track, updated_clip)
-        return updated_effect
-
-    def remove_clip_effect_keyframe(
-        self,
-        clip_id: str,
-        effect_id: str,
-        time_seconds: float,
-        *,
-        tolerance_seconds: float = 0.0,
-    ) -> TimelineEffect:
-        """Elimina el fotograma de máscara más próximo dentro de una tolerancia."""
-        track, clip = self._find_clip(clip_id)
-        self._require_unlocked(track)
-        effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
-        if effect is None:
-            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
-        try:
-            target = float(time_seconds)
-            tolerance = float(tolerance_seconds)
-            if (
-                not math.isfinite(target) or not math.isfinite(tolerance)
-                or target < 0.0 or tolerance < 0.0
-            ):
-                raise ValueError("El tiempo o la tolerancia del fotograma de máscara no son válidos.")
-            if not effect.keyframes:
-                raise ValueError("La máscara no contiene fotogramas clave.")
-            nearest = min(
-                effect.keyframes,
-                key=lambda frame: abs(frame.time_seconds - target),
-            )
-            if abs(nearest.time_seconds - target) > tolerance + 1e-6:
-                raise ValueError("No hay un fotograma de máscara en la posición actual.")
-            updated_effect = replace(
-                effect,
-                keyframes=tuple(frame for frame in effect.keyframes if frame != nearest),
-            )
-            updated_clip = replace(
-                clip,
-                effects=tuple(
-                    updated_effect if item.effect_id == effect_id else item
-                    for item in clip.effects
-                ),
-            )
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise TimelineEditError(str(exc)) from exc
-        self._replace_clip(track, updated_clip)
-        return updated_effect
-
 
     def move_clip_effect(self, clip_id: str, effect_id: str, new_index: int) -> TimelineEffect:
         """Reordena la pila; el índice cero se procesa primero."""
