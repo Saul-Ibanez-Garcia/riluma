@@ -492,6 +492,8 @@ def test_editor_creates_edits_and_removes_crossfade_from_timeline_toolbar(
     qapp, monkeypatch, tmp_path: Path,
 ):
     window = RilumaEditorWindow(recovery_directory=tmp_path / "recovery")
+    window.show()
+    qapp.processEvents()
     try:
         source = tmp_path / "transition-source.mp4"
         source.write_bytes(b"video")
