@@ -933,7 +933,8 @@ class TimelineCanvas(QWidget):
             self._marquee_active = False
             self._marquee_base_selection.clear()
             self.setCursor(Qt.CursorShape.ArrowCursor)
-            self.clip_selected.emit(self._selected_clip_id)
+            if self._selected_clip_id:
+                self.clip_selected.emit(self._selected_clip_id)
             self.clip_selection_changed.emit(ordered_selection)
             self.update()
             event.accept()
