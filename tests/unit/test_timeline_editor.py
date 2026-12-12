@@ -1019,7 +1019,7 @@ def test_speed_curve_points_retime_clip_and_support_update_remove_and_undo():
     editor.set_clip_keyframe(
         clip.clip_id, 2.0, position_x=20.0,
     )
-    editor.set_clip_audio_keyframe(clip.clip_id, 3.0, 0.5)
+    editor.set_clip_audio_keyframe(clip.clip_id, 3.0, volume=0.5)
 
     editor.set_clip_speed_keyframe(clip.clip_id, 0.0, 1.0)
     updated = editor.set_clip_speed_keyframe(
