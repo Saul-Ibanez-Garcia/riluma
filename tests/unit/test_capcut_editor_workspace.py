@@ -12,7 +12,9 @@ from PySide6.QtWidgets import QApplication
 
 from riluma_desktop import editor_window
 from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
-from riluma_backend.domain.timeline_models import TimelineAsset, TimelineClip, TimelineDocument
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+)
 
 
 @pytest.fixture(scope="module")
@@ -321,10 +323,7 @@ def test_timeline_canvas_supports_control_and_shift_multi_selection(qapp):
         "text-asset", "", "text", text_content="Texto de prueba",
     )
     document = replace(document, assets=(asset,))
-    overlay = __import__(
-        "riluma_backend.domain.timeline_models",
-        fromlist=["TimelineTrack"],
-    ).TimelineTrack("overlay-1", "Títulos", "overlay", 2)
+    overlay = TimelineTrack("overlay-1", "Títulos", "overlay", 2)
     document = replace(document, tracks=(*document.tracks, overlay))
     clips = (
         TimelineClip("clip-a", "text-asset", "overlay-1", 0.0, 0.0, 2.0),
