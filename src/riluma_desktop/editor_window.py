@@ -323,7 +323,7 @@ class TimelineCanvas(QWidget):
         elif self._drag_mode == "trim_left":
             minimum = max(
                 -clip.timeline_start,
-                -clip.source_start / clip.playback_rate,
+                -clip.source_start / clip.playback_rate_at_source_offset(0.0),
             )
             raw_delta = min(clip.duration - 0.05, max(minimum, raw_delta))
         elif self._drag_mode == "trim_right":
@@ -345,7 +345,7 @@ class TimelineCanvas(QWidget):
         elif self._drag_mode == "trim_left":
             minimum = max(
                 -clip.timeline_start,
-                -clip.source_start / clip.playback_rate,
+                -clip.source_start / clip.playback_rate_at_source_offset(0.0),
             )
             snapped_delta = min(clip.duration - 0.05, max(minimum, snapped_delta))
         elif self._drag_mode == "trim_right":
@@ -4330,7 +4330,10 @@ class RilumaEditorWindow(QMainWindow):
         clip = self._find_clip(clip_id)[1]
         tolerance = (
             0.5 / self._editor.document.frame_rate
-        ) * (clip.playback_rate if clip is not None else 1.0)
+        ) * (
+            clip.playback_rate_at_source_offset(old_offset)
+            if clip is not None else 1.0
+        )
         try:
             self._editor.move_clip_speed_keyframe(
                 clip_id,
