@@ -787,7 +787,6 @@ class TimelineCanvas(QWidget):
             self._selected_clip_ids.clear()
             self._selected_clip_id = ""
             self._selection_anchor_id = ""
-            self.clip_selected.emit("")
             self.clip_selection_changed.emit([])
             self.update()
             return
