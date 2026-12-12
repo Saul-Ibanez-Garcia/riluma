@@ -871,6 +871,13 @@ class TimelineEditor:
         if len(expanded) < 2:
             raise TimelineEditError("Selecciona al menos dos clips para agrupar.")
         selected = set(expanded)
+        if any(
+            {transition.from_clip_id, transition.to_clip_id} & selected
+            for transition in self._document.transitions
+        ):
+            raise TimelineEditError(
+                "Quita primero las transiciones asociadas antes de agrupar esos clips."
+            )
         group_id = str(uuid4())
         tracks: list[TimelineTrack] = []
         updated: list[TimelineClip] = []
