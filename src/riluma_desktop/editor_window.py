@@ -3661,12 +3661,18 @@ class RilumaEditorWindow(QMainWindow):
             else "Selecciona un clip visual o de texto"
         )
         self._refresh_audio_inspector(track, clip, asset)
+        transition_clip_ids = {
+            clip_id
+            for transition in self._editor.document.transitions
+            for clip_id in (transition.from_clip_id, transition.to_clip_id)
+        }
         speed_editable = bool(
             clip is not None
             and track is not None
             and asset is not None
             and asset.media_type in ("video", "audio")
             and not track.locked
+            and clip.clip_id not in transition_clip_ids
         )
         speed_frame = None
         if speed_editable:
