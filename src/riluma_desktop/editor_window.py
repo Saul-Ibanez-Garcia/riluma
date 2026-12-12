@@ -438,7 +438,7 @@ class TimelineCanvas(QWidget):
             painter.drawLine(int(x), self.RULER_HEIGHT, int(x), self.height())
             painter.setPen(QColor("#9ca3ad"))
             painter.drawText(int(x + 4), 22, f"{second // 60:02d}:{second % 60:02d}")
-            painter.setPen(QPen(QColor("#e7ecee"), 1))
+            painter.setPen(QPen(QColor("#343840"), 1))
 
         tracks = sorted(self._document.tracks, key=lambda item: item.order)
         for row, track in enumerate(tracks):
@@ -1560,7 +1560,7 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(self.inspector_tabs, 1)
 
         transform_heading = QLabel("Transformar")
-        transform_heading.setStyleSheet("font-weight:700; color:#353c43;")
+        transform_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
         video_layout.addWidget(transform_heading)
 
         form = QFormLayout()
@@ -1624,7 +1624,7 @@ class RilumaEditorWindow(QMainWindow):
         video_layout.addWidget(self.reset_transform_button)
 
         audio_heading = QLabel("Audio")
-        audio_heading.setStyleSheet("font-weight:700; color:#353c43;")
+        audio_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
         audio_layout.addWidget(audio_heading)
         self.audio_clip_label = QLabel("Selecciona un clip con sonido")
         self.audio_clip_label.setObjectName("muted")
@@ -1871,7 +1871,7 @@ class RilumaEditorWindow(QMainWindow):
     def _build_tool_rail(self) -> QWidget:
         rail = QFrame()
         rail.setFixedWidth(76)
-        rail.setStyleSheet("QFrame { background:#ffffff; border-right:1px solid #e3e8eb; }")
+        rail.setStyleSheet("QFrame { background:#25282e; border-right:1px solid #343840; }")
         layout = QVBoxLayout(rail)
         layout.setContentsMargins(7, 10, 7, 10)
         layout.setSpacing(5)
@@ -2063,7 +2063,7 @@ class RilumaEditorWindow(QMainWindow):
         layout.setSpacing(8)
 
         viewer_host = QFrame()
-        viewer_host.setStyleSheet("QFrame { background:#e9eef0; border:0; border-radius:8px; }")
+        viewer_host.setStyleSheet("QFrame { background:#111317; border:1px solid #343840; border-radius:8px; }")
         viewer_layout = QVBoxLayout(viewer_host)
         viewer_layout.setContentsMargins(16, 16, 16, 16)
         self.preview_stack = QStackedWidget()
