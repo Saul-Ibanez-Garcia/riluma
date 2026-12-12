@@ -132,6 +132,11 @@ Las transformaciones y sus fotogramas clave se almacenan en cada clip y se inclu
 - [ ] Copiar transiciones junto con grupos de clips.
 - [x] Selección por marco con intersección multipista, selección aditiva y alternancia con Ctrl.
 - [x] Arrastre vertical de clips y grupos entre pistas con desplazamiento relativo y validación de compatibilidad.
+- [x] Curvas de velocidad por puntos (0.1x–16x) con interpolación lineal, acelerar, desacelerar y suave.
+- [x] Mapeo reversible entre tiempo de fuente y tiempo de montaje, con sincronización de vídeo/audio en monitor y exportación.
+- [x] Arrastre directo de keyframes de transformación y puntos de velocidad dentro de los clips.
+- [x] Recorte Slip y Roll con conservación de la duración o del final del conjunto y validación de límites.
+- [x] Conservación de curvas y automatizaciones al recortar, dividir y generar fragmentos de previsualización.
 
 
 Consulta [Edición avanzada de la línea de tiempo](ADVANCED_TIMELINE_EDITING.md) para los atajos y las restricciones de estas operaciones.
