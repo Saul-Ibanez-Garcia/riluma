@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget, QComboBox, QInputDialog, QMenu, QDialog,
     QDialogButtonBox, QFontComboBox, QLineEdit, QPlainTextEdit, QSpinBox,
-    QCheckBox,
+    QCheckBox, QTabWidget,
 )
 
 try:
@@ -61,63 +61,76 @@ from .render_worker import TimelineRenderWorker
 
 EDITOR_STYLESHEET = """
 QMainWindow, QWidget {
-    background: #f4f6f7;
-    color: #252a30;
+    background: #1d1f23;
+    color: #e7e9ed;
     font-family: "Inter", "Segoe UI", sans-serif;
     font-size: 13px;
 }
-QFrame#topBar, QFrame#assetPanel, QFrame#timelinePanel {
-    background: #ffffff;
+QFrame#topBar, QFrame#assetPanel, QFrame#timelinePanel,
+QFrame#toolPanel, QFrame#inspectorPanel {
+    background: #25282e;
     border: 0;
 }
-QFrame#topBar { border-bottom: 1px solid #e3e8eb; }
-QFrame#assetPanel { border-right: 1px solid #e3e8eb; }
-QFrame#timelinePanel { border-top: 1px solid #e3e8eb; }
-QLabel#brand { font-size: 20px; font-weight: 800; color: #242a30; }
-QLabel#projectName { font-size: 13px; font-weight: 650; color: #353c43; }
-QLabel#sectionTitle { font-size: 15px; font-weight: 700; color: #252a30; }
-QLabel#muted { color: #77818a; }
-QLabel#viewer { background: #20252a; color: #c6cdd2; border: 1px solid #dce2e5; }
+QFrame#topBar { background: #202328; border-bottom: 1px solid #343840; }
+QFrame#assetPanel { border-right: 1px solid #343840; }
+QFrame#timelinePanel { border-top: 1px solid #343840; }
+QFrame#toolPanel { border-right: 1px solid #343840; }
+QLabel#brand { font-size: 20px; font-weight: 800; color: #f4f5f7; letter-spacing: 1px; }
+QLabel#projectName { font-size: 13px; font-weight: 650; color: #e1e4e9; }
+QLabel#sectionTitle { font-size: 15px; font-weight: 700; color: #f1f2f4; }
+QLabel#muted { color: #9ca3ad; }
+QLabel#viewer { background: #111317; color: #c6cdd2; border: 1px solid #343840; }
 QPushButton {
-    background: #ffffff;
-    border: 1px solid #dfe5e8;
-    border-radius: 7px;
-    padding: 7px 11px;
-    color: #30383e;
-    font-weight: 600;
+    background: #343840; border: 1px solid #454b55; border-radius: 7px;
+    padding: 7px 11px; color: #e7e9ed; font-weight: 600;
 }
-QPushButton:hover { background: #f0fbfc; border-color: #77d5dc; }
-QPushButton:pressed { background: #ddf5f6; }
-QPushButton:disabled { color: #aeb7bd; background: #f4f6f7; border-color: #e7ecee; }
+QPushButton:hover { background: #414650; border-color: #697381; }
+QPushButton:pressed { background: #30343b; }
+QPushButton:disabled { color: #737b86; background: #292c32; border-color: #373c45; }
 QPushButton#primaryButton {
-    background: #111518; color: #ffffff; border: 1px solid #111518;
+    background: #8b5cf6; color: #ffffff; border: 1px solid #8b5cf6;
     padding-left: 18px; padding-right: 18px;
 }
-QPushButton#primaryButton:hover { background: #2e373b; }
+QPushButton#primaryButton:hover { background: #9b72f8; }
 QPushButton#accentButton {
-    background: #e7f9fa; color: #0c9da8; border: 1px solid #c6eff1;
+    background: #343044; color: #d9caff; border: 1px solid #57467c;
 }
-QPushButton#accentButton:hover { background: #d6f4f6; }
+QPushButton#accentButton:hover { background: #403755; border-color: #8066b5; }
 QToolButton {
     background: transparent; border: 0; border-radius: 8px;
-    padding: 7px 4px; color: #606a71; font-weight: 550;
+    padding: 8px 4px; color: #aeb4be; font-weight: 600;
 }
-QToolButton:hover { background: #f1f6f7; color: #139eaa; }
-QToolButton:checked { background: #e5f8f9; color: #0b9eaa; }
+QToolButton:hover { background: #343840; color: #f1f2f4; }
+QToolButton:checked { background: #403755; color: #d9caff; }
 QListWidget {
-    background: #ffffff; border: 1px solid #e5eaed; border-radius: 8px;
-    outline: 0; padding: 4px;
+    background: #1d2025; border: 1px solid #3b414b; border-radius: 8px;
+    outline: 0; padding: 4px; color: #e7e9ed;
 }
 QListWidget::item { padding: 10px 8px; border-radius: 6px; }
-QListWidget::item:selected { background: #e4f7f8; color: #176b72; }
-QListWidget::item:hover:!selected { background: #f5f9fa; }
-QSlider::groove:horizontal { height: 4px; background: #e0e7e9; border-radius: 2px; }
+QListWidget::item:selected { background: #403755; color: #f5f0ff; }
+QListWidget::item:hover:!selected { background: #2e3239; }
+QTabWidget::pane { border: 1px solid #3a404a; border-radius: 6px; top: -1px; }
+QTabBar::tab {
+    background: #292c32; color: #aeb4be; border: 1px solid #3a404a;
+    padding: 8px 12px; margin-right: 3px; border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+}
+QTabBar::tab:selected { background: #403755; color: #eee7ff; border-color: #66518e; }
+QDoubleSpinBox, QSpinBox, QLineEdit, QPlainTextEdit, QComboBox {
+    background: #30343b; color: #eceef2; border: 1px solid #454b55;
+    border-radius: 5px; padding: 5px;
+}
+QCheckBox { color: #d8dbe1; spacing: 7px; }
+QSlider::groove:horizontal { height: 4px; background: #454b55; border-radius: 2px; }
 QSlider::handle:horizontal {
     width: 12px; margin: -5px 0; border-radius: 6px;
-    background: #20b8c2; border: 1px solid #ffffff;
+    background: #a78bfa; border: 1px solid #d8caff;
 }
 QScrollArea { border: 0; background: transparent; }
-QStatusBar { background: #ffffff; border-top: 1px solid #e5eaed; color: #748089; }
+QStatusBar { background: #202328; border-top: 1px solid #343840; color: #9ca3ad; }
+QMenuBar { background: #202328; color: #e7e9ed; }
+QMenuBar::item:selected, QMenu::item:selected { background: #403755; }
+QMenu { background: #292c32; color: #e7e9ed; border: 1px solid #454b55; }
 """
 
 
@@ -411,35 +424,35 @@ class TimelineCanvas(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#f8fafb"))
-        painter.fillRect(QRectF(0, 0, self.width(), self.RULER_HEIGHT), QColor("#ffffff"))
-        painter.fillRect(QRectF(0, self.RULER_HEIGHT, self.LABEL_WIDTH, self.height()), QColor("#f4f6f7"))
+        painter.fillRect(self.rect(), QColor("#1b1e23"))
+        painter.fillRect(QRectF(0, 0, self.width(), self.RULER_HEIGHT), QColor("#25282e"))
+        painter.fillRect(QRectF(0, self.RULER_HEIGHT, self.LABEL_WIDTH, self.height()), QColor("#22252a"))
         self._clip_rects.clear()
         self._transition_rects.clear()
 
         tick_step = 5 if self._pixels_per_second <= 42 else 2
         visible_seconds = max(45.0, (self.width() - self.LABEL_WIDTH) / self._pixels_per_second)
-        painter.setPen(QPen(QColor("#e7ecee"), 1))
+        painter.setPen(QPen(QColor("#343840"), 1))
         for second in range(0, int(visible_seconds) + tick_step, tick_step):
             x = self.LABEL_WIDTH + second * self._pixels_per_second
             painter.drawLine(int(x), self.RULER_HEIGHT, int(x), self.height())
-            painter.setPen(QColor("#8b969d"))
+            painter.setPen(QColor("#9ca3ad"))
             painter.drawText(int(x + 4), 22, f"{second // 60:02d}:{second % 60:02d}")
-            painter.setPen(QPen(QColor("#e7ecee"), 1))
+            painter.setPen(QPen(QColor("#343840"), 1))
 
         tracks = sorted(self._document.tracks, key=lambda item: item.order)
         for row, track in enumerate(tracks):
             top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT
             painter.fillRect(
                 QRectF(self.LABEL_WIDTH, top, self.width() - self.LABEL_WIDTH, self.TRACK_HEIGHT),
-                QColor("#ffffff" if row % 2 == 0 else "#fbfcfc"),
+                QColor("#262a30" if row % 2 == 0 else "#23262c"),
             )
-            painter.setPen(QPen(QColor("#e8edef"), 1))
+            painter.setPen(QPen(QColor("#343840"), 1))
             painter.drawLine(0, top + self.TRACK_HEIGHT, self.width(), top + self.TRACK_HEIGHT)
-            painter.setPen(QColor("#3b444a"))
+            painter.setPen(QColor("#e1e4e9"))
             painter.drawText(12, top + 24, track.name)
             state = "Bloqueada" if track.locked else ("Silenciada" if track.muted else track.kind.upper())
-            painter.setPen(QColor("#9aa4aa"))
+            painter.setPen(QColor("#8f98a4"))
             painter.drawText(12, top + 43, state)
 
             for clip in track.clips:
@@ -525,7 +538,7 @@ class TimelineCanvas(QWidget):
                     clip.label
                     or (" ".join(asset.text_content.split())[:28] if asset and asset.media_type == "text" else Path(asset.path).name if asset else "Clip")
                 )
-                painter.setPen(QColor("#ffffff" if not thumbnail.isNull() else "#17353b"))
+                painter.setPen(QColor("#ffffff" if not thumbnail.isNull() else "#f2f4f8"))
                 painter.drawText(
                     rectangle.adjusted(8, 0, -5, 0),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -588,7 +601,7 @@ class TimelineCanvas(QWidget):
             painter.drawLine(
                 int(marker_x), 14, int(marker_x), self.RULER_HEIGHT - 2,
             )
-            painter.setPen(QColor("#7b4b10" if selected else "#8d6b3f"))
+            painter.setPen(QColor("#f2c078" if selected else "#d6ad72"))
             painter.drawText(
                 int(marker_x + 7), 29,
                 marker.label[:16],
@@ -632,10 +645,10 @@ class TimelineCanvas(QWidget):
             painter.drawLine(int(guide_x), self.RULER_HEIGHT, int(guide_x), self.height())
 
         playhead_x = self.LABEL_WIDTH + self._playhead_seconds * self._pixels_per_second
-        painter.setPen(QPen(QColor("#111518"), 2))
+        painter.setPen(QPen(QColor("#f4f5f7"), 2))
         painter.drawLine(int(playhead_x), 0, int(playhead_x), self.height())
-        painter.setBrush(QColor("#ffffff"))
-        painter.setPen(QPen(QColor("#111518"), 2))
+        painter.setBrush(QColor("#f4f5f7"))
+        painter.setPen(QPen(QColor("#f4f5f7"), 2))
         painter.drawRoundedRect(QRectF(playhead_x - 5, 2, 10, 17), 4, 4)
         painter.end()
 
@@ -1492,7 +1505,8 @@ class RilumaEditorWindow(QMainWindow):
         body.setSpacing(0)
         root.addLayout(body, 1)
         body.addWidget(self._build_tool_rail())
-        body.addWidget(self._build_asset_panel())
+        self.tool_workspace = self._build_tool_workspace()
+        body.addWidget(self.tool_workspace)
 
         workspace = QSplitter(Qt.Orientation.Vertical)
         workspace.setChildrenCollapsible(False)
@@ -1510,10 +1524,10 @@ class RilumaEditorWindow(QMainWindow):
     def _build_inspector_panel(self) -> QWidget:
         panel = QFrame()
         panel.setObjectName("inspectorPanel")
-        panel.setFixedWidth(276)
+        panel.setFixedWidth(318)
         panel.setStyleSheet(
-            "QFrame#inspectorPanel { background:#ffffff; "
-            "border-left:1px solid #e3e8eb; }"
+            "QFrame#inspectorPanel { background:#25282e; "
+            "border-left:1px solid #343840; }"
         )
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -1529,9 +1543,25 @@ class RilumaEditorWindow(QMainWindow):
         self.transform_clip_label.setWordWrap(True)
         layout.addWidget(self.transform_clip_label)
 
+        self.inspector_tabs = QTabWidget()
+        self.inspector_tabs.setDocumentMode(True)
+        video_page = QWidget()
+        audio_page = QWidget()
+        text_page = QWidget()
+        video_layout = QVBoxLayout(video_page)
+        audio_layout = QVBoxLayout(audio_page)
+        text_layout = QVBoxLayout(text_page)
+        for page_layout in (video_layout, audio_layout, text_layout):
+            page_layout.setContentsMargins(10, 12, 10, 10)
+            page_layout.setSpacing(10)
+        self.inspector_tabs.addTab(video_page, "Vídeo")
+        self.inspector_tabs.addTab(audio_page, "Audio")
+        self.inspector_tabs.addTab(text_page, "Texto")
+        layout.addWidget(self.inspector_tabs, 1)
+
         transform_heading = QLabel("Transformar")
-        transform_heading.setStyleSheet("font-weight:700; color:#353c43;")
-        layout.addWidget(transform_heading)
+        transform_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
+        video_layout.addWidget(transform_heading)
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
@@ -1563,7 +1593,7 @@ class RilumaEditorWindow(QMainWindow):
         form.addRow("Escala Y", self.scale_y_spin)
         form.addRow("Rotación", self.rotation_spin)
         form.addRow("Opacidad", self.opacity_spin)
-        layout.addLayout(form)
+        video_layout.addLayout(form)
 
         keyframe_row = QHBoxLayout()
         self.keyframe_button = QPushButton("◇ Añadir fotograma")
@@ -1573,7 +1603,7 @@ class RilumaEditorWindow(QMainWindow):
         self.remove_keyframe_button = QPushButton("Quitar")
         self.remove_keyframe_button.clicked.connect(self._remove_current_keyframe)
         keyframe_row.addWidget(self.remove_keyframe_button)
-        layout.addLayout(keyframe_row)
+        video_layout.addLayout(keyframe_row)
         self.keyframe_interpolation_combo = QComboBox()
         self.keyframe_interpolation_combo.addItem("Lineal", "linear")
         self.keyframe_interpolation_combo.addItem("Acelerar", "ease_in")
@@ -1585,21 +1615,21 @@ class RilumaEditorWindow(QMainWindow):
         form.addRow("Curva al siguiente", self.keyframe_interpolation_combo)
         self.keyframe_count_label = QLabel("Sin animación")
         self.keyframe_count_label.setObjectName("muted")
-        layout.addWidget(self.keyframe_count_label)
+        video_layout.addWidget(self.keyframe_count_label)
 
         self.reset_transform_button = QPushButton("Restablecer transformación")
         self.reset_transform_button.clicked.connect(
             self._reset_selected_clip_transform
         )
-        layout.addWidget(self.reset_transform_button)
+        video_layout.addWidget(self.reset_transform_button)
 
         audio_heading = QLabel("Audio")
-        audio_heading.setStyleSheet("font-weight:700; color:#353c43;")
-        layout.addWidget(audio_heading)
+        audio_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
+        audio_layout.addWidget(audio_heading)
         self.audio_clip_label = QLabel("Selecciona un clip con sonido")
         self.audio_clip_label.setObjectName("muted")
         self.audio_clip_label.setWordWrap(True)
-        layout.addWidget(self.audio_clip_label)
+        audio_layout.addWidget(self.audio_clip_label)
         audio_form = QFormLayout()
         audio_form.setContentsMargins(0, 0, 0, 0)
         audio_form.setHorizontalSpacing(8)
@@ -1666,7 +1696,7 @@ class RilumaEditorWindow(QMainWindow):
         voice_model_row.addWidget(self.voice_denoise_model_edit, 1)
         voice_model_row.addWidget(self.voice_denoise_model_button)
         audio_form.addRow("Mejora neuronal de voz", voice_model_row)
-        layout.addLayout(audio_form)
+        audio_layout.addLayout(audio_form)
 
         self.audio_separate_voice_button = QPushButton("Separar voz con IA (Demucs)")
         self.audio_separate_voice_button.setObjectName("accentButton")
@@ -1676,7 +1706,7 @@ class RilumaEditorWindow(QMainWindow):
         self.audio_separate_voice_button.clicked.connect(
             self._separate_selected_clip_vocals
         )
-        layout.addWidget(self.audio_separate_voice_button)
+        audio_layout.addWidget(self.audio_separate_voice_button)
 
         audio_keyframe_row = QHBoxLayout()
         self.audio_keyframe_button = QPushButton("◇ Añadir punto de volumen")
@@ -1688,7 +1718,7 @@ class RilumaEditorWindow(QMainWindow):
             self._remove_current_audio_keyframe
         )
         audio_keyframe_row.addWidget(self.remove_audio_keyframe_button)
-        layout.addLayout(audio_keyframe_row)
+        audio_layout.addLayout(audio_keyframe_row)
         self.audio_keyframe_interpolation_combo = QComboBox()
         self.audio_keyframe_interpolation_combo.addItem("Lineal", "linear")
         self.audio_keyframe_interpolation_combo.addItem("Acelerar", "ease_in")
@@ -1700,7 +1730,7 @@ class RilumaEditorWindow(QMainWindow):
         audio_form.addRow("Curva de volumen", self.audio_keyframe_interpolation_combo)
         self.audio_keyframe_count_label = QLabel("Sin automatización")
         self.audio_keyframe_count_label.setObjectName("muted")
-        layout.addWidget(self.audio_keyframe_count_label)
+        audio_layout.addWidget(self.audio_keyframe_count_label)
 
         self.audio_volume_spin.editingFinished.connect(self._apply_clip_audio)
         self.audio_fade_in_spin.editingFinished.connect(self._apply_clip_audio)
@@ -1744,8 +1774,35 @@ class RilumaEditorWindow(QMainWindow):
         )
         help_text.setObjectName("muted")
         help_text.setWordWrap(True)
-        layout.addWidget(help_text)
-        layout.addStretch(1)
+        audio_layout.addWidget(help_text)
+        video_layout.addStretch(1)
+        audio_layout.addStretch(1)
+
+        text_heading = QLabel("Edición de texto")
+        text_heading.setObjectName("sectionTitle")
+        text_layout.addWidget(text_heading)
+        text_description = QLabel(
+            "Edita el contenido y el estilo del título o subtítulo seleccionado. "
+            "Los cambios se guardan en el proyecto y se pueden deshacer."
+        )
+        text_description.setObjectName("muted")
+        text_description.setWordWrap(True)
+        text_layout.addWidget(text_description)
+        self.inspector_edit_text_button = QPushButton("Editar texto seleccionado")
+        self.inspector_edit_text_button.setObjectName("accentButton")
+        self.inspector_edit_text_button.clicked.connect(self._edit_selected_text_clip)
+        text_layout.addWidget(self.inspector_edit_text_button)
+        self.inspector_add_title_button = QPushButton("＋ Crear título")
+        self.inspector_add_title_button.clicked.connect(
+            lambda: self._add_text_clip("overlay")
+        )
+        text_layout.addWidget(self.inspector_add_title_button)
+        self.inspector_add_subtitle_button = QPushButton("＋ Crear subtítulo")
+        self.inspector_add_subtitle_button.clicked.connect(
+            lambda: self._add_text_clip("subtitle")
+        )
+        text_layout.addWidget(self.inspector_add_subtitle_button)
+        text_layout.addStretch(1)
 
         self._transform_spins = (
             self.position_x_spin,
@@ -1789,7 +1846,7 @@ class RilumaEditorWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(294)
+        scroll.setFixedWidth(336)
         scroll.setWidget(panel)
         return scroll
 
@@ -1814,20 +1871,21 @@ class RilumaEditorWindow(QMainWindow):
     def _build_tool_rail(self) -> QWidget:
         rail = QFrame()
         rail.setFixedWidth(76)
-        rail.setStyleSheet("QFrame { background:#ffffff; border-right:1px solid #e3e8eb; }")
+        rail.setStyleSheet("QFrame { background:#25282e; border-right:1px solid #343840; }")
         layout = QVBoxLayout(rail)
         layout.setContentsMargins(7, 10, 7, 10)
         layout.setSpacing(5)
         tools = [
             ("▦", "Multimedia", True),
             ("♫", "Audio", True),
-            ("T", "Texto", False),
-            ("▤", "Subtítulos", False),
+            ("T", "Texto", True),
+            ("CC", "Subtítulos", True),
             ("✧", "Efectos", False),
-            ("⋈", "Transiciones", False),
+            ("⋈", "Transiciones", True),
             ("◈", "Filtros", False),
         ]
         self.tool_buttons: list[QToolButton] = []
+        self.tool_buttons_by_name: dict[str, QToolButton] = {}
         for index, (symbol, label, enabled) in enumerate(tools):
             button = QToolButton()
             button.setText(f"{symbol}\n{label}")
@@ -1835,11 +1893,12 @@ class RilumaEditorWindow(QMainWindow):
             button.setCheckable(True)
             button.setChecked(index == 0)
             button.setEnabled(enabled)
-            button.setToolTip(label if enabled else f"{label}: en desarrollo")
+            button.setToolTip(label if enabled else f"{label}: motor de procesamiento pendiente")
             if enabled:
                 button.clicked.connect(lambda _checked=False, name=label: self._select_tool(name))
             layout.addWidget(button)
             self.tool_buttons.append(button)
+            self.tool_buttons_by_name[label] = button
         layout.addStretch(1)
         return rail
 
@@ -1851,9 +1910,9 @@ class RilumaEditorWindow(QMainWindow):
         layout.setContentsMargins(15, 14, 15, 14)
         layout.setSpacing(10)
 
-        heading = QLabel("Multimedia")
-        heading.setObjectName("sectionTitle")
-        layout.addWidget(heading)
+        self.asset_heading_label = QLabel("Multimedia")
+        self.asset_heading_label.setObjectName("sectionTitle")
+        layout.addWidget(self.asset_heading_label)
         self.import_button = QPushButton("＋  Importar medios")
         self.import_button.setObjectName("accentButton")
         self.import_button.clicked.connect(self._import_media_dialog)
@@ -1886,6 +1945,123 @@ class RilumaEditorWindow(QMainWindow):
         layout.addWidget(helper)
         return panel
 
+    def _build_tool_workspace(self) -> QStackedWidget:
+        """Panel contextual para las herramientas del rail izquierdo."""
+        stack = QStackedWidget()
+        stack.setFixedWidth(294)
+        stack.setObjectName("toolWorkspace")
+        self._tool_pages: dict[str, int] = {}
+        self._tool_pages["Multimedia"] = stack.addWidget(self._build_asset_panel())
+        self._tool_pages["Audio"] = self._tool_pages["Multimedia"]
+        self._tool_pages["Texto"] = stack.addWidget(self._build_text_tool_panel())
+        self._tool_pages["Subtítulos"] = stack.addWidget(self._build_subtitle_tool_panel())
+        self._tool_pages["Transiciones"] = stack.addWidget(self._build_transition_tool_panel())
+        stack.setCurrentIndex(self._tool_pages["Multimedia"])
+        return stack
+
+    @staticmethod
+    def _new_tool_panel(title: str, description: str) -> tuple[QFrame, QVBoxLayout]:
+        panel = QFrame()
+        panel.setObjectName("toolPanel")
+        panel.setFixedWidth(294)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(15, 14, 15, 14)
+        layout.setSpacing(11)
+        heading = QLabel(title)
+        heading.setObjectName("sectionTitle")
+        layout.addWidget(heading)
+        helper = QLabel(description)
+        helper.setObjectName("muted")
+        helper.setWordWrap(True)
+        layout.addWidget(helper)
+        return panel, layout
+
+    def _build_text_tool_panel(self) -> QWidget:
+        panel, layout = self._new_tool_panel(
+            "Texto",
+            "Crea capas de texto editables y ajústalas desde el monitor y el inspector.",
+        )
+        self.text_tool_add_title_button = QPushButton("＋  Añadir título")
+        self.text_tool_add_title_button.setObjectName("accentButton")
+        self.text_tool_add_title_button.clicked.connect(
+            lambda: self._add_text_clip("overlay")
+        )
+        layout.addWidget(self.text_tool_add_title_button)
+        self.text_tool_add_subtitle_button = QPushButton("＋  Añadir subtítulo")
+        self.text_tool_add_subtitle_button.clicked.connect(
+            lambda: self._add_text_clip("subtitle")
+        )
+        layout.addWidget(self.text_tool_add_subtitle_button)
+        self.text_tool_edit_button = QPushButton("Editar texto seleccionado")
+        self.text_tool_edit_button.setEnabled(False)
+        self.text_tool_edit_button.clicked.connect(self._edit_selected_text_clip)
+        layout.addWidget(self.text_tool_edit_button)
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setStyleSheet("color:#3a404a;")
+        layout.addWidget(divider)
+        note = QLabel(
+            "Los títulos y subtítulos se guardan como clips independientes. "
+            "Puedes cambiar tipografía, tamaño, color, contorno y fondo."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addStretch(1)
+        return panel
+
+    def _build_subtitle_tool_panel(self) -> QWidget:
+        panel, layout = self._new_tool_panel(
+            "Subtítulos",
+            "Crea subtítulos editables en la línea de tiempo y modifica su apariencia.",
+        )
+        add_subtitle = QPushButton("＋  Crear subtítulo")
+        add_subtitle.setObjectName("accentButton")
+        add_subtitle.clicked.connect(lambda: self._add_text_clip("subtitle"))
+        layout.addWidget(add_subtitle)
+        self.subtitle_tool_edit_button = QPushButton("Editar subtítulo seleccionado")
+        self.subtitle_tool_edit_button.setEnabled(False)
+        self.subtitle_tool_edit_button.clicked.connect(self._edit_selected_text_clip)
+        layout.addWidget(self.subtitle_tool_edit_button)
+        info = QLabel(
+            "La generación automática por reconocimiento de voz todavía no está "
+            "integrada en este panel."
+        )
+        info.setObjectName("muted")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        layout.addStretch(1)
+        return panel
+
+    def _build_transition_tool_panel(self) -> QWidget:
+        panel, layout = self._new_tool_panel(
+            "Transiciones",
+            "Aplica una transición entre dos clips visuales contiguos de la misma pista.",
+        )
+        self.transition_tool_add_button = QPushButton("＋  Disolución cruzada")
+        self.transition_tool_add_button.setObjectName("accentButton")
+        self.transition_tool_add_button.clicked.connect(
+            self._add_transition_after_selected_clip
+        )
+        layout.addWidget(self.transition_tool_add_button)
+        self.transition_tool_edit_button = QPushButton("Cambiar duración")
+        self.transition_tool_edit_button.setEnabled(False)
+        self.transition_tool_edit_button.clicked.connect(self._edit_selected_transition)
+        layout.addWidget(self.transition_tool_edit_button)
+        self.transition_tool_remove_button = QPushButton("Quitar transición")
+        self.transition_tool_remove_button.setEnabled(False)
+        self.transition_tool_remove_button.clicked.connect(self._remove_selected_transition)
+        layout.addWidget(self.transition_tool_remove_button)
+        info = QLabel(
+            "Disponible: disolución cruzada. Las cortinillas, barridos y máscaras "
+            "se habilitarán cuando su motor de composición esté implementado."
+        )
+        info.setObjectName("muted")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        layout.addStretch(1)
+        return panel
+
     def _build_viewer_panel(self) -> QWidget:
         panel = QWidget()
         layout = QVBoxLayout(panel)
@@ -1893,7 +2069,7 @@ class RilumaEditorWindow(QMainWindow):
         layout.setSpacing(8)
 
         viewer_host = QFrame()
-        viewer_host.setStyleSheet("QFrame { background:#e9eef0; border:0; border-radius:8px; }")
+        viewer_host.setStyleSheet("QFrame { background:#111317; border:1px solid #343840; border-radius:8px; }")
         viewer_layout = QVBoxLayout(viewer_host)
         viewer_layout.setContentsMargins(16, 16, 16, 16)
         self.preview_stack = QStackedWidget()
@@ -2125,9 +2301,17 @@ class RilumaEditorWindow(QMainWindow):
             self.addAction(action)
 
     def _select_tool(self, name: str) -> None:
-        for button in self.tool_buttons:
-            button.setChecked(button.text().endswith(name))
-        self._set_media_filter("audio" if name == "Audio" else "all")
+        button = self.tool_buttons_by_name.get(name)
+        if button is None or not button.isEnabled():
+            return
+        for label, tool_button in self.tool_buttons_by_name.items():
+            tool_button.setChecked(label == name)
+        if name in {"Multimedia", "Audio"}:
+            self.tool_workspace.setCurrentIndex(self._tool_pages["Multimedia"])
+            self.asset_heading_label.setText(name)
+            self._set_media_filter("audio" if name == "Audio" else "all")
+        elif name in self._tool_pages:
+            self.tool_workspace.setCurrentIndex(self._tool_pages[name])
 
     def _set_media_filter(self, selected_filter: str) -> None:
         self._active_filter = selected_filter
@@ -2594,7 +2778,7 @@ class RilumaEditorWindow(QMainWindow):
             clip = self._editor.insert_clip(
                 track.track_id, asset.asset_id, self._playhead_seconds,
                 0.0, duration,
-                label=f"{'Subtítulo' if is_subtitle else 'Título'}: {' '.join(content.split())[:28]}",
+                label=f"{'Subtítulo' if is_subtitle else 'Título'}: {' '.join(values['text_content'].split())[:28]}",
                 position_y=(self._editor.document.height * 0.34 if is_subtitle else -self._editor.document.height * 0.16),
             )
         except (TypeError, ValueError, TimelineEditError) as exc:
@@ -2656,7 +2840,7 @@ class RilumaEditorWindow(QMainWindow):
         return None, None
 
     def _select_clip(self, clip_id: str) -> None:
-        _track, clip = self._find_clip(clip_id)
+        track, clip = self._find_clip(clip_id)
         if clip is None:
             return
         self._image_playback_timer.stop()
@@ -2670,6 +2854,15 @@ class RilumaEditorWindow(QMainWindow):
         asset = next((item for item in self._editor.document.assets if item.asset_id == clip.asset_id), None)
         if asset is not None:
             self._selected_asset_id = asset.asset_id
+            if hasattr(self, "inspector_tabs"):
+                inspector_index = (
+                    2 if asset.media_type == "text"
+                    else 1 if track is not None and (
+                        track.kind == "audio" or asset.media_type == "audio"
+                    )
+                    else 0
+                )
+                self.inspector_tabs.setCurrentIndex(inspector_index)
             if asset.media_type == "text":
                 self._start_live_timeline_monitor()
                 if self._live_compositor is not None:
@@ -3717,10 +3910,26 @@ class RilumaEditorWindow(QMainWindow):
             next((item for item in self._editor.document.assets if item.asset_id == selected_clip.asset_id), None)
             if selected_clip is not None else None
         )
-        if hasattr(self, "edit_text_button"):
-            self.edit_text_button.setEnabled(
-                selected_asset is not None and selected_asset.media_type == "text"
-            )
+        has_selected_text = bool(
+            selected_asset is not None and selected_asset.media_type == "text"
+        )
+        selected_track = (
+            self._find_clip(selected_clip.clip_id)[0]
+            if selected_clip is not None else None
+        )
+        has_selected_subtitle = bool(
+            has_selected_text and selected_track is not None
+            and selected_track.kind == "subtitle"
+        )
+        for text_button_name in (
+            "edit_text_button", "text_tool_edit_button",
+            "inspector_edit_text_button",
+        ):
+            text_button = getattr(self, text_button_name, None)
+            if text_button is not None:
+                text_button.setEnabled(has_selected_text)
+        if hasattr(self, "subtitle_tool_edit_button"):
+            self.subtitle_tool_edit_button.setEnabled(has_selected_subtitle)
         if hasattr(self, "add_transition_button"):
             self.add_transition_button.setEnabled(
                 not self._selected_transition_id
@@ -3729,6 +3938,13 @@ class RilumaEditorWindow(QMainWindow):
             has_selected_transition = bool(self._selected_transition_id)
             self.edit_transition_button.setEnabled(has_selected_transition)
             self.remove_transition_button.setEnabled(has_selected_transition)
+            if hasattr(self, "transition_tool_add_button"):
+                self.transition_tool_add_button.setEnabled(
+                    self._next_clip_for_transition() is not None
+                )
+            if hasattr(self, "transition_tool_edit_button"):
+                self.transition_tool_edit_button.setEnabled(has_selected_transition)
+                self.transition_tool_remove_button.setEnabled(has_selected_transition)
         duration = self._editor.document.duration
         self.time_label.setText(f"{self._format_time(self._playhead_seconds)}  /  {self._format_time(duration)}")
         self.project_label.setText(self._editor.document.name)
