@@ -505,10 +505,10 @@ def test_timeline_canvas_marquee_selects_clips_across_multiple_tracks(qapp, monk
     audio_asset = TimelineAsset("audio", "/tmp/audio.wav", "audio", 12.0)
     document = TimelineDocument.empty("Selección por marco")
     document = replace(document, assets=(video_asset, audio_asset))
-    video_clip = editor_window.TimelineClip(
+    video_clip = TimelineClip(
         "video-clip", "video", "video-1", 2.0, 0.0, 3.0,
     )
-    audio_clip = editor_window.TimelineClip(
+    audio_clip = TimelineClip(
         "audio-clip", "audio", "audio-1", 4.0, 0.0, 2.0,
     )
     document = replace(
@@ -556,11 +556,11 @@ def test_timeline_canvas_emits_vertical_move_for_selected_group(qapp, monkeypatc
     video_2 = TimelineTrack("video-2", "Vídeo 2", "video", 2)
     audio_2 = TimelineTrack("audio-2", "Audio 2", "audio", 3)
     group_id = "paired-group"
-    video_clip = editor_window.TimelineClip(
+    video_clip = TimelineClip(
         "video-clip", "video", "video-1", 2.0, 0.0, 4.0,
         group_id=group_id,
     )
-    audio_clip = editor_window.TimelineClip(
+    audio_clip = TimelineClip(
         "audio-clip", "audio", "audio-1", 3.0, 0.0, 4.0,
         group_id=group_id,
     )
