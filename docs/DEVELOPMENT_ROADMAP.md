@@ -48,7 +48,7 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - [x] Operaciones reversibles para añadir, modificar, activar/desactivar, reordenar y eliminar.
 - [x] Primeros efectos conectados a FFmpeg: desenfoque gaussiano, nitidez, viñeta, escala de grises, sepia, grano, tono, inversión y volteo horizontal/vertical.
 - [x] Preview y exportación usan el mismo renderer y conservan el orden de la pila.
-- [ ] Panel funcional en el inspector con biblioteca, pila editable, parámetros y operaciones de duplicación (en implementación en PR #38).
+- [ ] Panel funcional en el inspector con biblioteca, pila editable, parámetros y operaciones de duplicación (implementado en PR #38; pendiente de revisión, CI y fusión).
 - [ ] Añadir presets visuales y ampliar la biblioteca con glow, máscaras y efectos de composición multi-capa.
 
 **Aceptación:** clips tienen pilas independientes; orden y parámetros se serializan; undo/redo restaura; el monitor renderizado y la exportación ejecutan la misma pila; la UI impide editar pistas bloqueadas o clips no visuales; el original no cambia; pruebas de modelo, editor, UI y filtergraph.

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:15:00Z",
+  "updated_at_utc": "2026-12-12T04:17:00Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -32,16 +32,23 @@
   "active_delivery": {
     "title": "Panel funcional de efectos y filtros en el inspector",
     "branch": "feat/effects-inspector-panel",
-    "status": "in_progress",
-    "pull_request": null,
-    "url": null
+    "status": "review",
+    "pull_request": 38,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
+    "validation": {
+      "workflow_run_id": 48929604810,
+      "ci_status": "queued",
+      "ci_conclusion": null,
+      "checked_at_utc": "2026-12-12T04:16:30Z",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48929604810"
+    }
   },
   "current_focus": {
     "id": "FX-003",
     "title": "Panel funcional de Efectos y Filtros",
     "priority": "P0",
     "status": "in_progress",
-    "rationale": "La biblioteca de efectos, la pila de clip, los controles y el enrutamiento a preview renderizado están implementados en esta rama; falta revisión/CI y fusión.",
+    "rationale": "Biblioteca, pila, edición de parámetros, activación, orden, duplicación, eliminación y routing a preview FFmpeg están en PR #38; falta CI y fusión.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
@@ -86,7 +93,16 @@
     "La pestaña Efectos usa preview FFmpeg si hay corrección de color o efectos en el documento.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
-  "open_pull_requests": [],
+  "open_pull_requests": [
+    {
+      "number": 38,
+      "title": "Añadir panel de efectos al inspector del editor",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
+      "branch": "feat/effects-inspector-panel",
+      "status": "open",
+      "draft": true
+    }
+  ],
   "resume_rules": [
     "Leer AGENTS.md y WORK_CONTINUITY.md antes de editar.",
     "Comparar baseline.main_sha con main y reconciliar diferencias.",
