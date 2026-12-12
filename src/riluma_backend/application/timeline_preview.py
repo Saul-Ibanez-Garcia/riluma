@@ -36,6 +36,34 @@ class TimelinePreviewCancelled(RuntimeError):
     """La generación incremental de la previsualización fue cancelada."""
 
 
+def build_ungraded_document(document: TimelineDocument) -> TimelineDocument:
+    """Devuelve una vista del proyecto sin corrección de color, sin mutar el original."""
+    if not isinstance(document, TimelineDocument):
+        raise TypeError("Se esperaba un documento de línea de tiempo válido.")
+    tracks = tuple(
+        replace(
+            track,
+            clips=tuple(
+                replace(
+                    clip,
+                    exposure_ev=0.0,
+                    contrast=1.0,
+                    saturation=1.0,
+                    temperature=0.0,
+                    tint=0.0,
+                    highlights=0.0,
+                    shadows=0.0,
+                ) if clip.has_color_grading else clip
+                for clip in track.clips
+            ),
+        )
+        for track in document.tracks
+    )
+    if tracks == document.tracks:
+        return document
+    return replace(document, tracks=tracks)
+
+
 def build_preview_document(
     document: TimelineDocument,
     *,

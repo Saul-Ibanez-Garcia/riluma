@@ -8,6 +8,7 @@ import pytest
 from riluma_backend.application import timeline_preview
 from riluma_backend.application.timeline_preview import (
     build_preview_document,
+    build_ungraded_document,
     render_timeline_preview,
 )
 from riluma_backend.domain.timeline_models import (
@@ -42,6 +43,48 @@ def make_document(
         assets=(asset,),
         tracks=(track,),
     )
+
+
+def test_ungraded_document_removes_color_adjustments_without_mutating_project():
+    original = make_document()
+    graded_clip = replace(
+        original.tracks[0].clips[0],
+        exposure_ev=1.5,
+        contrast=1.25,
+        saturation=1.4,
+        temperature=35.0,
+        tint=-20.0,
+        highlights=30.0,
+        shadows=-25.0,
+    )
+    project = replace(
+        original,
+        tracks=(replace(original.tracks[0], clips=(graded_clip,)),),
+    )
+
+    comparison = build_ungraded_document(project)
+    comparison_clip = comparison.tracks[0].clips[0]
+
+    assert not comparison_clip.has_color_grading
+    assert (
+        comparison_clip.exposure_ev,
+        comparison_clip.contrast,
+        comparison_clip.saturation,
+        comparison_clip.temperature,
+        comparison_clip.tint,
+        comparison_clip.highlights,
+        comparison_clip.shadows,
+    ) == (0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+    assert project.tracks[0].clips[0] == graded_clip
+    assert project.tracks[0].clips[0].has_color_grading
+    assert comparison.assets == project.assets
+    assert comparison.duration == project.duration
+    assert comparison.tracks[0].clips[0].timeline_start == graded_clip.timeline_start
+
+
+def test_ungraded_document_returns_original_when_no_clip_has_color_grading():
+    document = make_document()
+    assert build_ungraded_document(document) is document
 
 
 def test_preview_document_limits_resolution_and_frame_rate_without_changing_edit():
