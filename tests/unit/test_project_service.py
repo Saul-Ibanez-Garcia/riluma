@@ -513,3 +513,41 @@ def test_project_service_persists_inline_title_without_a_source_file(tmp_path: P
     assert restored_title.font_size == 82
     assert restored_title.alignment == "right"
     assert restored.tracks[0].clips[0].position_y == -110.0
+
+
+
+def test_project_service_persists_crossfade_transition_and_overlapped_clip_positions(tmp_path: Path):
+    from riluma_backend.domain.timeline_models import (
+        TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack, TimelineTransition,
+    )
+
+    media = tmp_path / "footage.mp4"
+    media.write_bytes(b"media")
+    asset = TimelineAsset("footage", str(media), "video", 12.0)
+    outgoing = TimelineClip("clip-a", "footage", "video-1", 0.0, 0.0, 4.0)
+    incoming = TimelineClip("clip-b", "footage", "video-1", 3.5, 4.0, 8.0)
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (outgoing, incoming))
+    transition = TimelineTransition("fade-1", "clip-a", "clip-b", duration_seconds=0.5)
+    timeline = TimelineDocument(
+        "Proyecto con transición", assets=(asset,), tracks=(track,),
+        transitions=(transition,),
+    )
+    service = ProjectService(tmp_path / "projects")
+    destination = tmp_path / "Transicion.riluma.json"
+    service.save_document(
+        destination,
+        {
+            "project_name": timeline.name,
+            "paths": {"clips": [str(media)]},
+            "options": {},
+            "generation": {},
+            "clip_trims": {},
+            "timeline": timeline,
+        },
+    )
+
+    loaded = service.load_document(destination, set())
+    restored = TimelineDocument.from_payload(loaded.timeline)
+
+    assert restored.transitions == (transition,)
+    assert restored.tracks[0].clips[1].timeline_start == pytest.approx(3.5)
