@@ -537,7 +537,7 @@ def test_renderer_builds_voice_sidechain_for_music_tracks(tmp_path: Path):
     )
     graph = command[command.index("-filter_complex") + 1]
 
-    assert "sidechaincompress=threshold=0.03:ratio=6:attack=28:release=520:makeup=1:mix=0.748811" in graph
+    assert "sidechaincompress=threshold=0.03:ratio=6:attack=28:release=520:makeup=1:mix=0.748811357" in graph
     assert "amix=inputs=2" in graph
     assert "alimiter=limit=0.95" in graph
 
