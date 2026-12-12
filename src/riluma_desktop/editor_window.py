@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QProgressDialog, QSlider, QSplitter, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget, QComboBox, QInputDialog, QMenu, QDialog,
     QDialogButtonBox, QFontComboBox, QLineEdit, QPlainTextEdit, QSpinBox,
+    QCheckBox,
 )
 
 try:
@@ -44,6 +45,7 @@ from riluma_backend.domain.timeline_models import (
     TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker, TimelineTrack,
 )
 from .preview_worker import TimelinePreviewWorker
+from .audio_separation_worker import AudioSeparationWorker
 from .timeline_media_previews import (
     TimelineAssetPreviewTask,
     asset_preview_fingerprint,
@@ -1190,6 +1192,7 @@ class RilumaEditorWindow(QMainWindow):
         self._render_worker: TimelineRenderWorker | None = None
         self._export_progress: QProgressDialog | None = None
         self._preview_worker: TimelinePreviewWorker | None = None
+        self._audio_separation_tasks: set[AudioSeparationWorker] = set()
         self._preview_progress: QProgressDialog | None = None
         self._preview_temp_dir: tempfile.TemporaryDirectory | None = None
         self._preview_path = ""
@@ -1617,7 +1620,51 @@ class RilumaEditorWindow(QMainWindow):
         audio_form.addRow("Volumen de pista", self.audio_track_volume_spin)
         audio_form.addRow("Fundido de entrada", self.audio_fade_in_spin)
         audio_form.addRow("Fundido de salida", self.audio_fade_out_spin)
+        self.audio_role_combo = QComboBox()
+        self.audio_role_combo.addItem("General", "standard")
+        self.audio_role_combo.addItem("Voz / narración", "voice")
+        self.audio_role_combo.addItem("Música", "music")
+        self.audio_role_combo.addItem("Efectos", "effects")
+        audio_form.addRow("Función de pista", self.audio_role_combo)
+        self.audio_ducking_check = QCheckBox("Atenuar música cuando habla la voz")
+        audio_form.addRow("", self.audio_ducking_check)
+        self.audio_ducking_ratio_spin = self._make_transform_spin(
+            1.0, 20.0, 5.0, 0.5, ":1",
+        )
+        self.audio_ducking_attenuation_spin = self._make_transform_spin(
+            0.0, 30.0, 12.0, 1.0, " dB",
+        )
+        audio_form.addRow("Ratio de ducking", self.audio_ducking_ratio_spin)
+        audio_form.addRow("Reducción de música", self.audio_ducking_attenuation_spin)
+        self.audio_normalize_check = QCheckBox("Normalizar volumen del clip")
+        audio_form.addRow("", self.audio_normalize_check)
+        self.audio_target_lufs_spin = self._make_transform_spin(
+            -24.0, -9.0, -16.0, 0.5, " LUFS",
+        )
+        self.audio_noise_reduction_spin = self._make_transform_spin(
+            0.0, 100.0, 0.0, 5.0, " %",
+        )
+        audio_form.addRow("Objetivo de volumen", self.audio_target_lufs_spin)
+        audio_form.addRow("Reducción de ruido", self.audio_noise_reduction_spin)
+        self.voice_denoise_model_edit = QLineEdit()
+        self.voice_denoise_model_edit.setReadOnly(True)
+        self.voice_denoise_model_edit.setPlaceholderText("Modelo RNNoise opcional (.rnnn)")
+        self.voice_denoise_model_button = QPushButton("Elegir modelo…")
+        voice_model_row = QHBoxLayout()
+        voice_model_row.addWidget(self.voice_denoise_model_edit, 1)
+        voice_model_row.addWidget(self.voice_denoise_model_button)
+        audio_form.addRow("Mejora neuronal de voz", voice_model_row)
         layout.addLayout(audio_form)
+
+        self.audio_separate_voice_button = QPushButton("Separar voz con IA (Demucs)")
+        self.audio_separate_voice_button.setObjectName("accentButton")
+        self.audio_separate_voice_button.setToolTip(
+            "Separa la voz localmente. La primera ejecución puede descargar el modelo Demucs."
+        )
+        self.audio_separate_voice_button.clicked.connect(
+            self._separate_selected_clip_vocals
+        )
+        layout.addWidget(self.audio_separate_voice_button)
 
         audio_keyframe_row = QHBoxLayout()
         self.audio_keyframe_button = QPushButton("◇ Añadir punto de volumen")
@@ -1649,6 +1696,24 @@ class RilumaEditorWindow(QMainWindow):
         self.audio_track_volume_spin.editingFinished.connect(
             self._apply_track_audio_volume
         )
+        self.audio_role_combo.currentIndexChanged.connect(
+            lambda _index: self._apply_track_audio_routing()
+        )
+        self.audio_ducking_check.toggled.connect(
+            lambda _checked: self._apply_track_audio_routing()
+        )
+        self.audio_ducking_ratio_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_attenuation_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_normalize_check.toggled.connect(
+            lambda _checked: self._apply_clip_audio()
+        )
+        self.audio_target_lufs_spin.editingFinished.connect(self._apply_clip_audio)
+        self.audio_noise_reduction_spin.editingFinished.connect(self._apply_clip_audio)
+        self.voice_denoise_model_button.clicked.connect(self._browse_voice_denoise_model)
 
         help_text = QLabel(
             "Arrastra el marco del monitor para mover, escalar o rotar. "
@@ -1682,6 +1747,16 @@ class RilumaEditorWindow(QMainWindow):
             self.audio_keyframe_interpolation_combo,
             self.audio_keyframe_button,
             self.remove_audio_keyframe_button,
+            self.audio_role_combo,
+            self.audio_ducking_check,
+            self.audio_ducking_ratio_spin,
+            self.audio_ducking_attenuation_spin,
+            self.audio_normalize_check,
+            self.audio_target_lufs_spin,
+            self.audio_noise_reduction_spin,
+            self.voice_denoise_model_edit,
+            self.voice_denoise_model_button,
+            self.audio_separate_voice_button,
         ):
             control.setEnabled(False)
         scroll = QScrollArea()
