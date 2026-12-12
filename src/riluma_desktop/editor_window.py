@@ -1524,7 +1524,7 @@ class RilumaEditorWindow(QMainWindow):
     def _build_inspector_panel(self) -> QWidget:
         panel = QFrame()
         panel.setObjectName("inspectorPanel")
-        panel.setFixedWidth(336)
+        panel.setFixedWidth(318)
         panel.setStyleSheet(
             "QFrame#inspectorPanel { background:#25282e; "
             "border-left:1px solid #343840; }"
