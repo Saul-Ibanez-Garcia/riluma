@@ -576,7 +576,9 @@ def build_timeline_render_command(
                 f"ratio={_number(music_track.ducking_ratio)}:"
                 f"attack={music_track.ducking_attack_ms}:"
                 f"release={music_track.ducking_release_ms}:"
-                f"makeup=1[{ducked}]"
+                f"makeup=1:"
+                f"mix={_number(1.0 - (10.0 ** (-music_track.ducking_attenuation_db / 20.0)))}"
+                f"[{ducked}]"
             )
             ducked_labels[music_label] = ducked
         audio_labels = [
