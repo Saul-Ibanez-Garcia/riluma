@@ -1,0 +1,41 @@
+# Edición avanzada de la línea de tiempo
+
+Este bloque añade operaciones no destructivas para trabajar con varios clips desde la línea de tiempo.
+
+## Selección
+
+- Clic: selecciona un clip. Si pertenece a un grupo, selecciona también los demás miembros.
+- Ctrl + clic: añade o quita un clip (o su grupo) de la selección.
+- Mayús + clic: selecciona el rango entre el clip ancla y el clip pulsado, dentro de la misma pista.
+- Arrastrar una selección de varios clips mueve todos los clips seleccionados por el mismo desplazamiento temporal. Los grupos se mueven como una unidad y conservan sus pistas.
+
+## Portapapeles y duplicación
+
+- **Ctrl+C** copia una instantánea de los clips seleccionados, incluyendo los miembros de los grupos.
+- **Ctrl+V** pega en la posición del cabezal. Conserva el espacio temporal relativo, los recortes, velocidad, transformaciones, keyframes y ajustes de audio; crea identificadores nuevos y reutiliza los medios fuente.
+- **Ctrl+D** duplica la selección después del final más tardío de los clips copiados.
+- Las transiciones conectadas no se copian en esta primera versión. Para copiar esos clips, quita antes la transición.
+
+El portapapeles es interno a la sesión y no se guarda en el proyecto. Los archivos fuente no se duplican ni se modifican.
+
+## Agrupación
+
+- **Ctrl+G** agrupa la selección.
+- **Ctrl+Mayús+G** desagrupa la selección.
+- Seleccionar, mover, copiar o eliminar un miembro representa al grupo completo.
+- Los clips que participan en una transición no se pueden agrupar ni mover como parte de un grupo hasta retirar esa transición.
+- El identificador de grupo se almacena en cada clip. Los proyectos anteriores se abren con el identificador vacío, sin migración manual.
+
+## Eliminar y Ripple Delete
+
+- **Supr** elimina los clips seleccionados, sin cerrar huecos.
+- **Mayús+Supr** ejecuta Ripple Delete: elimina los clips seleccionados y desplaza hacia la izquierda los clips posteriores de esa misma pista para cerrar los intervalos retirados.
+
+Para evitar desincronizaciones, Ripple Delete se limita a clips de una misma pista. Rechaza la operación cuando otro clip se solapa con alguno de los intervalos que se quieren retirar o cuando un clip seleccionado participa en una transición. No cambia otras pistas ni mueve marcadores globales. Las operaciones se registran como un único paso de deshacer/rehacer.
+
+## Restricciones y seguridad
+
+- Las pistas bloqueadas no se pueden modificar.
+- El movimiento de grupos conserva las pistas de cada miembro.
+- Pegar requiere que las pistas y los medios originales sigan presentes en el proyecto y que las pistas de destino estén desbloqueadas.
+- La selección múltiple, el portapapeles y la selección activa son estado de interfaz; el contenido del montaje y los grupos sí se guardan en el documento.

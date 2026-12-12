@@ -114,3 +114,22 @@ Las transformaciones y sus fotogramas clave se almacenan en cada clip y se inclu
 - [ ] Sustituir los diálogos básicos de títulos por un editor visual en línea y plantillas tipográficas.
 - [ ] Añadir generación automática de subtítulos y biblioteca de estilos.
 - [ ] Implementar espacios de trabajo de Efectos y Filtros cuando estén disponibles sus motores de composición y color.
+
+### Edición avanzada de clips — primera entrega
+
+- [x] Selección múltiple con Ctrl + clic y rango con Mayús + clic.
+- [x] Seleccionar un miembro de un grupo selecciona el grupo completo.
+- [x] Mover una selección o grupo como unidad sin cambiar las pistas originales.
+- [x] Copiar y pegar clips conservando los tiempos relativos, referencias a medios, recortes, velocidad, keyframes y procesamiento de audio.
+- [x] Duplicar la selección al final del conjunto seleccionado.
+- [x] Agrupar y desagrupar clips con metadatos persistentes y compatibilidad con proyectos antiguos.
+- [x] Eliminar varios clips en una sola operación reversible.
+- [x] Ripple Delete por pista, con comprobaciones para impedir huecos ambiguos o solapamientos destructivos.
+- [x] Añadir comandos al menú Editar y atajos de teclado.
+- [ ] Edición de inserción/sobrescritura con desplazamiento temporal de varias pistas.
+- [ ] Ripple Delete global sincronizado entre todas las pistas.
+- [ ] Copiar transiciones junto con grupos de clips.
+- [ ] Selección con marco y arrastre de clips desde varias pistas.
+
+
+Consulta [Edición avanzada de la línea de tiempo](ADVANCED_TIMELINE_EDITING.md) para los atajos y las restricciones de estas operaciones.

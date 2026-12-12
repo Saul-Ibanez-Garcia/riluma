@@ -288,6 +288,7 @@ class TimelineClip:
     audio_target_lufs: float = -16.0
     audio_noise_reduction: float = 0.0
     voice_denoise_model_path: str = ""
+    group_id: str = ""
 
     def __post_init__(self) -> None:
         clip_id = _identifier(self.clip_id, "clip")
@@ -321,6 +322,9 @@ class TimelineClip:
         if audio_noise_reduction > 1.0:
             raise ValueError("La reducción de ruido debe estar entre 0 y 100 %.")
         voice_denoise_model_path = str(self.voice_denoise_model_path or "").strip()
+        group_id = str(self.group_id or "").strip()
+        if len(group_id) > 128:
+            raise ValueError("El identificador de grupo no puede superar 128 caracteres.")
         if volume > 1.0:
             raise ValueError("El volumen del clip debe estar entre 0 y 100 %.")
         if abs(position_x) > 20000 or abs(position_y) > 20000:
@@ -378,6 +382,7 @@ class TimelineClip:
         object.__setattr__(self, "audio_target_lufs", audio_target_lufs)
         object.__setattr__(self, "audio_noise_reduction", audio_noise_reduction)
         object.__setattr__(self, "voice_denoise_model_path", voice_denoise_model_path)
+        object.__setattr__(self, "group_id", group_id)
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "label", str(self.label or "").strip())
 
@@ -539,6 +544,7 @@ class TimelineClip:
             audio_target_lufs=value.get("audio_target_lufs", -16.0),
             audio_noise_reduction=value.get("audio_noise_reduction", 0.0),
             voice_denoise_model_path=value.get("voice_denoise_model_path", ""),
+            group_id=value.get("group_id", ""),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -569,6 +575,7 @@ class TimelineClip:
             "audio_target_lufs": self.audio_target_lufs,
             "audio_noise_reduction": self.audio_noise_reduction,
             "voice_denoise_model_path": self.voice_denoise_model_path,
+            "group_id": self.group_id,
         }
 
 

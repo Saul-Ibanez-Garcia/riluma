@@ -138,8 +138,10 @@ class TimelineCanvas(QWidget):
     """Vista de pistas, clips, regla temporal y cabezal de reproducción."""
 
     clip_selected = Signal(str)
+    clip_selection_changed = Signal(list)
     playhead_changed = Signal(float)
     clip_move_requested = Signal(str, float, str)
+    clips_move_requested = Signal(list, float)
     clip_trim_requested = Signal(str, float, float)
     marker_selected = Signal(str)
     marker_rename_requested = Signal(str, str)
@@ -154,6 +156,8 @@ class TimelineCanvas(QWidget):
         super().__init__(parent)
         self._document = TimelineDocument.empty()
         self._selected_clip_id = ""
+        self._selected_clip_ids: set[str] = set()
+        self._selection_anchor_id = ""
         self._playhead_seconds = 0.0
         self._pixels_per_second = 30.0
         self._clip_rects: dict[str, tuple[QRectF, TimelineClip]] = {}
@@ -209,7 +213,7 @@ class TimelineCanvas(QWidget):
             if track.hidden:
                 continue
             for clip in track.clips:
-                if clip.clip_id == clip_id or not clip.enabled:
+                if clip.clip_id in self._selected_clip_ids or not clip.enabled:
                     continue
                 candidates.add(clip.timeline_start)
                 candidates.add(clip.timeline_end)
@@ -377,9 +381,21 @@ class TimelineCanvas(QWidget):
         selected_clip_id: str = "",
         playhead_seconds: float = 0.0,
         pixels_per_second: float | None = None,
+        selected_clip_ids: set[str] | tuple[str, ...] | list[str] | None = None,
     ) -> None:
         self._document = document
         self._selected_clip_id = str(selected_clip_id or "")
+        known_clip_ids = {
+            clip.clip_id for track in document.tracks for clip in track.clips
+        }
+        if selected_clip_ids is None:
+            self._selected_clip_ids = (
+                {self._selected_clip_id} if self._selected_clip_id in known_clip_ids else set()
+            )
+        else:
+            self._selected_clip_ids = set(selected_clip_ids) & known_clip_ids
+        if self._selected_clip_id not in self._selected_clip_ids:
+            self._selected_clip_id = next(iter(self._selected_clip_ids), "")
         referenced_asset_ids = {
             clip.asset_id
             for track in document.tracks
@@ -467,9 +483,10 @@ class TimelineCanvas(QWidget):
                     else QColor("#82c5e8") if kind in ("video", "image")
                     else QColor("#7ed9cc")
                 )
-                if clip.clip_id == self._selected_clip_id:
-                    painter.setPen(QPen(QColor("#079ca8"), 2))
-                    painter.setBrush(fill.lighter(108))
+                if clip.clip_id in self._selected_clip_ids:
+                    primary = clip.clip_id == self._selected_clip_id
+                    painter.setPen(QPen(QColor("#a78bfa" if primary else "#8063c7"), 2 if primary else 1.5))
+                    painter.setBrush(fill.lighter(118 if primary else 108))
                 else:
                     painter.setPen(QPen(fill.darker(112), 1))
                     painter.setBrush(fill)
@@ -712,8 +729,92 @@ class TimelineCanvas(QWidget):
             return
         found = self._clip_at(point)
         if found is None:
+            self._selected_clip_ids.clear()
+            self._selected_clip_id = ""
+            self._selection_anchor_id = ""
+            self.clip_selection_changed.emit([])
+            self.update()
             return
         clip, rectangle = found
+        modifiers = event.modifiers()
+        control = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+        group_ids = {
+            item.group_id
+            for track in self._document.tracks
+            for item in track.clips
+            if item.clip_id == clip.clip_id and item.group_id
+        }
+        clip_family = {
+            item.clip_id
+            for track in self._document.tracks
+            for item in track.clips
+            if item.clip_id == clip.clip_id
+            or (group_ids and item.group_id in group_ids)
+        }
+        if control:
+            if clip_family <= self._selected_clip_ids:
+                self._selected_clip_ids.difference_update(clip_family)
+                if self._selected_clip_id in clip_family:
+                    self._selected_clip_id = next(iter(self._selected_clip_ids), "")
+            else:
+                self._selected_clip_ids.update(clip_family)
+                self._selected_clip_id = clip.clip_id
+                self.clip_selected.emit(clip.clip_id)
+            self._selection_anchor_id = clip.clip_id
+            self.clip_selection_changed.emit(sorted(self._selected_clip_ids))
+            self.update()
+            event.accept()
+            return
+        if shift and self._selection_anchor_id:
+            anchor = next(
+                (
+                    item for track in self._document.tracks for item in track.clips
+                    if item.clip_id == self._selection_anchor_id
+                ),
+                None,
+            )
+            if anchor is not None and anchor.track_id == clip.track_id:
+                ordered = sorted(
+                    (item for item in self._document.tracks
+                     if item.track_id == clip.track_id),
+                    key=lambda item: item.order,
+                )
+                track = next(item for item in ordered if item.track_id == clip.track_id)
+                timeline_clips = sorted(
+                    track.clips, key=lambda item: (item.timeline_start, item.clip_id)
+                )
+                positions = {
+                    item.clip_id: index for index, item in enumerate(timeline_clips)
+                }
+                low = min(positions[anchor.clip_id], positions[clip.clip_id])
+                high = max(positions[anchor.clip_id], positions[clip.clip_id])
+                self._selected_clip_ids = {
+                    item.clip_id for item in timeline_clips[low:high + 1]
+                }
+                selected_groups = {
+                    item.group_id for item in timeline_clips[low:high + 1] if item.group_id
+                }
+                if selected_groups:
+                    self._selected_clip_ids.update(
+                        item.clip_id
+                        for track_item in self._document.tracks
+                        for item in track_item.clips
+                        if item.group_id in selected_groups
+                    )
+            else:
+                self._selected_clip_ids.update(clip_family)
+        else:
+            if clip.clip_id not in self._selected_clip_ids:
+                self._selected_clip_ids = set(clip_family)
+            elif not self._selected_clip_ids:
+                self._selected_clip_ids = set(clip_family)
+            self._selection_anchor_id = clip.clip_id
+        self._selected_clip_id = clip.clip_id
+        self.clip_selected.emit(clip.clip_id)
+        self.clip_selection_changed.emit(sorted(self._selected_clip_ids))
+
         self._drag_clip = clip
         self._drag_origin = point
         edge_size = min(9.0, rectangle.width() / 4.0)
@@ -726,7 +827,7 @@ class TimelineCanvas(QWidget):
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = clip.track_id
         self._snap_guide_seconds = None
-        self.clip_selected.emit(clip.clip_id)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         self.update()
         event.accept()
 
@@ -749,12 +850,15 @@ class TimelineCanvas(QWidget):
             event.accept()
             return
         if mode == "move":
-            start = max(0.0, clip.timeline_start + delta)
-            track_id = (
-                target_track.track_id if target_track
-                else preview_track_id or clip.track_id
-            )
-            self.clip_move_requested.emit(clip.clip_id, start, track_id)
+            if len(self._selected_clip_ids) > 1:
+                self.clips_move_requested.emit(sorted(self._selected_clip_ids), delta)
+            else:
+                start = max(0.0, clip.timeline_start + delta)
+                track_id = (
+                    target_track.track_id if target_track
+                    else preview_track_id or clip.track_id
+                )
+                self.clip_move_requested.emit(clip.clip_id, start, track_id)
         elif mode == "trim_left":
             source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
@@ -1193,6 +1297,8 @@ class RilumaEditorWindow(QMainWindow):
         self._project_path: Path | None = None
         self._selected_asset_id = ""
         self._selected_clip_id = ""
+        self._selected_clip_ids: set[str] = set()
+        self._clipboard_clips: tuple[TimelineClip, ...] = ()
         self._playing_clip_id = ""
         self._active_media_path = ""
         self._monitor_asset_id = ""
@@ -1519,6 +1625,7 @@ class RilumaEditorWindow(QMainWindow):
         body.addWidget(self._build_inspector_panel())
 
         self.setCentralWidget(central)
+        self._create_menus()
         self._create_shortcuts()
 
     def _build_inspector_panel(self) -> QWidget:
@@ -2254,9 +2361,11 @@ class RilumaEditorWindow(QMainWindow):
         self.timeline = TimelineCanvas()
         self.timeline.set_snap_enabled(self.snap_button.isChecked())
         self.snap_button.toggled.connect(self.timeline.set_snap_enabled)
+        self.timeline.clip_selection_changed.connect(self._select_clips)
         self.timeline.clip_selected.connect(self._select_clip)
         self.timeline.playhead_changed.connect(self._seek_timeline)
         self.timeline.clip_move_requested.connect(self._move_clip)
+        self.timeline.clips_move_requested.connect(self._move_clips)
         self.timeline.clip_trim_requested.connect(self._trim_clip)
         self.timeline.marker_selected.connect(self._select_timeline_marker)
         self.timeline.marker_rename_requested.connect(self._rename_timeline_marker)
@@ -2282,6 +2391,24 @@ class RilumaEditorWindow(QMainWindow):
             action.triggered.connect(callback)
             file_menu.addAction(action)
 
+        edit_menu = self.menuBar().addMenu("Editar")
+        edit_specs = (
+            ("Copiar clips", "copy", self._copy_selected_clips, "Ctrl+C"),
+            ("Pegar clips", "paste", self._paste_selected_clips, "Ctrl+V"),
+            ("Duplicar selección", "duplicate", self._duplicate_selected_clips, "Ctrl+D"),
+            ("Agrupar clips", "group", self._group_selected_clips, "Ctrl+G"),
+            ("Desagrupar clips", "ungroup", self._ungroup_selected_clips, "Ctrl+Shift+G"),
+            ("Ripple Delete · cerrar hueco", "ripple_delete", self._ripple_delete_selected_clips, "Shift+Delete"),
+            ("Eliminar selección", "delete", self._delete_selected_clips, "Delete"),
+        )
+        self.edit_actions: dict[str, QAction] = {}
+        for label, key, callback, shortcut in edit_specs:
+            action = QAction(label, self)
+            action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(callback)
+            edit_menu.addAction(action)
+            self.edit_actions[key] = action
+
     def _create_shortcuts(self) -> None:
         actions = (
             ("Ctrl+N", self._new_project),
@@ -2290,7 +2417,6 @@ class RilumaEditorWindow(QMainWindow):
             ("Ctrl+S", self._save_project),
             ("Ctrl+Z", self._undo),
             ("Ctrl+Shift+Z", self._redo),
-            ("Delete", self._remove_selected_clip),
             ("S", self._split_selected_clip),
             ("Space", self._toggle_playback),
         )
@@ -2839,10 +2965,29 @@ class RilumaEditorWindow(QMainWindow):
                     return track, clip
         return None, None
 
+    def _select_clips(self, clip_ids: list[str]) -> None:
+        known = {
+            clip.clip_id
+            for track in self._editor.document.tracks
+            for clip in track.clips
+        }
+        self._selected_clip_ids = set(clip_ids) & known
+        if self._selected_clip_id not in self._selected_clip_ids:
+            self._selected_clip_id = next(iter(self._selected_clip_ids), "")
+        self._refresh_timeline()
+
     def _select_clip(self, clip_id: str) -> None:
         track, clip = self._find_clip(clip_id)
         if clip is None:
             return
+        self._selected_clip_ids = {clip_id}
+        if clip.group_id:
+            self._selected_clip_ids.update(
+                item.clip_id
+                for candidate_track in self._editor.document.tracks
+                for item in candidate_track.clips
+                if item.group_id == clip.group_id
+            )
         self._image_playback_timer.stop()
         if self.player is not None:
             self.player.pause()
@@ -3713,6 +3858,9 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._selected_transition_id = transition_id
         self._selected_clip_id = transition.from_clip_id
+        self._selected_clip_ids = {
+            transition.from_clip_id, transition.to_clip_id,
+        }
         outgoing = self._find_clip(transition.from_clip_id)[1]
         if outgoing is not None:
             self._playhead_seconds = outgoing.timeline_end - transition.duration_seconds / 2.0
@@ -3767,6 +3915,176 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._invalidate_timeline_preview()
         self._refresh_timeline()
+
+    def _selected_clip_ids_for_edit(self) -> tuple[str, ...]:
+        if self._selected_clip_ids:
+            return tuple(self._selected_clip_ids)
+        return (self._selected_clip_id,) if self._selected_clip_id else ()
+
+    def _copy_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            self.statusBar().showMessage("Selecciona uno o más clips para copiar.", 3500)
+            return
+        try:
+            self._clipboard_clips = self._editor.copy_clips(clip_ids)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            return
+        self.statusBar().showMessage(
+            f"{len(self._clipboard_clips)} clip(s) copiados.", 2500,
+        )
+        self._refresh_edit_actions()
+
+    def _paste_selected_clips(self) -> None:
+        if not self._clipboard_clips:
+            self.statusBar().showMessage("El portapapeles de Riluma está vacío.", 3000)
+            return
+        try:
+            pasted = self._editor.paste_clips(
+                self._clipboard_clips, self._playhead_seconds,
+            )
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in pasted}
+        self._selected_clip_id = min(
+            pasted, key=lambda item: (item.timeline_start, item.clip_id)
+        ).clip_id
+        self._playhead_seconds = min(clip.timeline_start for clip in pasted)
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"{len(pasted)} clip(s) pegados.", 3000)
+
+    def _duplicate_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            self.statusBar().showMessage("Selecciona clips para duplicar.", 3000)
+            return
+        try:
+            copied = self._editor.copy_clips(clip_ids)
+            paste_start = max(clip.timeline_end for clip in copied)
+            pasted = self._editor.paste_clips(copied, paste_start)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in pasted}
+        self._selected_clip_id = min(
+            pasted, key=lambda item: (item.timeline_start, item.clip_id)
+        ).clip_id
+        self._playhead_seconds = min(clip.timeline_start for clip in pasted)
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"{len(pasted)} clip(s) duplicados.", 3000)
+
+    def _group_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            self.statusBar().showMessage("Selecciona al menos dos clips para agrupar.", 3000)
+            return
+        try:
+            grouped = self._editor.group_clips(clip_ids)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in grouped}
+        if self._selected_clip_id not in self._selected_clip_ids:
+            self._selected_clip_id = grouped[0].clip_id
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"{len(grouped)} clips agrupados.", 3000)
+
+    def _ungroup_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            return
+        try:
+            ungrouped = self._editor.ungroup_clips(clip_ids)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in ungrouped}
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"{len(ungrouped)} clips desagrupados.", 3000)
+
+    def _delete_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            return
+        try:
+            removed = self._editor.remove_clips(clip_ids)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            return
+        self._selected_clip_ids.clear()
+        self._selected_clip_id = ""
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(f"{len(removed)} clip(s) eliminados.", 3000)
+
+    def _ripple_delete_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            self.statusBar().showMessage("Selecciona clips de una misma pista para Ripple Delete.", 3500)
+            return
+        try:
+            removed = self._editor.ripple_delete_clips(clip_ids)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids.clear()
+        self._selected_clip_id = ""
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"Ripple Delete: {len(removed)} clip(s) eliminados y huecos cerrados.",
+            4000,
+        )
+
+    def _move_clips(self, clip_ids: list[str], delta_seconds: float) -> None:
+        try:
+            self._editor.move_clips(clip_ids, delta_seconds)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _refresh_edit_actions(self) -> None:
+        if not hasattr(self, "edit_actions"):
+            return
+        selected = self._selected_clip_ids_for_edit()
+        selected_clips = [
+            self._find_clip(clip_id)[1]
+            for clip_id in selected
+            if self._find_clip(clip_id)[1] is not None
+        ]
+        has_selection = bool(selected_clips)
+        grouped = any(clip.group_id for clip in selected_clips)
+        transition_clip_ids = {
+            clip_id
+            for transition in self._editor.document.transitions
+            for clip_id in (transition.from_clip_id, transition.to_clip_id)
+        }
+        selection_has_transition = any(
+            clip.clip_id in transition_clip_ids for clip in selected_clips
+        )
+        same_track = len({
+            self._find_clip(clip.clip_id)[0].track_id
+            for clip in selected_clips
+            if self._find_clip(clip.clip_id)[0] is not None
+        }) == 1
+        self.edit_actions["copy"].setEnabled(has_selection and not selection_has_transition)
+        self.edit_actions["delete"].setEnabled(has_selection)
+        self.edit_actions["duplicate"].setEnabled(has_selection and not selection_has_transition)
+        self.edit_actions["group"].setEnabled(
+            len(selected_clips) >= 2 and not selection_has_transition
+        )
+        self.edit_actions["ungroup"].setEnabled(grouped)
+        self.edit_actions["ripple_delete"].setEnabled(
+            has_selection and same_track and not selection_has_transition
+        )
+        self.edit_actions["paste"].setEnabled(bool(self._clipboard_clips))
 
     def _trim_clip(self, clip_id: str, source_start: float, source_end: float) -> None:
         try:
@@ -3844,17 +4162,7 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
 
     def _remove_selected_clip(self) -> None:
-        clip = self._selected_clip()
-        if clip is None:
-            return
-        try:
-            self._editor.remove_clip(clip.clip_id)
-        except (ValueError, TimelineEditError) as exc:
-            self.statusBar().showMessage(str(exc), 4000)
-            return
-        self._invalidate_timeline_preview()
-        self._selected_clip_id = ""
-        self._refresh_timeline()
+        self._delete_selected_clips()
 
     def _undo(self) -> None:
         selected_clip_id = self._selected_clip_id
@@ -3883,9 +4191,19 @@ class RilumaEditorWindow(QMainWindow):
                 self._editor.document,
                 position_seconds=self._playhead_seconds,
             )
+        known_clip_ids = {
+            clip.clip_id
+            for track in self._editor.document.tracks
+            for clip in track.clips
+        }
+        self._selected_clip_ids.intersection_update(known_clip_ids)
+        if self._selected_clip_id not in self._selected_clip_ids:
+            self._selected_clip_id = next(iter(self._selected_clip_ids), "")
         self.timeline.set_state(
             self._editor.document, self._selected_clip_id,
-            self._playhead_seconds, float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
+            self._playhead_seconds,
+            float(self.zoom_slider.value()) if hasattr(self, "zoom_slider") else 30.0,
+            selected_clip_ids=self._selected_clip_ids,
         )
         if not any(
             marker.marker_id == self._selected_marker_id
@@ -3950,6 +4268,7 @@ class RilumaEditorWindow(QMainWindow):
         self.project_label.setText(self._editor.document.name)
         self._refresh_asset_list()
         self._refresh_transform_inspector()
+        self._refresh_edit_actions()
 
     @staticmethod
     def _format_time(seconds: float) -> str:
@@ -4159,6 +4478,8 @@ class RilumaEditorWindow(QMainWindow):
         self._editor = TimelineEditor(TimelineDocument.empty("Proyecto sin título"))
         self._project_path = None
         self._selected_clip_id = ""
+        self._selected_clip_ids.clear()
+        self._clipboard_clips = ()
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0
@@ -4193,6 +4514,8 @@ class RilumaEditorWindow(QMainWindow):
         self._editor = TimelineEditor(document)
         self._project_path = Path(path).expanduser().resolve(strict=False)
         self._selected_clip_id = ""
+        self._selected_clip_ids.clear()
+        self._clipboard_clips = ()
         self._selected_asset_id = ""
         self._selected_marker_id = ""
         self._playhead_seconds = 0.0

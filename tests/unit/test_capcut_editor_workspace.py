@@ -6,11 +6,15 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from riluma_desktop import editor_window
 from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
-from riluma_backend.domain.timeline_models import TimelineAsset, TimelineClip, TimelineDocument
+from riluma_backend.domain.timeline_models import (
+    TimelineAsset, TimelineClip, TimelineDocument, TimelineTrack,
+)
 
 
 @pytest.fixture(scope="module")
@@ -308,5 +312,142 @@ def test_text_workspace_button_creates_a_timeline_title(
     assert asset.text_content == "Título creado desde el panel"
     assert clip.label.startswith("Título:")
     assert window._selected_clip_id == clip.clip_id
+
+    window.close()
+
+def test_timeline_canvas_supports_control_and_shift_multi_selection(qapp):
+    from dataclasses import replace
+
+    document = TimelineDocument.empty("Selección múltiple")
+    asset = TimelineAsset(
+        "text-asset", "", "text", text_content="Texto de prueba",
+    )
+    document = replace(document, assets=(asset,))
+    overlay = TimelineTrack("overlay-1", "Títulos", "overlay", 2)
+    document = replace(document, tracks=(*document.tracks, overlay))
+    clips = (
+        TimelineClip("clip-a", "text-asset", "overlay-1", 0.0, 0.0, 2.0),
+        TimelineClip("clip-b", "text-asset", "overlay-1", 4.0, 0.0, 2.0),
+        TimelineClip("clip-c", "text-asset", "overlay-1", 8.0, 0.0, 2.0),
+    )
+    document = replace(
+        document,
+        tracks=tuple(
+            replace(track, clips=clips) if track.track_id == "overlay-1" else track
+            for track in document.tracks
+        ),
+    )
+
+    canvas = TimelineCanvas()
+    canvas.set_state(document, pixels_per_second=30.0)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+    selected = []
+    canvas.clip_selection_changed.connect(lambda ids: selected.append(set(ids)))
+
+    y = canvas.RULER_HEIGHT + 2 * canvas.TRACK_HEIGHT + canvas.TRACK_HEIGHT // 2
+    x_a = int(canvas.LABEL_WIDTH + 1.0 * canvas.pixels_per_second)
+    x_b = int(canvas.LABEL_WIDTH + 5.0 * canvas.pixels_per_second)
+    x_c = int(canvas.LABEL_WIDTH + 9.0 * canvas.pixels_per_second)
+
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x_a, y))
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, QPoint(x_b, y))
+    assert selected[-1] == {"clip-a", "clip-b"}
+
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x_a, y))
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, QPoint(x_c, y))
+    assert selected[-1] == {"clip-a", "clip-b", "clip-c"}
+
+    canvas.close()
+
+
+def test_editor_copy_paste_duplicate_and_group_commands(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    monkeypatch.setattr(
+        editor_window.TimelineCanvas, "_request_asset_preview",
+        lambda *_args: None,
+    )
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"fake video")
+    window = RilumaEditorWindow()
+    asset = TimelineAsset(
+        "asset-edit", str(source), "video", 60.0,
+    )
+    window._editor.add_asset(asset)
+    first = window._editor.insert_clip(
+        "video-1", asset.asset_id, 1.0, 0.0, 3.0, clip_id="clip-first",
+    )
+    second = window._editor.insert_clip(
+        "video-1", asset.asset_id, 8.0, 3.0, 5.0, clip_id="clip-second",
+    )
+    window._select_clips([first.clip_id, second.clip_id])
+
+    window._copy_selected_clips()
+    assert len(window._clipboard_clips) == 2
+
+    window._playhead_seconds = 20.0
+    window._paste_selected_clips()
+    pasted = sorted(
+        (clip for track in window.timeline_document.tracks for clip in track.clips
+         if clip.clip_id in window._selected_clip_ids),
+        key=lambda clip: clip.timeline_start,
+    )
+    assert len(pasted) == 2
+    assert pasted[0].timeline_start == pytest.approx(20.0)
+    assert pasted[1].timeline_start == pytest.approx(27.0)
+
+    window._duplicate_selected_clips()
+    assert len(window._selected_clip_ids) == 2
+    assert len(window.timeline_document.tracks[0].clips) == 6
+
+    window._group_selected_clips()
+    group_ids = {
+        clip.group_id for track in window.timeline_document.tracks
+        for clip in track.clips if clip.clip_id in window._selected_clip_ids
+    }
+    assert len(group_ids) == 1 and "" not in group_ids
+
+    window._ungroup_selected_clips()
+    assert all(
+        not clip.group_id for track in window.timeline_document.tracks
+        for clip in track.clips if clip.clip_id in window._selected_clip_ids
+    )
+    assert window.edit_actions["copy"].isEnabled()
+    assert window.edit_actions["paste"].isEnabled()
+
+    window.close()
+
+
+def test_editor_ripple_delete_command_closes_gap_and_undo_restores_it(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    monkeypatch.setattr(
+        editor_window.TimelineCanvas, "_request_asset_preview",
+        lambda *_args: None,
+    )
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"fake video")
+    window = RilumaEditorWindow()
+    asset = TimelineAsset(
+        "asset-ripple", str(source), "video", 60.0,
+    )
+    window._editor.add_asset(asset)
+    first = window._editor.insert_clip(
+        "video-1", asset.asset_id, 0.0, 0.0, 4.0, clip_id="ripple-first",
+    )
+    later = window._editor.insert_clip(
+        "video-1", asset.asset_id, 9.0, 4.0, 7.0, clip_id="ripple-later",
+    )
+    window._select_clips([first.clip_id])
+    window._ripple_delete_selected_clips()
+
+    assert window._find_clip("ripple-first")[1] is None
+    assert window._find_clip("ripple-later")[1].timeline_start == pytest.approx(5.0)
+
+    window._undo()
+    assert window._find_clip("ripple-first")[1] is not None
+    assert window._find_clip("ripple-later")[1].timeline_start == pytest.approx(9.0)
 
     window.close()
