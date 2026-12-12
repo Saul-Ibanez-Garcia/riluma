@@ -361,3 +361,88 @@ def test_timeline_document_rejects_transition_with_wrong_overlap_or_missing_clip
             "Missing clip", assets=(asset,), tracks=(track,),
             transitions=(TimelineTransition("t2", "clip-a", "missing"),),
         )
+
+def test_clip_and_track_audio_settings_round_trip_and_legacy_defaults():
+    from riluma_backend.domain.timeline_models import AudioKeyframe
+
+    document = make_document()
+    original = document.tracks[0].clips[0]
+    clip = TimelineClip(
+        original.clip_id, original.asset_id, original.track_id,
+        original.timeline_start, original.source_start, original.source_end,
+        volume=0.75,
+        fade_in_seconds=0.5,
+        fade_out_seconds=1.0,
+        audio_keyframes=(
+            AudioKeyframe(1.0, 0.25, "ease_in"),
+            AudioKeyframe(3.0, 0.8, "ease_out"),
+        ),
+    )
+    track = TimelineTrack(
+        "video-1", "Vídeo 1", "video", 0, (clip,), volume=0.6,
+    )
+    project = TimelineDocument("Audio", assets=document.assets, tracks=(track,))
+    restored = TimelineDocument.from_payload(project.to_payload())
+    restored_clip = restored.tracks[0].clips[0]
+
+    assert restored == project
+    assert restored_clip.volume == pytest.approx(0.75)
+    assert restored_clip.fade_in_seconds == pytest.approx(0.5)
+    assert restored_clip.fade_out_seconds == pytest.approx(1.0)
+    assert restored_clip.audio_keyframes == clip.audio_keyframes
+    assert restored.tracks[0].volume == pytest.approx(0.6)
+
+    legacy = project.to_payload()
+    legacy_clip = legacy["tracks"][0]["clips"][0]
+    for key in ("volume", "fade_in_seconds", "fade_out_seconds", "audio_keyframes"):
+        legacy_clip.pop(key)
+    legacy["tracks"][0].pop("volume")
+    legacy_restored = TimelineDocument.from_payload(legacy)
+    legacy_clip_restored = legacy_restored.tracks[0].clips[0]
+    assert legacy_clip_restored.volume == 1.0
+    assert legacy_clip_restored.fade_in_seconds == 0.0
+    assert legacy_clip_restored.fade_out_seconds == 0.0
+    assert legacy_clip_restored.audio_keyframes == ()
+    assert legacy_restored.tracks[0].volume == 1.0
+
+
+def test_audio_keyframes_interpolate_and_apply_fade_envelope():
+    from riluma_backend.domain.timeline_models import AudioKeyframe
+
+    clip = TimelineClip(
+        "audio", "asset-1", "audio-1", 0.0, 0.0, 4.0,
+        volume=1.0,
+        fade_in_seconds=1.0,
+        fade_out_seconds=1.0,
+        audio_keyframes=(
+            AudioKeyframe(1.0, 0.5, "linear"),
+            AudioKeyframe(3.0, 0.0),
+        ),
+    )
+
+    assert clip.audio_volume_at(0.0) == pytest.approx(1.0)
+    assert clip.audio_volume_at(2.0) == pytest.approx(0.25)
+    assert clip.audio_gain_at(0.0) == pytest.approx(0.0)
+    assert clip.audio_gain_at(1.0) == pytest.approx(0.5)
+    assert clip.audio_gain_at(3.5) == pytest.approx(0.0)
+    assert clip.audio_gain_at(2.0, track_volume=0.5) == pytest.approx(0.125)
+    assert clip.audio_gain_at(2.0, muted=True) == 0.0
+
+
+def test_audio_model_rejects_invalid_levels_fades_and_keyframes():
+    from riluma_backend.domain.timeline_models import AudioKeyframe
+
+    with pytest.raises(ValueError, match="volumen"):
+        TimelineClip("clip", "asset", "audio-1", 0, 0, 3, volume=1.1)
+    with pytest.raises(ValueError, match="fundidos"):
+        TimelineClip(
+            "clip", "asset", "audio-1", 0, 0, 3,
+            fade_in_seconds=2.0, fade_out_seconds=2.0,
+        )
+    with pytest.raises(ValueError, match="supera la duración"):
+        TimelineClip(
+            "clip", "asset", "audio-1", 0, 0, 3,
+            audio_keyframes=(AudioKeyframe(4.0, 0.5),),
+        )
+    with pytest.raises(ValueError, match="volumen"):
+        TimelineTrack("audio-1", "Audio", "audio", 0, volume=1.2)
