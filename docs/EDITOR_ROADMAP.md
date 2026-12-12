@@ -90,7 +90,7 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Panel de efectos en inspector: biblioteca, pila por clip, edición de parámetros, activación, orden, duplicación y eliminación (PR #38 fusionada en main).
 - [x] Cinco presets visuales integrados con reemplazo atómico de corrección de color y pila de efectos, reversión con undo/redo y preview/export mediante el renderer compartido (PR #39 fusionada en main).
 - [x] Compositor multi-rama por clip para glow real y máscaras geométricas con alfa, feather e inversión (PR #40 fusionada).
-- [ ] FX-006: keyframes de máscara en tiempo local del clip, interpolación lineal/suavizada y modos de mezcla configurables para glow.
+- [ ] FX-006: keyframes de máscara en tiempo local del clip, interpolación lineal/suavizada y modos de mezcla configurables para glow; conservar animación al dividir, recortar, hacer roll y retimar velocidad.
 - [ ] FX-007: biblioteca de máscaras reutilizables con recursos persistentes del proyecto.
 - Proxies, caché de fotogramas y optimización para GPU.
 - Gestión de fuentes offline, relink y paquetes portables de proyecto.

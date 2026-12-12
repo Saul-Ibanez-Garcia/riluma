@@ -40,18 +40,26 @@
     "pull_request": 41,
     "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/41",
     "base_sha": "6309e22f880a47b79f3767e19c8424ae3d1c54a3",
-    "implementation_commit": "6c80d8dd9f4f2f9803349fe9da591c79799b6d04",
+    "implementation_commit": "0e035a4c51604b7bf06e32328056b5bf06e76131",
     "validation": {
-      "workflow_run_id": 48932559885,
-      "ci_status": "queued",
+      "workflow_run_id": null,
+      "ci_status": "pending_after_latest_push",
       "ci_conclusion": null,
       "checked_at_utc": "2026-12-12T04:46:52.067Z",
-      "checked_head_sha": "6c80d8dd9f4f2f9803349fe9da591c79799b6d04",
+      "checked_head_sha": "0e035a4c51604b7bf06e32328056b5bf06e76131",
       "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48932559885",
       "test_job_status": "in_progress: Install system multimedia tools",
       "local_tests": "not_run: no source checkout available in this environment",
       "ffmpeg_geq_smoke_test": "passed locally with FFmpeg 7.1.5; animated geq alpha filter accepted",
-      "ffmpeg_blend_modes_smoke_test": "passed locally with FFmpeg 7.1.5 for screen, lighten, addition, softlight, overlay and multiply"
+      "ffmpeg_blend_modes_smoke_test": "passed locally with FFmpeg 7.1.5 for screen, lighten, addition, softlight, overlay and multiply",
+      "test_scope_added": [
+        "split_clip: divide y remapea keyframes de máscara",
+        "trim_clip: conserva snapshot inicial y limita fotogramas al nuevo rango",
+        "roll_edit: recorta o desplaza keyframes para ambos lados del corte",
+        "set_clip_speed / speed keyframes: remapea tiempos al nuevo perfil de velocidad"
+      ],
+      "previous_workflow_run_id": 48932559885,
+      "previous_run_note": "48932559885 valida el commit inicial 6c80d8d; debe repetirse para el commit actual."
     }
   },
   "current_focus": {
@@ -59,7 +67,7 @@
     "title": "Keyframes animables para máscaras y modos de mezcla de glow",
     "priority": "P0",
     "status": "in_review",
-    "rationale": "PR #41 implementa animación local de máscara, interpolación, modos de mezcla para glow y controles de inspector; el PR está abierto en borrador y CI sigue en ejecución.",
+    "rationale": "PR #41 implementa keyframes de máscara, interpolación, modos de mezcla de glow y preservación de la animación al dividir, recortar, hacer roll y retimar clips; CI pendiente.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
@@ -115,7 +123,7 @@
       "branch": "feat/animated-mask-keyframes-blend-modes",
       "status": "open",
       "draft": true,
-      "head_sha": "6c80d8dd9f4f2f9803349fe9da591c79799b6d04"
+      "head_sha": "0e035a4c51604b7bf06e32328056b5bf06e76131"
     }
   ],
   "resume_rules": [
