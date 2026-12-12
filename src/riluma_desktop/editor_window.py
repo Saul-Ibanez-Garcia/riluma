@@ -1140,7 +1140,11 @@ class TimelineCanvas(QWidget):
             else:
                 self._roll_left_clip_id = ""
                 self._roll_right_clip_id = ""
-                self._drag_mode = "slip"
+                self._drag_mode = (
+                    "trim_left" if left_edge
+                    else "trim_right" if right_edge
+                    else "slip"
+                )
         else:
             self._roll_left_clip_id = ""
             self._roll_right_clip_id = ""
