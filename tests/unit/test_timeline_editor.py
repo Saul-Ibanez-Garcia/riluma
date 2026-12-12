@@ -767,3 +767,20 @@ def test_clip_grouping_and_bulk_move_respect_locked_tracks():
         editor.move_clips(["clip-1"], 1.0)
     with pytest.raises(TimelineEditError, match="bloqueada"):
         editor.ripple_delete_clips(["clip-1"])
+
+def test_transition_clips_cannot_be_grouped_or_copied():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip(
+        "video-1", "asset-1", 13.0, 10.0, 18.0, clip_id="clip-2",
+    )
+    editor.add_transition("clip-1", "clip-2", 1.0)
+
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="transiciones asociadas"):
+        editor.group_clips(["clip-1", "clip-2"])
+    with pytest.raises(TimelineEditError, match="transiciones asociadas"):
+        editor.copy_clips(["clip-1"])
+
+    assert editor.document == before
+    assert not editor.can_undo is False
