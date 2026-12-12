@@ -70,6 +70,8 @@ def test_pyinstaller_collects_the_editor_and_multimedia_modules():
     root = Path(__file__).resolve().parents[2]
     build_script = (root / "build.py").read_text(encoding="utf-8")
     assert '"--hidden-import", "riluma_desktop.editor_window"' in build_script
+    assert '"--hidden-import", "riluma_desktop.audio_separation_worker"' in build_script
+    assert '"--hidden-import", "riluma_backend.infrastructure.audio_stem_separation"' in build_script
     assert '"--hidden-import", "PySide6.QtMultimedia"' in build_script
     assert '"--hidden-import", "PySide6.QtMultimediaWidgets"' in build_script
     assert '"--copy-metadata", "PySide6_Addons"' in build_script
