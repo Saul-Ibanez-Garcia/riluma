@@ -4320,6 +4320,7 @@ class RilumaEditorWindow(QMainWindow):
         try:
             duplicate = self._editor.add_clip_effect(
                 clip.clip_id, effect.kind, effect.parameter_values,
+                enabled=effect.enabled,
             )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo duplicar el efecto: {exc}", 4500)

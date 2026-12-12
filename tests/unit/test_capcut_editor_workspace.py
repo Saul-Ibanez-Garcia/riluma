@@ -889,6 +889,7 @@ def test_effects_panel_adds_configures_reorders_duplicates_and_removes_effects(
     assert len(window._selected_clip().effects) == 2
     duplicated_id = window._effect_selected_id
     assert duplicated_id != blur.effect_id
+    assert not window._selected_clip().effects[-1].enabled
 
     window._move_selected_clip_effect(-1)
     assert window._selected_clip().effects[0].effect_id == duplicated_id

@@ -1384,3 +1384,16 @@ def test_clip_effect_edits_reject_unknown_ids_and_invalid_parameters():
     with pytest.raises(TimelineEditError, match="Parámetro no admitido"):
         editor.update_clip_effect(clip.clip_id, effect.effect_id, parameters={"sigma": 2.0})
     assert editor.document == before
+
+
+
+def test_adding_a_clip_effect_can_preserve_disabled_state():
+    editor = make_editor()
+    clip = add_clip(editor)
+    effect = editor.add_clip_effect(
+        clip.clip_id, "gaussian_blur", {"sigma": 2.0}, enabled=False,
+    )
+    assert effect.enabled is False
+    assert editor.document.tracks[0].clips[0].effects[0].enabled is False
+    assert editor.undo()
+    assert editor.document.tracks[0].clips[0].effects == ()
