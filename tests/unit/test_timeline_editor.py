@@ -1397,3 +1397,70 @@ def test_adding_a_clip_effect_can_preserve_disabled_state():
     assert editor.document.tracks[0].clips[0].effects[0].enabled is False
     assert editor.undo()
     assert editor.document.tracks[0].clips[0].effects == ()
+
+
+
+def test_clip_visual_preset_replaces_color_and_effect_stack_as_one_undoable_edit():
+    editor = make_editor()
+    clip = add_clip(editor)
+    editor.set_clip_color_grading(
+        clip.clip_id, exposure_ev=0.8, contrast=1.4, temperature=-12.0,
+    )
+    old_effect = editor.add_clip_effect(
+        clip.clip_id, "invert", effect_id="custom-invert",
+    )
+    before_preset = editor.document
+
+    updated = editor.apply_clip_visual_preset(clip.clip_id, "warm_cinematic")
+
+    assert updated.exposure_ev == pytest.approx(0.05)
+    assert updated.contrast == pytest.approx(1.12)
+    assert updated.saturation == pytest.approx(1.08)
+    assert updated.temperature == pytest.approx(18.0)
+    assert updated.tint == pytest.approx(4.0)
+    assert updated.effects
+    assert [effect.kind for effect in updated.effects] == ["vignette", "sharpen"]
+    assert all(effect.enabled for effect in updated.effects)
+    assert all(effect.effect_id != old_effect.effect_id for effect in updated.effects)
+
+    # Aplicar el preset es un único commit: un solo undo restaura color y pila.
+    assert editor.undo()
+    assert editor.document == before_preset
+    assert editor.redo()
+    assert editor.document.tracks[0].clips[0] == updated
+
+
+def test_clip_visual_preset_rejects_unknown_ids_audio_and_locked_tracks():
+    editor = make_editor()
+    clip = add_clip(editor)
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="No existe el preset"):
+        editor.apply_clip_visual_preset(clip.clip_id, "not-a-preset")
+    assert editor.document == before
+
+    audio_asset = TimelineAsset("preset-audio", "/media/audio.wav", "audio", 12.0)
+    audio_track = TimelineTrack(
+        "audio-2", "Audio 2", "audio", 2,
+        clips=(TimelineClip("audio-clip", "preset-audio", "audio-2", 0.0, 0.0, 5.0),),
+    )
+    editor._commit(replace(
+        editor.document,
+        assets=(*editor.document.assets, audio_asset),
+        tracks=(*editor.document.tracks, audio_track),
+    ))
+    with pytest.raises(TimelineEditError, match="vídeo e imágenes"):
+        editor.apply_clip_visual_preset("audio-clip", "natural_detail")
+
+    locked = make_editor()
+    locked_clip = add_clip(locked)
+    locked._commit(replace(
+        locked.document,
+        tracks=(
+            replace(locked.document.tracks[0], locked=True),
+            locked.document.tracks[1],
+        ),
+    ))
+    before_locked = locked.document
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        locked.apply_clip_visual_preset(locked_clip.clip_id, "natural_detail")
+    assert locked.document == before_locked
