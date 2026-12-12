@@ -735,7 +735,9 @@ def test_timeline_canvas_drag_moves_speed_curve_point_and_slip_roll_gestures(qap
     )
     QTest.mouseMove(canvas, slip_end, 20)
     QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, slip_end)
-    assert slip_events == [("slip-clip", pytest.approx(1.0))]
+    assert len(slip_events) == 1
+    assert slip_events[0][0] == "slip-clip"
+    assert slip_events[0][1] == pytest.approx(1.0)
 
     # Roll: Alt + drag the shared edit point between two contiguous clips.
     left = TimelineClip("roll-left", "video", "video-1", 0.0, 2.0, 6.0)
