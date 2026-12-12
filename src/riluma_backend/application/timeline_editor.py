@@ -594,8 +594,17 @@ class TimelineEditor:
                             )
                         ),
                     )
-                right_changes["fade_in_seconds"] = max(
-                    0.0, right.fade_in_seconds - removed_output_time,
+                remaining_right_duration = max(
+                    0.0, right.duration - removed_output_time,
+                )
+                remaining_fade_in = min(
+                    remaining_right_duration,
+                    max(0.0, right.fade_in_seconds - removed_output_time),
+                )
+                right_changes["fade_in_seconds"] = remaining_fade_in
+                right_changes["fade_out_seconds"] = min(
+                    right.fade_out_seconds,
+                    max(0.0, remaining_right_duration - remaining_fade_in),
                 )
             else:
                 source_extension = -right_source_delta
