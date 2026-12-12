@@ -432,4 +432,6 @@ def test_render_graph_applies_alpha_fade_to_the_incoming_crossfade_clip(tmp_path
     graph = command[command.index("-filter_complex") + 1]
 
     assert "fade=t=in:st=3.4:d=0.6:alpha=1" in graph
+    assert "afade=t=out:st=3.4:d=0.6:curve=tri" in graph
+    assert "afade=t=in:st=3.4:d=0.6:curve=tri" in graph
     assert graph.index("[0:v:0]") < graph.index("[1:v:0]")
