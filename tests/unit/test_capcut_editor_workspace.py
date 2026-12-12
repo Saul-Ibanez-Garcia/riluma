@@ -808,4 +808,11 @@ def test_color_grading_controls_apply_to_video_and_request_rendered_preview(
     assert preview_requests == [True]
     assert window.color_temperature_spin.isEnabled()
 
+    window.reset_color_button.click()
+    reset_clip = window._selected_clip()
+    assert not reset_clip.has_color_grading
+    assert reset_clip.contrast == pytest.approx(1.0)
+    assert reset_clip.saturation == pytest.approx(1.0)
+    assert window.color_exposure_spin.value() == pytest.approx(0.0)
+
     window.close()

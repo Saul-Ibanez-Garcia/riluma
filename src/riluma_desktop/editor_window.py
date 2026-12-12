@@ -2294,6 +2294,13 @@ class RilumaEditorWindow(QMainWindow):
         self.color_shadows_spin = self._make_transform_spin(
             -100.0, 100.0, 0.0, 1.0, "",
         )
+        for spin in (
+            self.color_exposure_spin, self.color_contrast_spin,
+            self.color_saturation_spin, self.color_temperature_spin,
+            self.color_tint_spin, self.color_highlights_spin,
+            self.color_shadows_spin,
+        ):
+            spin.setDecimals(2)
         color_form.addRow("Exposición", self.color_exposure_spin)
         color_form.addRow("Contraste", self.color_contrast_spin)
         color_form.addRow("Saturación", self.color_saturation_spin)
@@ -2310,6 +2317,9 @@ class RilumaEditorWindow(QMainWindow):
         color_note.setObjectName("muted")
         color_note.setWordWrap(True)
         video_layout.addWidget(color_note)
+        self.reset_color_button = QPushButton("Restablecer color")
+        self.reset_color_button.clicked.connect(self._reset_clip_color_grading)
+        video_layout.addWidget(self.reset_color_button)
 
         audio_heading = QLabel("Audio")
         audio_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
@@ -3825,6 +3835,7 @@ class RilumaEditorWindow(QMainWindow):
             spin.setValue(value)
             spin.blockSignals(False)
             spin.setEnabled(can_color_grade)
+        self.reset_color_button.setEnabled(can_color_grade)
         self.keyframe_button.setEnabled(can_transform)
         self.remove_keyframe_button.setEnabled(can_transform)
 
@@ -4526,6 +4537,14 @@ class RilumaEditorWindow(QMainWindow):
         self._invalidate_timeline_preview()
         self._refresh_timeline()
         self.statusBar().showMessage("Fotograma clave eliminado.", 3500)
+
+    def _reset_clip_color_grading(self) -> None:
+        defaults = (0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+        for spin, value in zip(self._color_grading_spins, defaults):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self._apply_clip_color_grading()
 
     def _apply_clip_color_grading(self) -> None:
         clip = self._selected_clip()
