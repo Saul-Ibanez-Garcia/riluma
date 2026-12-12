@@ -181,6 +181,13 @@ def build_preview_segment_document(
                 ),
                 "linear",
             )
+            end_speed_interpolation = next(
+                (
+                    frame.interpolation for frame in reversed(clip.speed_keyframes)
+                    if frame.time_seconds <= source_offset_end + 1e-6
+                ),
+                "linear",
+            )
             segment_speed_keyframes = (
                 SpeedKeyframe(0.0, segment_speed_rate, speed_interpolation),
                 *(
@@ -191,6 +198,11 @@ def build_preview_segment_document(
                     for frame in clip.speed_keyframes
                     if source_offset_start + 1e-6 < frame.time_seconds
                     < source_offset_end - 1e-6
+                ),
+                SpeedKeyframe(
+                    source_offset_end - source_offset_start,
+                    clip.playback_rate_at_source_offset(source_offset_end),
+                    end_speed_interpolation,
                 ),
             ) if clip.speed_keyframes else ()
             segment_keyframes = clip.keyframes
