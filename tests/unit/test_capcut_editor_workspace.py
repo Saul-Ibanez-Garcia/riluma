@@ -491,3 +491,118 @@ def test_insert_overwrite_and_global_ripple_commands_are_exposed(qapp, tmp_path:
     window._ripple_delete_all_tracks_selected_clips()
     assert not window._selected_clip_ids
     window.close()
+
+
+
+def test_timeline_canvas_marquee_selects_clips_across_multiple_tracks(qapp, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(
+        TimelineCanvas, "_request_asset_preview",
+        lambda *_args, **_kwargs: None,
+    )
+    video_asset = TimelineAsset("video", "/tmp/video.mp4", "video", 12.0)
+    audio_asset = TimelineAsset("audio", "/tmp/audio.wav", "audio", 12.0)
+    document = TimelineDocument.empty("Selección por marco")
+    document = replace(document, assets=(video_asset, audio_asset))
+    video_clip = editor_window.TimelineClip(
+        "video-clip", "video", "video-1", 2.0, 0.0, 3.0,
+    )
+    audio_clip = editor_window.TimelineClip(
+        "audio-clip", "audio", "audio-1", 4.0, 0.0, 2.0,
+    )
+    document = replace(
+        document,
+        tracks=(
+            replace(document.tracks[0], clips=(video_clip,)),
+            replace(document.tracks[1], clips=(audio_clip,)),
+        ),
+    )
+
+    canvas = TimelineCanvas()
+    canvas.set_state(document, pixels_per_second=30.0)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+    selected = []
+    canvas.clip_selection_changed.connect(lambda ids: selected.append(set(ids)))
+
+    start = QPoint(
+        canvas.LABEL_WIDTH + int(1.0 * canvas.pixels_per_second),
+        canvas.RULER_HEIGHT + 2,
+    )
+    end = QPoint(
+        canvas.LABEL_WIDTH + int(7.0 * canvas.pixels_per_second),
+        canvas.RULER_HEIGHT + 2 * canvas.TRACK_HEIGHT - 2,
+    )
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    QTest.mouseMove(canvas, end, 20)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+
+    assert selected[-1] == {"video-clip", "audio-clip"}
+    canvas.close()
+
+
+def test_timeline_canvas_emits_vertical_move_for_selected_group(qapp, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(
+        TimelineCanvas, "_request_asset_preview",
+        lambda *_args, **_kwargs: None,
+    )
+    video_asset = TimelineAsset("video", "/tmp/video.mp4", "video", 12.0)
+    audio_asset = TimelineAsset("audio", "/tmp/audio.wav", "audio", 12.0)
+    document = TimelineDocument.empty("Movimiento de grupo")
+    video_2 = TimelineTrack("video-2", "Vídeo 2", "video", 2)
+    audio_2 = TimelineTrack("audio-2", "Audio 2", "audio", 3)
+    group_id = "paired-group"
+    video_clip = editor_window.TimelineClip(
+        "video-clip", "video", "video-1", 2.0, 0.0, 4.0,
+        group_id=group_id,
+    )
+    audio_clip = editor_window.TimelineClip(
+        "audio-clip", "audio", "audio-1", 3.0, 0.0, 4.0,
+        group_id=group_id,
+    )
+    document = replace(
+        document,
+        assets=(video_asset, audio_asset),
+        tracks=(
+            replace(document.tracks[0], clips=(video_clip,)),
+            replace(document.tracks[1], clips=(audio_clip,)),
+            video_2,
+            audio_2,
+        ),
+    )
+
+    canvas = TimelineCanvas()
+    canvas.set_snap_enabled(False)
+    canvas.set_state(document, pixels_per_second=30.0)
+    canvas.show()
+    qapp.processEvents()
+    canvas.repaint()
+    moves = []
+    canvas.clips_move_between_tracks_requested.connect(
+        lambda ids, delta, anchor, target: moves.append(
+            (set(ids), delta, anchor, target)
+        )
+    )
+
+    start = QPoint(
+        canvas.LABEL_WIDTH + int(4.0 * canvas.pixels_per_second),
+        canvas.RULER_HEIGHT + canvas.TRACK_HEIGHT // 2,
+    )
+    end = QPoint(
+        start.x() + int(2.0 * canvas.pixels_per_second),
+        canvas.RULER_HEIGHT + 2 * canvas.TRACK_HEIGHT + canvas.TRACK_HEIGHT // 2,
+    )
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    QTest.mouseMove(canvas, end, 20)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+
+    assert moves
+    assert moves[-1][0] == {"video-clip", "audio-clip"}
+    assert moves[-1][1] == pytest.approx(2.0)
+    assert moves[-1][2] == "video-clip"
+    assert moves[-1][3] == "video-2"
+    canvas.close()
