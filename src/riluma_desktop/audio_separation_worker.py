@@ -5,7 +5,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
-from riluma_backend.infrastructure.audio_stem_separation import separate_vocals
 
 
 class AudioSeparationSignals(QObject):
@@ -31,6 +30,10 @@ class AudioSeparationWorker(QRunnable):
 
     @Slot()
     def run(self) -> None:
+        # El adaptador y sus dependencias se cargan solo cuando el usuario
+        # inicia una separación, no durante el arranque normal del editor.
+        from riluma_backend.infrastructure.audio_stem_separation import separate_vocals
+
         try:
             vocals_path = separate_vocals(
                 self.source_path,
