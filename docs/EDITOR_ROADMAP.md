@@ -86,7 +86,8 @@ Riluma evolucionará de un generador de vídeos cortos a un editor de escritorio
 - [x] Corrección de color básica no destructiva por clip: exposición, contraste, saturación, temperatura, matiz, luces y sombras; controles en el inspector y filtros aplicados al render FFmpeg.
 - [ ] Biblioteca de LUT y scopes de color.
 - [x] Comparación temporal antes/después para revisar la corrección sin alterar el proyecto.
-- [ ] Pila de efectos configurables.
+- [x] Pila no destructiva por clip con parámetros validados, serialización, orden, activación y undo/redo; primeros filtros conectados a FFmpeg y preview.
+- [ ] Panel de efectos en inspector, presets, duplicación y efectos de composición avanzados.
 - Proxies, caché de fotogramas y optimización para GPU.
 - Gestión de fuentes offline, relink y paquetes portables de proyecto.
 
@@ -148,3 +149,8 @@ Consulta [Edición avanzada de la línea de tiempo](ADVANCED_TIMELINE_EDITING.md
 ### Corrección de color por clip — primera entrega
 
 Cada clip de vídeo o imagen puede guardar exposición (-3 a +3 EV), contraste y saturación (0–200 %), temperatura y matiz (-100 a +100), y ajustes de luces y sombras. Los valores son no destructivos, se serializan dentro del clip, conservan compatibilidad con proyectos anteriores y participan en undo/redo. El inspector de Vídeo presenta los siete controles. FFmpeg aplica exposición, ecualización, balance de color y curvas tonales durante la exportación y al generar la previsualización del montaje. Cuando hay ajustes de color, el monitor utiliza la previsualización renderizada en lugar del compositor Qt en vivo, para que la imagen mostrada coincida con los filtros de exportación. La biblioteca de LUT, los scopes, el antes/después y los efectos apilables quedan para una etapa posterior.
+
+
+### Motor base de efectos por clip — primera entrega
+
+El modelo `TimelineEffect` guarda identificador, tipo, parámetros validados y estado habilitado. Cada clip visual conserva su pila ordenada; los proyectos anteriores cargan con una pila vacía. `TimelineEditor` permite añadir, actualizar, activar/desactivar, reordenar y eliminar efectos como operaciones reversibles. El renderer aplica la misma pila durante la previsualización y la exportación FFmpeg. Los tipos iniciales son desenfoque gaussiano, nitidez, viñeta, escala de grises, sepia, grano, giro de tono, inversión y volteo horizontal/vertical. El panel del inspector, los presets visuales y la duplicación permanecen pendientes; no deben activarse hasta estar conectados a estas operaciones.

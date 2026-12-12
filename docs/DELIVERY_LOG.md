@@ -9,3 +9,10 @@ Registro acumulativo de entregas fusionadas en `main`. El trabajo en revisión s
 - **Cambios:** vista original temporal, documento de comparación inmutable y pruebas de no mutación.
 - **CI:** ejecución 48926053726 figuraba como `queued` en la última consulta; no se registra como aprobada.
 - **Siguiente foco:** modelo de efectos no destructivos por clip.
+
+## 2026-12-12 — PR #36: Hoja de ruta y continuidad persistente
+- **Estado:** fusionada en `main`.
+- **Commit de fusión:** `de0ba3aeb2e7aa425aa47ed327002daab903d589`.
+- **Cambios:** hoja de ruta priorizada, estado persistente, protocolo de inicio/cierre, instrucciones persistentes y validador de continuidad en CI.
+- **CI:** ejecución asociada a la fusión `48927923879` figuraba como `queued` en la última consulta.
+

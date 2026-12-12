@@ -1,118 +1,98 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T03:50:30Z",
+  "updated_at_utc": "2026-12-12T04:03:00Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
-    "main_sha": "affcc995b2124bcfe6fbaf65c6c7031c0e7547bc",
-    "main_commit_message": "Merge PR #35: comparación antes/después de color",
-    "main_updated_at_utc": "2026-12-12T03:42:12Z"
+    "main_sha": "de0ba3aeb2e7aa425aa47ed327002daab903d589",
+    "main_commit_message": "Merge PR #36: Añadir hoja de ruta y continuidad persistente del desarrollo",
+    "main_updated_at_utc": "2026-12-12T03:56:30Z"
   },
   "last_delivery": {
-    "id": "DELIVERY-0035",
-    "title": "Comparación antes/después de corrección de color",
+    "id": "DELIVERY-0036",
+    "title": "Hoja de ruta y continuidad persistente entre conversaciones y entregas",
     "status": "merged",
-    "pull_request": 35,
-    "implementation_commit": "0812b0336337a9854a35dd16f01d7098e32e3c75",
-    "merge_commit": "affcc995b2124bcfe6fbaf65c6c7031c0e7547bc",
-    "merged_at_utc": "2026-12-12T03:42:13Z",
+    "pull_request": 36,
+    "implementation_commit": "2414de66c7b3699c14b241f97a3b16c6978e07c8",
+    "merge_commit": "de0ba3aeb2e7aa425aa47ed327002daab903d589",
+    "merged_at_utc": "2026-12-12T03:56:30Z",
     "summary": [
-      "Alternar montaje corregido y vista original temporal.",
-      "Crear documento de comparación sin mutar proyecto, medios ni historial.",
-      "Añadir pruebas del helper y del inspector."
+      "Hoja de ruta de producto con fases y criterios de aceptación.",
+      "Estado persistente WORK_STATE y protocolo WORK_CONTINUITY.",
+      "AGENTS.md, registro de entregas y validador integrado en CI."
     ],
     "validation": {
-      "workflow_run_id": 48926053726,
+      "workflow_run_id": 48927923879,
       "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T03:42:13Z",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48926053726"
+      "checked_at_utc": "2026-12-12T03:58:00Z",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48927923879"
     }
   },
   "active_delivery": {
-    "title": "Hoja de ruta y continuidad persistente entre conversaciones/entregas",
-    "branch": "docs/roadmap-and-work-continuity",
-    "status": "review",
-    "pull_request": 36,
-    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/36"
+    "title": "Motor base no destructivo de efectos por clip",
+    "branch": "feat/non-destructive-clip-effects",
+    "status": "in_progress",
+    "pull_request": null,
+    "url": null
   },
   "current_focus": {
-    "id": "FX-001",
-    "title": "Diseñar el motor no destructivo de efectos y filtros",
+    "id": "FX-001/FX-002",
+    "title": "Modelo, operaciones reversibles y renderer de efectos visuales por clip",
     "priority": "P0",
-    "status": "next",
-    "rationale": "La brecha creativa principal es una pila persistente de efectos conectada a un renderer real.",
+    "status": "in_progress",
+    "rationale": "El modelo de pila y su aplicación a FFmpeg/preview se implementan antes de activar el panel de interfaz.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
     {
-      "id": "FX-001",
-      "title": "Definir EffectInstance y pila por clip",
-      "goal": "Modelo tipado/persistente con tipos, parámetros, orden y activación.",
-      "acceptance_criteria": [
-        "Clips admiten cero o varios efectos ordenados con IDs estables.",
-        "Cada tipo valida parámetros y valores por defecto.",
-        "Proyectos antiguos cargan con pila vacía.",
-        "Cambios participan en undo/redo y no alteran el original.",
-        "Pruebas de modelo, serialización, validación y compatibilidad."
-      ]
-    },
-    {
-      "id": "FX-002",
-      "title": "Integrar efectos con preview y render FFmpeg",
-      "goal": "Aplicar la misma pila y orden en monitor y exportación.",
-      "acceptance_criteria": [
-        "Orden de efectos determinista.",
-        "Preview y exportación usan los mismos parámetros.",
-        "Errores claros para efectos incompatibles.",
-        "Pruebas del filtergraph y render FFmpeg."
-      ]
-    },
-    {
       "id": "FX-003",
-      "title": "Crear panel funcional de Efectos/Filtros",
-      "goal": "Añadir, configurar, activar, reordenar, duplicar y eliminar.",
+      "title": "Crear el panel funcional de Efectos y Filtros",
+      "goal": "Añadir, configurar, activar, reordenar, duplicar y eliminar efectos desde el inspector.",
       "acceptance_criteria": [
-        "Solo muestra efectos implementados.",
-        "Los cambios se reflejan en timeline/monitor.",
-        "Cada acción es reversible y se guarda.",
-        "Pruebas de integración UI."
+        "El panel solo ofrece los tipos soportados por TimelineEffect.",
+        "Editar parámetros y alternar activación actualiza la pila persistida.",
+        "Reordenar, duplicar y eliminar actualiza preview y exportación.",
+        "Cada acción participa en undo/redo y guarda en el proyecto.",
+        "Pruebas de integración Qt."
+      ]
+    },
+    {
+      "id": "FX-004",
+      "title": "Añadir presets y efectos de composición",
+      "goal": "Aplicar presets reutilizables y ampliar el motor con efectos multi-capa.",
+      "acceptance_criteria": [
+        "Presets contienen solo tipos y parámetros validados.",
+        "Aplicar un preset crea acciones reversibles.",
+        "Los efectos multi-capa tienen preview y exportación probados."
       ]
     },
     {
       "id": "SUB-001",
-      "title": "Subtítulos sincronizados desde timeline",
-      "goal": "Conectar transcripción existente con proyecto multipista.",
+      "title": "Subtítulos sincronizados desde la timeline",
+      "goal": "Conectar transcripción existente con el proyecto multipista.",
       "acceptance_criteria": [
         "Transcribir audio de clip o secuencia.",
-        "Insertar texto alineado como clips.",
-        "Corregir texto/tiempos sin alterar medios.",
-        "Trabajo fuera del hilo UI y cancelable."
+        "Insertar segmentos como clips de texto alineados.",
+        "Corregir texto y tiempo sin modificar medios originales.",
+        "Ejecución fuera del hilo UI y cancelación."
       ]
     }
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "PR #35 está fusionada; su CI seguía queued en la última consulta.",
-    "El monitor puede usar preview renderizado para preservar paridad de efectos.",
+    "La PR #36 está fusionada; su CI asociada seguía queued en la última consulta.",
+    "El panel Efectos/Filtros permanece pendiente hasta integrar los servicios en Qt.",
+    "La primera pila de efectos opera solo sobre clips visuales; no procesa audio.",
     "IA avanzada depende de modelos, dependencias opcionales y hardware.",
-    "Documentar licencia/procedencia de dependencias, modelos, LUT, fuentes y recursos."
+    "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
-  "open_pull_requests": [
-    {
-      "number": 36,
-      "title": "Añadir hoja de ruta y continuidad persistente del desarrollo",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/36",
-      "branch": "docs/roadmap-and-work-continuity",
-      "status": "open",
-      "draft": true
-    }
-  ],
+  "open_pull_requests": [],
   "resume_rules": [
     "Leer AGENTS.md y WORK_CONTINUITY.md antes de editar.",
     "Comparar baseline.main_sha con main y reconciliar diferencias.",
-    "Consultar PR y CI antes de crear rama.",
-    "Retomar active_delivery; después current_focus y next_actions.",
-    "Actualizar el estado y no marcar CI aprobado sin resultado observado."
+    "Consultar PR abiertas y CI antes de crear una rama.",
+    "Retomar active_delivery y después current_focus/next_actions.",
+    "Actualizar estado y no marcar CI aprobado sin resultado observado."
   ]
 }

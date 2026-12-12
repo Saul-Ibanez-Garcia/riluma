@@ -8,7 +8,7 @@ Convertir Riluma en un editor de vídeo de escritorio completo, no destructivo y
 La paridad no se mide por cantidad de botones. Una función está terminada cuando funciona en el modelo del proyecto, se previsualiza, se exporta de forma coherente, se puede deshacer/rehacer y tiene pruebas.
 
 ## Estado de partida
-Esta hoja parte de `main` en `affcc995b2124bcfe6fbaf65c6c7031c0e7547bc`. La PR #35 está fusionada: añadió comparación temporal antes/después de la corrección de color.
+Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fusionadas: comparación antes/después de color y continuidad persistente del desarrollo.
 
 **Ya existe:** editor oscuro con biblioteca, monitor, inspector y timeline multipista; edición no destructiva; selección múltiple, grupos, ripple, slip/roll y snapping básico; miniaturas, formas de onda y preview incremental; transformaciones, keyframes y curvas de velocidad; títulos/subtítulos editables; disolución cruzada; mezcla/procesamiento de audio; corrección básica de color y comparación antes/después; autosave, recuperación, undo/redo y exportación MP4 multipista. Hay motores de IA para transcripción, análisis semántico, tracking, composición y dirección editorial. Lo pendiente es completar e integrar los flujos en el editor, no duplicar esos motores.
 
@@ -42,16 +42,16 @@ Esta hoja parte de `main` en `affcc995b2124bcfe6fbaf65c6c7031c0e7547bc`. La PR #
 
 ## Fase 1 — Herramientas creativas esenciales
 
-### 1.1 Motor no destructivo de efectos y filtros — P0, siguiente tarea
-- Modelo tipado con ID estable, tipo, parámetros validados, orden y activación.
-- Pila por clip, preparada para extenderse a pista/composición.
-- Añadir, configurar, reordenar, duplicar, activar/desactivar y eliminar.
-- Persistencia, migraciones, undo/redo y compatibilidad con proyectos antiguos.
-- Primeros efectos: desenfoque, nitidez, viñeta, grano, glow y filtros básicos.
-- Misma pila en preview y exportación FFmpeg.
-- Efectos pesados en workers y preview cancelable.
+### 1.1 Motor no destructivo de efectos y filtros — P0
+- [x] Modelo `TimelineEffect` tipado con ID estable, tipo, parámetros validados, orden y activación.
+- [x] Pila serializable por clip y compatible con proyectos anteriores.
+- [x] Operaciones reversibles para añadir, modificar, activar/desactivar, reordenar y eliminar.
+- [x] Primeros efectos conectados a FFmpeg: desenfoque gaussiano, nitidez, viñeta, escala de grises, sepia, grano, tono, inversión y volteo horizontal/vertical.
+- [x] Preview y exportación usan el mismo renderer y conservan el orden de la pila.
+- [ ] Panel funcional en el inspector, presets visuales y duplicación de efectos.
+- [ ] Ampliar la biblioteca con glow, máscaras y efectos de composición multi-capa.
 
-**Aceptación:** clips pueden tener pilas distintas; orden afecta al resultado; parámetros persisten; undo/redo restaura; preview y export coinciden; el original no cambia; pruebas de modelo, UI y filtergraph.
+**Aceptación:** clips tienen pilas independientes; orden y parámetros se serializan; undo/redo restaura; preview/export ejecutan la misma pila; el original no cambia; pruebas de modelo, editor y filtergraph.
 
 ### 1.2 Biblioteca de transiciones — P1
 - Barridos, deslizamientos, zoom, cortinillas y transiciones con máscaras.
@@ -148,11 +148,10 @@ Esta hoja parte de `main` en `affcc995b2124bcfe6fbaf65c6c7031c0e7547bc`. La PR #
 - Versiones beta con notas y limitaciones conocidas.
 
 ## Orden inmediato
-1. Fusionar y validar el mecanismo de continuidad.
-2. Diseñar `EffectInstance` y la pila no destructiva por clip.
-3. Integrar con preview, render FFmpeg, undo/redo y persistencia.
-4. Crear el panel funcional de Efectos/Filtros.
-5. Añadir presets y primeros efectos.
-6. Continuar con subtítulos palabra por palabra y transiciones.
+1. Crear el panel funcional de Efectos/Filtros e integrarlo con el inspector de Vídeo.
+2. Añadir presets y duplicación/reordenación visual de efectos.
+3. Ampliar los efectos con glow y máscaras.
+4. Continuar con subtítulos palabra por palabra desde la timeline.
+5. Incorporar más transiciones y perfiles de exportación.
 
 No se inicia otra fase por añadir controles visuales si la anterior no tiene persistencia, preview, render y pruebas.
