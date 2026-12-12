@@ -144,6 +144,45 @@ def _text_filter(clip: TimelineClip, asset: TimelineAsset) -> str:
     return "drawtext=" + ":".join(options)
 
 
+def _audio_volume_expression(clip: TimelineClip, track_volume: float) -> str:
+    """Construye la ganancia FFmpeg usando volumen base y puntos automatizados."""
+    track_gain = float(track_volume)
+    base = clip.volume * track_gain
+    if not clip.audio_keyframes:
+        return _number(base)
+
+    local_time = f"(t-{_number(clip.timeline_start)})"
+    expression = _number(clip.audio_keyframes[-1].volume * track_gain)
+    for left, right in reversed(tuple(zip(clip.audio_keyframes, clip.audio_keyframes[1:]))):
+        start_value = left.volume * track_gain
+        end_value = right.volume * track_gain
+        span = right.time_seconds - left.time_seconds
+        progress = f"(({local_time}-{_number(left.time_seconds)})/{_number(span)})"
+        if left.interpolation == "ease_in":
+            progress = f"({progress})*({progress})"
+        elif left.interpolation == "ease_out":
+            progress = f"(1-(1-({progress}))*(1-({progress})))"
+        elif left.interpolation == "ease_in_out":
+            progress = (
+                f"if(lt(({progress}),0.5),"
+                f"2*({progress})*({progress}),"
+                f"1-2*(1-({progress}))*(1-({progress})))"
+            )
+        interpolated = (
+            f"({_number(start_value)}+"
+            f"({_number(end_value - start_value)})*({progress}))"
+        )
+        expression = (
+            f"if(lt({local_time},{_number(right.time_seconds)}),"
+            f"{interpolated},{expression})"
+        )
+    first = clip.audio_keyframes[0]
+    return (
+        f"if(lt({local_time},{_number(first.time_seconds)}),"
+        f"{_number(base)},{expression})"
+    )
+
+
 def _atempo_filters(playback_rate: float) -> list[str]:
     """Divide velocidades fuera del rango individual admitido por atempo."""
     remaining = float(playback_rate)
@@ -436,7 +475,7 @@ def build_timeline_render_command(
     graph.append(f"[{current_base}]trim=duration={duration},setpts=PTS-STARTPTS[vout]")
 
     audio_labels: list[str] = []
-    for audio_index, (input_index, _track, clip, _asset) in enumerate(audio_sources, start=1):
+    for audio_index, (input_index, track, clip, _asset) in enumerate(audio_sources, start=1):
         source_duration = _number(clip.source_end - clip.source_start)
         delay_ms = max(0, round(clip.timeline_start * 1000))
         filters = [
@@ -444,7 +483,20 @@ def build_timeline_render_command(
             "asetpts=PTS-STARTPTS",
             *_atempo_filters(clip.playback_rate),
             f"adelay=delays={delay_ms}:all=1",
+            f"volume='{_audio_volume_expression(clip, track.volume)}':eval=frame",
         ]
+        if clip.fade_in_seconds > 0.0:
+            filters.append(
+                "afade=t=in:"
+                f"st={_number(clip.timeline_start)}:"
+                f"d={_number(clip.fade_in_seconds)}:curve=tri"
+            )
+        if clip.fade_out_seconds > 0.0:
+            filters.append(
+                "afade=t=out:"
+                f"st={_number(clip.timeline_end - clip.fade_out_seconds)}:"
+                f"d={_number(clip.fade_out_seconds)}:curve=tri"
+            )
         incoming_transition = transitions_by_incoming.get(clip.clip_id)
         if incoming_transition is not None:
             filters.append(
