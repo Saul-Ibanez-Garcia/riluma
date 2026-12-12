@@ -451,3 +451,30 @@ def test_editor_ripple_delete_command_closes_gap_and_undo_restores_it(
     assert window._find_clip("ripple-later")[1].timeline_start == pytest.approx(9.0)
 
     window.close()
+
+
+
+def test_insert_overwrite_and_global_ripple_commands_are_exposed(qapp, tmp_path: Path, monkeypatch):
+    source = tmp_path / "timeline-source.mp4"
+    source.write_bytes(b"fake media")
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (10.0, {"video"}))
+    window = RilumaEditorWindow()
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    window._selected_asset_id = asset.asset_id
+    window._playhead_seconds = 0.0
+    window._insert_selected_asset()
+    first = window._selected_clip()
+    assert first is not None
+
+    window._playhead_seconds = 2.0
+    window._insert_selected_asset()
+    assert window._selected_clip() is not None
+    assert window._selected_clip().timeline_start == pytest.approx(2.0)
+    assert window.edit_actions["insert"].isEnabled()
+    assert window.edit_actions["overwrite"].isEnabled()
+    assert window.edit_actions["ripple_delete_global"].isEnabled()
+
+    window._overwrite_selected_asset()
+    assert window._selected_clip() is not None
+    window.close()
