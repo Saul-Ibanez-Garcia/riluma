@@ -187,18 +187,15 @@ def test_ffmpeg_renders_real_glow_and_soft_masks_in_export_and_preview(tmp_path:
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         pytest.skip("FFmpeg no está instalado en este entorno de prueba.")
-    source = tmp_path / "glow-source.mp4"
+    source = tmp_path / "glow-source.png"
     output = tmp_path / "glow-export.mp4"
     preview_output = tmp_path / "glow-preview.mp4"
-    subprocess.run(
-        [
-            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=12:duration=1",
-            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
-        ],
-        check=True, capture_output=True, text=True,
-    )
-    asset = TimelineAsset("glow-source", str(source), "video", 1.0)
+    source_image = Image.new("RGBA", (128, 72), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(source_image)
+    draw.ellipse((38, 12, 90, 64), fill=(255, 255, 255, 255))
+    draw.rectangle((58, 0, 70, 71), fill=(255, 230, 180, 220))
+    source_image.save(source)
+    asset = TimelineAsset("glow-source", str(source), "image", 1.0)
     clip = TimelineClip(
         "glow-clip", "glow-source", "video-1", 0.0, 0.0, 1.0,
         effects=(

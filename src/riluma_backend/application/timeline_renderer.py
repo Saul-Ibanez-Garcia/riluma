@@ -252,7 +252,10 @@ def _append_clip_effect_graph(
             source_branch = f"vfx_glow_source_{layer_index}_{operation_index}"
             blurred_label = f"vfx_glow_blur_{layer_index}_{operation_index}"
             output_label = f"vfx_glow_out_{layer_index}_{operation_index}"
-            graph.append(f"[{current_label}]split=2[{base_label}][{source_branch}]")
+            graph.append(
+                f"[{current_label}]format=yuva420p,split=2"
+                f"[{base_label}][{source_branch}]"
+            )
             graph.append(
                 f"[{source_branch}]"
                 f"lutyuv=y='if(gte(val,{_number(values['threshold'] * 255.0)}),val,0)':"
