@@ -74,11 +74,22 @@ EFFECT_DISPLAY_NAMES = {
     "invert": "Invertir colores",
     "horizontal_flip": "Volteo horizontal",
     "vertical_flip": "Volteo vertical",
+    "glow": "Glow · Resplandor",
+    "ellipse_mask": "Máscara elíptica",
+    "rectangle_mask": "Máscara rectangular",
 }
 EFFECT_PARAMETER_LABELS = {
     "sigma": "Intensidad del desenfoque",
     "amount": "Intensidad",
     "degrees": "Ángulo del tono",
+    "radius": "Radio del resplandor",
+    "threshold": "Umbral de altas luces",
+    "center_x": "Centro horizontal",
+    "center_y": "Centro vertical",
+    "width": "Anchura de máscara",
+    "height": "Altura de máscara",
+    "feather": "Suavizado del borde",
+    "invert": "Invertir máscara (0/1)",
 }
 
 

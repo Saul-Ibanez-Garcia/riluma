@@ -34,3 +34,12 @@ Registro acumulativo de entregas fusionadas en `main`. El trabajo en revisión s
 - **CI:** la ejecución principal `48930122999` estaba `in_progress` al reconciliar esta entrega; no se registra como aprobada.
 - **Siguiente foco:** presets visuales no destructivos (PR #39).
 
+
+## 2026-12-12 — PR #39: Presets visuales no destructivos
+- **Estado:** fusionada en `main`.
+- **Commit de implementación:** `c6b7496872af1ad52cf78c7ef283dafb89293bc3`.
+- **Commit de fusión:** `398fe0579e9ee18a545f763891b2696750363e0f`.
+- **Cambios:** cinco presets visuales; reemplazo atómico de color y pila de efectos; undo/redo y aplicación desde la herramienta Efectos.
+- **CI:** ejecución `48930876100` figuraba `in_progress` en la última consulta; no se registra como aprobada.
+- **Siguiente foco:** compositor multi-rama para glow y máscaras geométricas (PR #40).
+

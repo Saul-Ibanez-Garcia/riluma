@@ -716,3 +716,43 @@ def test_visual_preset_uses_existing_color_and_effect_render_chain(tmp_path: Pat
     assert "colorbalance=" in graph
     assert "vignette=angle=" in graph
     assert "unsharp=" in graph
+
+
+
+def test_renderer_builds_a_real_glow_branch_and_applies_editable_alpha_masks(tmp_path: Path):
+    document = make_document(tmp_path)
+    track = document.tracks[0]
+    clip = replace(
+        track.clips[0],
+        effects=(
+            TimelineEffect("blur-before", "gaussian_blur", {"sigma": 2.0}),
+            TimelineEffect("glow", "glow", {"amount": 0.7, "radius": 14.0, "threshold": 0.6}),
+            TimelineEffect("ellipse", "ellipse_mask", {
+                "center_x": 0.5, "center_y": 0.5, "width": 0.84, "height": 0.78,
+                "feather": 0.1, "invert": 0.0,
+            }),
+            TimelineEffect("rect", "rectangle_mask", {
+                "center_x": 0.5, "center_y": 0.5, "width": 0.92, "height": 0.9,
+                "feather": 0.04, "invert": 1.0,
+            }),
+            TimelineEffect("invert-after", "invert"),
+        ),
+    )
+    effected = replace(document, tracks=(
+        replace(track, clips=(clip, *track.clips[1:])), *document.tracks[1:],
+    ))
+    command = build_timeline_render_command(
+        effected, tmp_path / "glow-masks.mp4", ffmpeg_path="ffmpeg", audio_probe=audio_probe,
+    )
+    graph = command[command.index("-filter_complex") + 1]
+    assert "split=2[vfx_glow_base_" in graph
+    assert "lutyuv=y='if(gte(val,153),val,0)'" in graph
+    assert "gblur=sigma=14:steps=2" in graph
+    assert "blend=all_mode=screen:all_opacity=0.7" in graph
+    assert "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)'" in graph
+    assert "sqrt(pow(" in graph
+    assert "max(abs(" in graph
+    assert "alpha(X,Y)*" in graph
+    assert graph.index("gblur=sigma=2:steps=2") < graph.index("split=2[vfx_glow_base_")
+    assert graph.index("blend=all_mode=screen") < graph.index("sqrt(pow(")
+    assert graph.index("alpha(X,Y)*") < graph.index("negate")

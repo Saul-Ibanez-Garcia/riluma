@@ -719,3 +719,45 @@ def test_clip_rejects_duplicate_effect_ids_and_document_rejects_audio_effects():
                 "audio-1", "Audio", "audio", 5, (audio_clip,),
             )),
         )
+
+
+
+def test_glow_and_geometric_masks_round_trip_in_the_clip_effect_stack():
+    document = make_document()
+    clip = document.tracks[0].clips[0]
+    composite_clip = replace(
+        clip,
+        effects=(
+            TimelineEffect("glow", "glow", {"amount": 0.72, "radius": 16.0, "threshold": 0.58}),
+            TimelineEffect("ellipse", "ellipse_mask", {
+                "center_x": 0.48, "center_y": 0.52, "width": 0.86, "height": 0.78,
+                "feather": 0.12, "invert": 0.0,
+            }),
+            TimelineEffect("rect", "rectangle_mask", {
+                "center_x": 0.5, "center_y": 0.5, "width": 0.9, "height": 0.88,
+                "feather": 0.05, "invert": 1.0,
+            }),
+        ),
+    )
+    document = replace(document, tracks=(replace(document.tracks[0], clips=(composite_clip,)),))
+    restored = TimelineDocument.from_payload(document.to_payload())
+    assert restored == document
+    assert [effect.kind for effect in restored.tracks[0].clips[0].effects] == [
+        "glow", "ellipse_mask", "rectangle_mask",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "parameters"),
+    [
+        ("glow", {"amount": 1.2}),
+        ("glow", {"radius": 0.1}),
+        ("ellipse_mask", {"width": 0.01}),
+        ("rectangle_mask", {"height": 1.2}),
+        ("ellipse_mask", {"feather": 0.75}),
+        ("rectangle_mask", {"invert": 2.0}),
+    ],
+)
+def test_glow_and_mask_effects_reject_out_of_range_parameters(kind, parameters):
+    with pytest.raises(ValueError):
+        TimelineEffect("invalid-composite", kind, parameters)

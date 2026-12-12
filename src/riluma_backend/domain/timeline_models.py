@@ -389,6 +389,27 @@ EFFECT_PARAMETER_SPECS: dict[str, dict[str, tuple[float, float, float]]] = {
     "invert": {},
     "horizontal_flip": {},
     "vertical_flip": {},
+    "glow": {
+        "amount": (0.0, 1.0, 0.65),
+        "radius": (0.5, 40.0, 12.0),
+        "threshold": (0.0, 1.0, 0.62),
+    },
+    "ellipse_mask": {
+        "center_x": (0.0, 1.0, 0.5),
+        "center_y": (0.0, 1.0, 0.5),
+        "width": (0.05, 1.0, 0.82),
+        "height": (0.05, 1.0, 0.82),
+        "feather": (0.0, 0.5, 0.08),
+        "invert": (0.0, 1.0, 0.0),
+    },
+    "rectangle_mask": {
+        "center_x": (0.0, 1.0, 0.5),
+        "center_y": (0.0, 1.0, 0.5),
+        "width": (0.05, 1.0, 0.82),
+        "height": (0.05, 1.0, 0.82),
+        "feather": (0.0, 0.5, 0.08),
+        "invert": (0.0, 1.0, 0.0),
+    },
 }
 
 

@@ -15,7 +15,7 @@ from riluma_desktop.editor_window import RilumaEditorWindow, TimelineCanvas
 from riluma_backend.domain.timeline_visual_presets import CLIP_VISUAL_PRESETS
 from riluma_backend.domain.timeline_models import (
     SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
-    TimelineTrack, TransformKeyframe,
+    TimelineTrack, TimelineEffect, TransformKeyframe,
 )
 
 
@@ -862,7 +862,7 @@ def test_effects_panel_adds_configures_reorders_duplicates_and_removes_effects(
     window._select_tool("Efectos")
 
     assert window.inspector_tabs.currentIndex() == 3
-    assert window.effect_library_list.count() == 10
+    assert window.effect_library_list.count() == 13
     assert window.effect_library_add_button.isEnabled()
 
     window.effect_library_list.setCurrentRow(0)
@@ -1046,4 +1046,43 @@ def test_visual_preset_replaces_current_finish_and_refreshes_rendered_preview(
     assert restored.saturation == pytest.approx(0.6)
     assert [effect.kind for effect in restored.effects] == ["invert"]
 
+    window.close()
+
+
+
+def test_effects_panel_exposes_glow_and_masks_with_editable_parameters(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "composite-effects.mp4"
+    source.write_bytes(b"fake video")
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (6.0, {"video"}))
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+    preview_requests = []
+    monkeypatch.setattr(window, "_prepare_timeline_preview", lambda: preview_requests.append(True))
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    clip = window._editor.insert_clip("video-1", asset.asset_id, 0.0, 0.0, 6.0)
+    window._select_clip(clip.clip_id)
+    window._select_tool("Efectos")
+
+    for kind, required_parameters in (
+        ("glow", {"amount", "radius", "threshold"}),
+        ("ellipse_mask", {"center_x", "center_y", "width", "height", "feather", "invert"}),
+        ("rectangle_mask", {"center_x", "center_y", "width", "height", "feather", "invert"}),
+    ):
+        row = next(
+            index for index in range(window.effect_library_list.count())
+            if window.effect_library_list.item(index).data(Qt.ItemDataRole.UserRole) == kind
+        )
+        window.effect_library_list.setCurrentRow(row)
+        window._add_selected_clip_effect()
+        assert required_parameters <= set(window.effect_parameter_spins)
+
+    assert [effect.kind for effect in window._selected_clip().effects] == [
+        "glow", "ellipse_mask", "rectangle_mask",
+    ]
+    assert preview_requests == [True, True, True]
+    assert editor_window._document_requires_rendered_preview(window.timeline_document)
     window.close()
