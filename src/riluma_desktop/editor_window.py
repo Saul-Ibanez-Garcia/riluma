@@ -3099,7 +3099,7 @@ class RilumaEditorWindow(QMainWindow):
                 voice_track = self._editor.set_track_audio_routing(
                     voice_track.track_id, role="voice",
                 )
-            self._editor.insert_clip(
+            isolated_clip = self._editor.insert_clip(
                 voice_track.track_id,
                 asset.asset_id,
                 source_clip.timeline_start,
@@ -3117,6 +3117,9 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._invalidate_timeline_preview()
         self._refresh_asset_list()
+        self._selected_asset_id = asset.asset_id
+        self._selected_clip_id = isolated_clip.clip_id
+        self._playhead_seconds = isolated_clip.timeline_start
         self._refresh_timeline()
         self.statusBar().showMessage(
             "Voz aislada añadida en una pista de narración; el audio original sigue intacto.",
