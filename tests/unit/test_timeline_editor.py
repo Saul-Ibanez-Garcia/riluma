@@ -528,8 +528,13 @@ def test_audio_volume_fades_track_gain_and_keyframes_are_reversible():
     assert len(editor.document.tracks[0].clips[0].audio_keyframes) == 2
     assert editor.undo()
     assert editor.undo()
+    assert len(editor.document.tracks[0].clips[0].audio_keyframes) == 1
+    assert editor.undo()
+    assert editor.document.tracks[0].clips[0].audio_keyframes == ()
+    assert editor.undo()
     assert editor.document.tracks[0].volume == pytest.approx(1.0)
     assert editor.redo()
+    assert editor.document.tracks[0].volume == pytest.approx(0.4)
 
 
 def test_audio_automation_survives_split_trim_and_speed_changes():
