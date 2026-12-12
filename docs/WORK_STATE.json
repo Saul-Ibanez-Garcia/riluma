@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:31:00Z",
+  "updated_at_utc": "2026-12-12T04:35:30Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
@@ -24,23 +24,27 @@
     ],
     "validation": {
       "workflow_run_id": 48930876100,
-      "ci_status": "in_progress",
+      "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:31:00Z",
+      "checked_at_utc": "2026-12-12T04:35:30Z",
       "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930876100"
     }
   },
   "active_delivery": {
     "title": "Compositor multi-rama por clip: glow y máscaras geométricas",
     "branch": "feat/branching-effects-glow-masks",
-    "status": "in_progress",
-    "pull_request": null,
-    "url": null,
+    "status": "review",
+    "pull_request": 40,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/40",
     "validation": {
-      "ci_status": "unknown",
+      "workflow_run_id": 48931514226,
+      "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:31:00Z",
-      "local_tests": "not_run: source checkout unavailable in this environment; FFmpeg filter syntax checked separately with a synthetic local command"
+      "checked_at_utc": "2026-12-12T04:35:30Z",
+      "checked_head_sha": "b82c6b91756abdfd8261d3400e668a121776769b",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48931514226",
+      "local_tests": "not_run: no source checkout available in this environment",
+      "filtergraph_smoke_test": "passed locally with FFmpeg 7.1.5 using a synthetic RGBA PNG source, glow split/screen branch and soft ellipse/rectangle alpha masks"
     }
   },
   "current_focus": {
@@ -48,7 +52,7 @@
     "title": "Compositor multi-rama para glow y máscaras",
     "priority": "P0",
     "status": "in_progress",
-    "rationale": "Glow real mediante split, umbral de altas luces, desenfoque y mezcla screen; máscaras elípticas/rectangulares con canal alfa y feather editables. Ambas operaciones comparten el renderer usado por export y preview.",
+    "rationale": "El modelo, renderer, inspector y pruebas de glow multi-rama y máscaras geométricas están publicados en PR #40; espera CI y revisión. La sintaxis y ruta alfa del filtergraph se probaron de forma aislada con FFmpeg 7.1.5.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
@@ -86,14 +90,25 @@
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "PR #39 está fusionada; CI del commit main 398fe0579e9ee18a545f763891b2696750363e0f sigue in_progress.",
-    "Glow crea una rama de fuente y otra de altas luces desenfocadas, y las combina con el modo screen.",
-    "Las máscaras disponibles en esta entrega son geométricas (elipse/rectángulo), con centro, tamaño, feather e inversión.",
+    "PR #39 está fusionada; CI del commit main 398fe0579e9ee18a545f763891b2696750363e0f sigue queued.",
+    "PR #40 añade glow por split, umbral de altas luces, desenfoque y mezcla screen; CI 48931514226 sigue queued.",
+    "Las máscaras disponibles en PR #40 son geométricas (elipse/rectángulo), con centro, tamaño, feather e inversión; aún no tienen keyframes.",
     "El monitor multipista usa el renderer FFmpeg para efectos habilitados; la previsualización por clip en vivo no sustituye esta ruta.",
-    "Las pruebas locales del repositorio no se ejecutaron por falta de checkout; CI y la prueba de integración FFmpeg deben validar la implementación.",
+    "Las pruebas pytest del repositorio no se ejecutaron localmente por falta de checkout; la CI es necesaria para validar compileall, unitarias e integración.",
+    "La sintaxis del filtergraph para glow y máscaras se ejecutó por separado con FFmpeg 7.1.5 sobre una fuente PNG RGBA sintética.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
-  "open_pull_requests": [],
+  "open_pull_requests": [
+    {
+      "number": 40,
+      "title": "Añadir glow multi-rama y máscaras geométricas por clip",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/40",
+      "branch": "feat/branching-effects-glow-masks",
+      "status": "open",
+      "draft": true,
+      "head_sha": "b82c6b91756abdfd8261d3400e668a121776769b"
+    }
+  ],
   "resume_rules": [
     "Leer AGENTS.md y WORK_CONTINUITY.md antes de editar.",
     "Comparar baseline.main_sha con main y reconciliar diferencias.",
