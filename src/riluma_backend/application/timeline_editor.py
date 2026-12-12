@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ..domain.timeline_visual_presets import get_clip_visual_preset
 from ..domain.timeline_models import (
-    TRACK_MEDIA_TYPES, AudioKeyframe, TimelineAsset, TimelineClip,
+    TRACK_MEDIA_TYPES, AudioKeyframe, EffectKeyframe, TimelineAsset, TimelineClip,
     TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack, TimelineTransition,
     TransformKeyframe,
 )
@@ -16,6 +16,131 @@ from ..domain.timeline_models import (
 
 class TimelineEditError(ValueError):
     """Operación de edición no válida para el estado actual de la línea de tiempo."""
+
+
+def _effect_interpolation_at(effect: TimelineEffect, time_seconds: float) -> str:
+    return next(
+        (
+            frame.interpolation for frame in reversed(effect.keyframes)
+            if frame.time_seconds <= time_seconds + 1e-6
+        ),
+        "linear",
+    )
+
+
+def _snapshot_effect_keyframe(
+    effect: TimelineEffect,
+    source_time: float,
+    target_time: float,
+) -> EffectKeyframe | None:
+    source_time = max(0.0, source_time)
+    active_parameters = {
+        name: effect.parameter_at(name, source_time)
+        for name in effect.parameter_values
+        if any(
+            name in frame.parameter_values
+            and frame.time_seconds <= source_time + 1e-6
+            for frame in effect.keyframes
+        )
+    }
+    if not active_parameters:
+        return None
+    return EffectKeyframe(
+        time_seconds=max(0.0, target_time),
+        parameters=active_parameters,
+        interpolation=_effect_interpolation_at(effect, source_time),
+    )
+
+
+def _split_effect_stack(
+    effects: tuple[TimelineEffect, ...],
+    split_time: float,
+) -> tuple[tuple[TimelineEffect, ...], tuple[TimelineEffect, ...]]:
+    """Divide la animación de efectos y crea un estado coincidente en ambos cortes."""
+    left_effects: list[TimelineEffect] = []
+    right_effects: list[TimelineEffect] = []
+    for effect in effects:
+        if not effect.keyframes:
+            left_effects.append(effect)
+            right_effects.append(effect)
+            continue
+        snapshot = _snapshot_effect_keyframe(effect, split_time, split_time)
+        left_frames = (
+            *(
+                frame for frame in effect.keyframes
+                if frame.time_seconds < split_time - 1e-6
+            ),
+            *((snapshot,) if snapshot is not None else ()),
+        )
+        right_frames = (
+            *((replace(snapshot, time_seconds=0.0),) if snapshot is not None else ()),
+            *(
+                replace(frame, time_seconds=frame.time_seconds - split_time)
+                for frame in effect.keyframes
+                if frame.time_seconds > split_time + 1e-6
+            ),
+        )
+        left_effects.append(replace(effect, keyframes=left_frames))
+        right_effects.append(replace(effect, keyframes=right_frames))
+    return tuple(left_effects), tuple(right_effects)
+
+
+def _trim_effect_stack(
+    effects: tuple[TimelineEffect, ...],
+    start_time: float,
+    end_time: float,
+) -> tuple[TimelineEffect, ...]:
+    """Ajusta los keyframes al nuevo intervalo de tiempo local del clip."""
+    updated: list[TimelineEffect] = []
+    for effect in effects:
+        if not effect.keyframes:
+            updated.append(effect)
+            continue
+        if start_time > 1e-6:
+            snapshot = _snapshot_effect_keyframe(effect, start_time, 0.0)
+            frames = (
+                *((snapshot,) if snapshot is not None else ()),
+                *(
+                    replace(frame, time_seconds=frame.time_seconds - start_time)
+                    for frame in effect.keyframes
+                    if (
+                        frame.time_seconds > start_time + 1e-6
+                        and frame.time_seconds <= end_time + 1e-6
+                    )
+                ),
+            )
+        elif start_time < -1e-6:
+            frames = tuple(
+                replace(frame, time_seconds=frame.time_seconds - start_time)
+                for frame in effect.keyframes
+                if (
+                    frame.time_seconds > start_time + 1e-6
+                    and frame.time_seconds <= end_time + 1e-6
+                )
+            )
+        else:
+            frames = tuple(
+                frame for frame in effect.keyframes
+                if frame.time_seconds <= end_time + 1e-6
+            )
+        updated.append(replace(effect, keyframes=frames))
+    return tuple(updated)
+
+
+def _shift_effect_stack(
+    effects: tuple[TimelineEffect, ...],
+    offset: float,
+) -> tuple[TimelineEffect, ...]:
+    return tuple(
+        replace(
+            effect,
+            keyframes=tuple(
+                replace(frame, time_seconds=frame.time_seconds + offset)
+                for frame in effect.keyframes
+            ),
+        ) if effect.keyframes else effect
+        for effect in effects
+    )
 
 
 class TimelineEditor:
@@ -231,6 +356,7 @@ class TimelineEditor:
                     if frame.time_seconds > split_offset + 1e-6
                 ),
             )
+        left_effects, right_effects = _split_effect_stack(clip.effects, split_offset)
         left_duration = split_offset
         right_duration = clip.duration - split_offset
         left_fade_in = min(clip.fade_in_seconds, left_duration)
@@ -243,6 +369,7 @@ class TimelineEditor:
             speed_keyframes=left_speed_keyframes,
             keyframes=left_keyframes,
             audio_keyframes=left_audio_keyframes,
+            effects=left_effects,
             fade_in_seconds=left_fade_in,
             fade_out_seconds=left_fade_out,
         )
@@ -262,6 +389,7 @@ class TimelineEditor:
             keyframes=right_keyframes,
             volume=split_audio_volume if clip.audio_keyframes else clip.volume,
             audio_keyframes=right_audio_keyframes,
+            effects=right_effects,
             fade_in_seconds=right_fade_in,
             fade_out_seconds=right_fade_out,
         )
@@ -335,9 +463,11 @@ class TimelineEditor:
             speed_keyframes=new_speed_keyframes,
             keyframes=(),
             audio_keyframes=(),
+            effects=(),
             fade_in_seconds=0.0,
             fade_out_seconds=0.0,
         ).duration
+        effects = _trim_effect_stack(clip.effects, trim_offset, trim_end_time)
         new_timeline_start = clip.timeline_start + trim_offset
         keyframes = clip.keyframes
         if keyframes:
@@ -380,6 +510,7 @@ class TimelineEditor:
                 keyframes=keyframes,
                 volume=audio_volume,
                 audio_keyframes=audio_keyframes,
+                effects=effects,
                 fade_in_seconds=fade_in,
                 fade_out_seconds=fade_out,
             )
@@ -502,11 +633,16 @@ class TimelineEditor:
                 speed_keyframes=left_speed_keys,
                 keyframes=(),
                 audio_keyframes=(),
+                effects=(),
                 fade_in_seconds=0.0,
                 fade_out_seconds=0.0,
             )
+            left_effects = _trim_effect_stack(
+                left.effects, 0.0, candidate_left.duration,
+            )
             updated_left = replace(
                 candidate_left,
+                effects=left_effects,
                 keyframes=tuple(
                     frame for frame in left.keyframes
                     if frame.time_seconds <= candidate_left.duration + 1e-6
@@ -578,6 +714,9 @@ class TimelineEditor:
                         )
                     )
                 ) if right.keyframes else ()
+                right_changes["effects"] = _trim_effect_stack(
+                    right.effects, removed_output_time, right.duration,
+                )
                 if right.audio_keyframes:
                     right_volume = right.audio_volume_at(removed_output_time)
                     right_changes["volume"] = right_volume
@@ -632,6 +771,7 @@ class TimelineEditor:
                     replace(frame, time_seconds=frame.time_seconds - delta)
                     for frame in right.audio_keyframes
                 )
+                right_changes["effects"] = _shift_effect_stack(right.effects, -delta)
                 right_changes["fade_in_seconds"] = 0.0
 
             updated_right = replace(right, **right_changes)
@@ -720,6 +860,7 @@ class TimelineEditor:
             speed_keyframes=speed_keyframes,
             keyframes=(),
             audio_keyframes=(),
+            effects=(),
             fade_in_seconds=0.0,
             fade_out_seconds=0.0,
         )
@@ -736,6 +877,16 @@ class TimelineEditor:
             replace(frame, time_seconds=map_local_time(frame.time_seconds))
             for frame in clip.audio_keyframes
         )
+        effects = tuple(
+            replace(
+                effect,
+                keyframes=tuple(
+                    replace(frame, time_seconds=map_local_time(frame.time_seconds))
+                    for frame in effect.keyframes
+                ),
+            ) if effect.keyframes else effect
+            for effect in clip.effects
+        )
         fade_in = map_local_time(clip.fade_in_seconds)
         fade_out_start = max(0.0, clip.duration - clip.fade_out_seconds)
         fade_out = candidate.duration - map_local_time(fade_out_start)
@@ -743,6 +894,7 @@ class TimelineEditor:
             candidate,
             keyframes=keyframes,
             audio_keyframes=audio_keyframes,
+            effects=effects,
             fade_in_seconds=min(candidate.duration, max(0.0, fade_in)),
             fade_out_seconds=min(candidate.duration, max(0.0, fade_out)),
         )
@@ -1142,6 +1294,8 @@ class TimelineEditor:
         *,
         effect_id: str | None = None,
         enabled: bool = True,
+        blend_mode: str = "screen",
+        keyframes: tuple[EffectKeyframe, ...] = (),
     ) -> TimelineEffect:
         """Añade un efecto visual al final de la pila de un clip."""
         track, clip = self._find_clip(clip_id)
@@ -1154,6 +1308,8 @@ class TimelineEditor:
                 kind=kind,
                 parameters=parameters or {},
                 enabled=enabled,
+                blend_mode=blend_mode,
+                keyframes=keyframes,
             )
             updated_clip = replace(clip, effects=(*clip.effects, effect))
         except (TypeError, ValueError) as exc:
@@ -1168,8 +1324,9 @@ class TimelineEditor:
         *,
         parameters: Mapping[str, float] | None = None,
         enabled: bool | None = None,
+        blend_mode: str | None = None,
     ) -> TimelineEffect:
-        """Actualiza parámetros o activación, conservando el orden de la pila."""
+        """Actualiza parámetros, mezcla o activación sin cambiar el orden."""
         track, clip = self._find_clip(clip_id)
         self._require_unlocked(track)
         effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
@@ -1184,6 +1341,8 @@ class TimelineEditor:
             changes["parameters"] = merged
         if enabled is not None:
             changes["enabled"] = enabled
+        if blend_mode is not None:
+            changes["blend_mode"] = blend_mode
         if not changes:
             return effect
         try:
@@ -1197,6 +1356,112 @@ class TimelineEditor:
             raise TimelineEditError(str(exc)) from exc
         self._replace_clip(track, updated_clip)
         return updated_effect
+
+    def set_clip_effect_keyframe(
+        self,
+        clip_id: str,
+        effect_id: str,
+        time_seconds: float,
+        parameters: Mapping[str, float],
+        interpolation: str = "linear",
+    ) -> TimelineEffect:
+        """Inserta o actualiza valores animados en tiempo local del clip."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
+        if effect is None:
+            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
+        if effect.kind not in {"ellipse_mask", "rectangle_mask"}:
+            raise TimelineEditError("Los fotogramas de efecto solo se admiten en máscaras geométricas.")
+        try:
+            key_time = float(time_seconds)
+            if not math.isfinite(key_time) or key_time < 0.0 or key_time > clip.duration + 1e-6:
+                raise ValueError("El tiempo del fotograma de máscara supera la duración del clip.")
+            if not isinstance(parameters, Mapping) or not parameters:
+                raise ValueError("Indica al menos un parámetro para animar la máscara.")
+            existing = next(
+                (
+                    frame for frame in effect.keyframes
+                    if abs(frame.time_seconds - key_time) <= 1e-6
+                ),
+                None,
+            )
+            merged = existing.parameter_values if existing is not None else {}
+            merged.update(parameters)
+            frame = EffectKeyframe(
+                time_seconds=key_time,
+                parameters=merged,
+                interpolation=interpolation if existing is None else interpolation,
+            )
+            remaining = tuple(
+                item for item in effect.keyframes
+                if abs(item.time_seconds - key_time) > 1e-6
+            )
+            updated_effect = replace(
+                effect,
+                keyframes=tuple(sorted(
+                    (*remaining, frame),
+                    key=lambda item: item.time_seconds,
+                )),
+            )
+            updated_clip = replace(
+                clip,
+                effects=tuple(
+                    updated_effect if item.effect_id == effect_id else item
+                    for item in clip.effects
+                ),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return updated_effect
+
+    def remove_clip_effect_keyframe(
+        self,
+        clip_id: str,
+        effect_id: str,
+        time_seconds: float,
+        *,
+        tolerance_seconds: float = 0.0,
+    ) -> TimelineEffect:
+        """Elimina el fotograma de máscara más próximo dentro de una tolerancia."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        effect = next((item for item in clip.effects if item.effect_id == effect_id), None)
+        if effect is None:
+            raise TimelineEditError(f"No existe el efecto '{effect_id}' en el clip.")
+        try:
+            target = float(time_seconds)
+            tolerance = float(tolerance_seconds)
+            if (
+                not math.isfinite(target) or not math.isfinite(tolerance)
+                or target < 0.0 or tolerance < 0.0
+            ):
+                raise ValueError("El tiempo o la tolerancia del fotograma de máscara no son válidos.")
+            if not effect.keyframes:
+                raise ValueError("La máscara no contiene fotogramas clave.")
+            nearest = min(
+                effect.keyframes,
+                key=lambda frame: abs(frame.time_seconds - target),
+            )
+            if abs(nearest.time_seconds - target) > tolerance + 1e-6:
+                raise ValueError("No hay un fotograma de máscara en la posición actual.")
+            updated_effect = replace(
+                effect,
+                keyframes=tuple(frame for frame in effect.keyframes if frame != nearest),
+            )
+            updated_clip = replace(
+                clip,
+                effects=tuple(
+                    updated_effect if item.effect_id == effect_id else item
+                    for item in clip.effects
+                ),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated_clip)
+        return updated_effect
+
 
     def move_clip_effect(self, clip_id: str, effect_id: str, new_index: int) -> TimelineEffect:
         """Reordena la pila; el índice cero se procesa primero."""

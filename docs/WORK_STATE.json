@@ -1,69 +1,86 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:35:30Z",
+  "updated_at_utc": "2026-12-12T04:52:41.612Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
-    "main_sha": "398fe0579e9ee18a545f763891b2696750363e0f",
-    "main_commit_message": "Merge pull request #39: Añadir presets visuales no destructivos por clip",
-    "main_updated_at_utc": "2026-12-12T04:28:06Z"
+    "main_sha": "6309e22f880a47b79f3767e19c8424ae3d1c54a3",
+    "main_commit_message": "Merge pull request #40: Añadir glow multi-rama y máscaras geométricas por clip",
+    "main_updated_at_utc": "2026-12-12T04:37:29Z"
   },
   "last_delivery": {
-    "id": "DELIVERY-0039",
-    "title": "Presets visuales no destructivos por clip",
+    "id": "DELIVERY-0040",
+    "title": "Glow multi-rama y máscaras geométricas por clip",
     "status": "merged",
-    "pull_request": 39,
-    "implementation_commit": "c6b7496872af1ad52cf78c7ef283dafb89293bc3",
-    "merge_commit": "398fe0579e9ee18a545f763891b2696750363e0f",
-    "merged_at_utc": "2026-12-12T04:28:06Z",
-    "summary": [
-      "Catálogo de cinco presets integrados: Natural, Cine cálido, Película suave, Monocromo e Intenso.",
-      "Cada preset valida parámetros de color y recetas de TimelineEffect.",
-      "Aplicación atómica: reemplaza color y pila de efectos y permite undo/redo.",
-      "Biblioteca de presets integrada en el panel Efectos."
-    ],
-    "validation": {
-      "workflow_run_id": 48930876100,
-      "ci_status": "queued",
-      "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:35:30Z",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48930876100"
-    }
-  },
-  "active_delivery": {
-    "title": "Compositor multi-rama por clip: glow y máscaras geométricas",
-    "branch": "feat/branching-effects-glow-masks",
-    "status": "review",
     "pull_request": 40,
-    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/40",
+    "implementation_commit": "b82c6b91756abdfd8261d3400e668a121776769b",
+    "merge_commit": "6309e22f880a47b79f3767e19c8424ae3d1c54a3",
+    "merged_at_utc": "2026-12-12T04:37:29Z",
+    "summary": [
+      "Glow real con rama independiente de altas luces, desenfoque gaussiano y composición screen.",
+      "Máscaras elíptica y rectangular con canal alfa, centro, tamaño, feather e inversión editables.",
+      "Pila serializable por clip y filtergraph compartido por previsualización y exportación."
+    ],
     "validation": {
       "workflow_run_id": 48931514226,
       "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T04:35:30Z",
-      "checked_head_sha": "b82c6b91756abdfd8261d3400e668a121776769b",
+      "checked_at_utc": "2026-12-12T04:46:52.067Z",
       "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48931514226",
+      "test_job_status": "in_progress: Run tests",
       "local_tests": "not_run: no source checkout available in this environment",
-      "filtergraph_smoke_test": "passed locally with FFmpeg 7.1.5 using a synthetic RGBA PNG source, glow split/screen branch and soft ellipse/rectangle alpha masks"
+      "filtergraph_smoke_test": "passed locally with FFmpeg 7.1.5 on a synthetic RGBA PNG"
+    }
+  },
+  "active_delivery": {
+    "id": "FX-006",
+    "title": "Keyframes de máscara y modos de mezcla para glow",
+    "branch": "feat/animated-mask-keyframes-blend-modes",
+    "status": "review",
+    "pull_request": 41,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/41",
+    "base_sha": "6309e22f880a47b79f3767e19c8424ae3d1c54a3",
+    "implementation_commit": "0e035a4c51604b7bf06e32328056b5bf06e76131",
+    "validation": {
+      "workflow_run_id": null,
+      "ci_status": "queued",
+      "ci_conclusion": null,
+      "checked_at_utc": "2026-12-12T04:46:52.067Z",
+      "checked_head_sha": "0e035a4c51604b7bf06e32328056b5bf06e76131",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48932559885",
+      "test_job_status": "in_progress: Install system multimedia tools",
+      "local_tests": "pending CI; local pytest no ejecutado en este entorno",
+      "ffmpeg_geq_smoke_test": "passed locally with FFmpeg 7.1.5; animated geq alpha filter accepted",
+      "ffmpeg_blend_modes_smoke_test": "passed locally with FFmpeg 7.1.5 for screen, lighten, addition, softlight, overlay and multiply",
+      "test_scope_added": [
+        "split_clip: divide y remapea keyframes de máscara",
+        "trim_clip: conserva snapshot inicial y limita fotogramas al nuevo rango",
+        "roll_edit: recorta o desplaza keyframes para ambos lados del corte",
+        "set_clip_speed / speed keyframes: remapea tiempos al nuevo perfil de velocidad"
+      ],
+      "previous_workflow_run_id": 48932971757,
+      "previous_run_note": "48932971757 falló únicamente en Validate work continuity state por current_focus.status=in_review; corregido a in_progress."
     }
   },
   "current_focus": {
-    "id": "FX-005",
-    "title": "Compositor multi-rama para glow y máscaras",
+    "id": "FX-006",
+    "title": "Keyframes animables para máscaras y modos de mezcla de glow",
     "priority": "P0",
     "status": "in_progress",
-    "rationale": "El modelo, renderer, inspector y pruebas de glow multi-rama y máscaras geométricas están publicados en PR #40; espera CI y revisión. La sintaxis y ruta alfa del filtergraph se probaron de forma aislada con FFmpeg 7.1.5.",
+    "rationale": "PR #41 implementa keyframes de máscara, interpolación, modos de mezcla de glow y preservación de la animación al dividir, recortar, hacer roll y retimar clips; CI pendiente.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
     {
-      "id": "FX-006",
-      "title": "Máscaras con curvas, keyframes y modos de mezcla",
-      "goal": "Extender las máscaras geométricas a formas animables y operaciones de composición avanzadas.",
+      "id": "FX-007",
+      "title": "Biblioteca de máscaras reutilizables como recursos del proyecto",
+      "goal": "Guardar definiciones de máscaras reutilizables en el documento del proyecto y aplicarlas a distintos clips sin duplicar manualmente los parámetros.",
       "acceptance_criteria": [
-        "Centro, tamaño, feather e inversión pueden variar con keyframes locales al clip.",
-        "Máscaras reutilizables pueden almacenarse como recursos del proyecto.",
-        "Los modos de mezcla adicionales se validan y producen el mismo resultado en preview y exportación."
+        "Recursos de máscara versionados con tipo, parámetros, keyframes e identificador estable.",
+        "Crear, renombrar, duplicar y eliminar recursos sin modificar clips que ya no los referencien.",
+        "Aplicar un recurso a un clip y permitir editar una instancia sin alterar el recurso original.",
+        "Inspector con biblioteca y acciones de aplicar/actualizar.",
+        "Compatibilidad con proyectos anteriores y pruebas de serialización, editor, UI y preview/export."
       ]
     },
     {
@@ -90,23 +107,23 @@
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "PR #39 está fusionada; CI del commit main 398fe0579e9ee18a545f763891b2696750363e0f sigue queued.",
-    "PR #40 añade glow por split, umbral de altas luces, desenfoque y mezcla screen; CI 48931514226 sigue queued.",
-    "Las máscaras disponibles en PR #40 son geométricas (elipse/rectángulo), con centro, tamaño, feather e inversión; aún no tienen keyframes.",
-    "El monitor multipista usa el renderer FFmpeg para efectos habilitados; la previsualización por clip en vivo no sustituye esta ruta.",
-    "Las pruebas pytest del repositorio no se ejecutaron localmente por falta de checkout; la CI es necesaria para validar compileall, unitarias e integración.",
-    "La sintaxis del filtergraph para glow y máscaras se ejecutó por separado con FFmpeg 7.1.5 sobre una fuente PNG RGBA sintética.",
+    "PR #40 está fusionada en main; su workflow 48931514226 seguía queued en la última consulta, con el job test en Run tests in_progress.",
+    "PR #41 FX-006 está abierta en borrador; su workflow 48932559885 está queued y el job test está instalando dependencias; no hay conclusión CI.",
+    "Las pruebas pytest del repositorio no se ejecutaron localmente por falta de checkout; la CI es necesaria para confirmarlas.",
+    "La expresión FFmpeg geq de máscara animada y los seis modos de mezcla de glow sí se probaron de forma aislada con FFmpeg 7.1.5.",
+    "Las máscaras disponibles son geométricas (elipse/rectángulo); FX-007 añadirá recursos reutilizables persistentes a nivel de proyecto.",
+    "Preview y exportación usan el mismo renderer FFmpeg para efectos habilitados.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
   "open_pull_requests": [
     {
-      "number": 40,
-      "title": "Añadir glow multi-rama y máscaras geométricas por clip",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/40",
-      "branch": "feat/branching-effects-glow-masks",
+      "number": 41,
+      "title": "Animar máscaras por clip y configurar la mezcla del glow",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/41",
+      "branch": "feat/animated-mask-keyframes-blend-modes",
       "status": "open",
       "draft": true,
-      "head_sha": "b82c6b91756abdfd8261d3400e668a121776769b"
+      "head_sha": "0e035a4c51604b7bf06e32328056b5bf06e76131"
     }
   ],
   "resume_rules": [

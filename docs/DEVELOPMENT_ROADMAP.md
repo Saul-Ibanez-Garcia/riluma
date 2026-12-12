@@ -50,7 +50,9 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - [x] Preview y exportación usan el mismo renderer y conservan el orden de la pila.
 - [x] Panel funcional en el inspector con biblioteca, pila editable, parámetros y operaciones de duplicación (PR #38 fusionada en main).
 - [x] Añadir presets visuales con reemplazo atómico de color y pila de efectos (PR #39 fusionada en main).
-- [ ] Compositor multi-rama por clip: glow con rama de altas luces desenfocada + mezcla screen; máscaras geométricas con alfa, feather e inversión (en desarrollo en PR #40).
+- [x] Compositor multi-rama por clip: glow con rama de altas luces desenfocada, mezcla screen y máscaras geométricas con alfa, feather e inversión (PR #40 fusionada).
+- [ ] FX-006: keyframes locales para centro, tamaño, feather e inversión de máscaras; curvas de interpolación y modos de mezcla configurables para glow.
+- [ ] FX-007: biblioteca de máscaras reutilizables persistidas como recursos del proyecto.
 
 **Aceptación:** clips tienen pilas independientes; orden y parámetros se serializan; undo/redo restaura; el monitor renderizado y la exportación ejecutan la misma pila; la UI impide editar pistas bloqueadas o clips no visuales; el original no cambia; pruebas de modelo, editor, UI y filtergraph.
 
@@ -149,8 +151,9 @@ Esta hoja se actualiza desde `main` en cada entrega. Las PR #35 y #36 están fus
 - Versiones beta con notas y limitaciones conocidas.
 
 ## Orden inmediato
-1. Integrar el compositor multi-rama de glow y máscaras de la PR #40.
-2. Ampliar máscaras con animación y modos de mezcla adicionales.
+1. [x] Integrar el compositor multi-rama de glow y máscaras de la PR #40.
+2. [ ] FX-006: animar parámetros de máscara con keyframes locales e interpolación; configurar modos de mezcla del glow.
+3. [ ] FX-007: persistir máscaras reutilizables como recursos del proyecto.
 3. Conectar subtítulos sincronizados por palabra a la timeline.
 4. Ampliar transiciones y perfiles de exportación.
 5. Mejorar proxies, caché y aceleración por hardware.

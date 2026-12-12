@@ -188,38 +188,83 @@ def _clip_effect_filter(effect: TimelineEffect) -> str | None:
     raise TimelineRenderError(f"El efecto '{kind}' no tiene un filtro FFmpeg disponible.")
 
 
-def _mask_alpha_filter(effect: TimelineEffect) -> str:
-    """Crea una máscara geométrica suave sobre el canal alfa de la capa."""
-    values = effect.parameter_values
-    center_x = _number(values["center_x"])
-    center_y = _number(values["center_y"])
-    width = _number(values["width"])
-    height = _number(values["height"])
-    feather = values["feather"]
+def _effect_parameter_expression(
+    effect: TimelineEffect,
+    parameter: str,
+    clip: TimelineClip,
+) -> str:
+    """Expresión FFmpeg para un parámetro animado en tiempo local del clip."""
+    base = effect.parameter_values[parameter]
+    frames = [
+        frame for frame in effect.keyframes
+        if parameter in frame.parameter_values
+    ]
+    if not frames:
+        return _number(base)
 
-    normalized_x = f"((X-W*{center_x})/(W*{width}/2))"
-    normalized_y = f"((Y-H*{center_y})/(H*{height}/2))"
+    local_time = f"(T-{_number(clip.timeline_start)})"
+    expression = _number(frames[-1].parameter_values[parameter])
+    for left, right in reversed(tuple(zip(frames, frames[1:]))):
+        start_value = left.parameter_values[parameter]
+        end_value = right.parameter_values[parameter]
+        span = right.time_seconds - left.time_seconds
+        progress = f"(({local_time}-{_number(left.time_seconds)})/{_number(span)})"
+        if left.interpolation == "ease_in":
+            progress = f"({progress})*({progress})"
+        elif left.interpolation == "ease_out":
+            progress = f"(1-(1-({progress}))*(1-({progress})))"
+        elif left.interpolation == "ease_in_out":
+            progress = (
+                f"if(lt(({progress}),0.5),"
+                f"2*({progress})*({progress}),"
+                f"1-2*(1-({progress}))*(1-({progress})))"
+            )
+        interpolated = (
+            f"({_number(start_value)}+"
+            f"({_number(end_value - start_value)})*({progress}))"
+        )
+        expression = (
+            f"if(lt({local_time},{_number(right.time_seconds)}),"
+            f"{interpolated},{expression})"
+        )
+    return (
+        f"if(lt({local_time},{_number(frames[0].time_seconds)}),"
+        f"{_number(base)},{expression})"
+    )
+
+
+def _mask_alpha_filter(effect: TimelineEffect, clip: TimelineClip) -> str:
+    """Crea una máscara geométrica suave y animable sobre el canal alfa."""
+    center_x = _effect_parameter_expression(effect, "center_x", clip)
+    center_y = _effect_parameter_expression(effect, "center_y", clip)
+    width = _effect_parameter_expression(effect, "width", clip)
+    height = _effect_parameter_expression(effect, "height", clip)
+    feather = _effect_parameter_expression(effect, "feather", clip)
+    invert = _effect_parameter_expression(effect, "invert", clip)
+
+    normalized_x = f"((X-W*({center_x}))/(W*({width})/2))"
+    normalized_y = f"((Y-H*({center_y}))/(H*({height})/2))"
     if effect.kind == "ellipse_mask":
         distance = f"sqrt(pow({normalized_x},2)+pow({normalized_y},2))"
     else:
         distance = f"max(abs({normalized_x}),abs({normalized_y}))"
 
-    if feather <= 1e-9:
-        coverage = f"if(lte({distance},1),1,0)"
-    else:
-        coverage = (
-            f"if(lte({distance},{_number(1.0 - feather)}),1,"
-            f"if(gte({distance},1),0,"
-            f"(1-({distance}))/{_number(feather)}))"
-        )
-    if values["invert"] >= 0.5:
-        coverage = f"(1-({coverage}))"
+    hard_coverage = f"if(lte({distance},1),1,0)"
+    soft_coverage = (
+        f"if(lte({distance},1-({feather})),1,"
+        f"if(gte({distance},1),0,"
+        f"(1-({distance}))/({feather})))"
+    )
+    coverage = (
+        f"if(lt({feather},0.000001),"
+        f"{hard_coverage},{soft_coverage})"
+    )
+    coverage = f"if(gte({invert},0.5),1-({coverage}),({coverage}))"
 
     return (
         "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
         f"a='alpha(X,Y)*({coverage})'"
     )
-
 
 def _append_clip_effect_graph(
     graph: list[str],
@@ -265,7 +310,7 @@ def _append_clip_effect_graph(
             )
             graph.append(
                 f"[{base_label}][{blurred_label}]"
-                "blend=all_mode=screen:"
+                f"blend=all_mode={effect.blend_mode}:"
                 f"all_opacity={_number(values['amount'])}"
                 f"[{output_label}]"
             )
@@ -273,7 +318,7 @@ def _append_clip_effect_graph(
             operation_index += 1
             continue
         if effect.kind in {"ellipse_mask", "rectangle_mask"}:
-            pending_filters.extend(["format=yuva420p", _mask_alpha_filter(effect)])
+            pending_filters.extend(["format=yuva420p", _mask_alpha_filter(effect, clip)])
             continue
         linear_filter = _clip_effect_filter(effect)
         if linear_filter:

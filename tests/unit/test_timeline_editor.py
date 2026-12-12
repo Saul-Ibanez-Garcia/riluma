@@ -7,7 +7,7 @@ import pytest
 
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.domain.timeline_models import (
-    AudioKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip,
+    AudioKeyframe, EffectKeyframe, SpeedKeyframe, TimelineAsset, TimelineClip,
     TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack, TransformKeyframe,
 )
 
@@ -1464,3 +1464,247 @@ def test_clip_visual_preset_rejects_unknown_ids_audio_and_locked_tracks():
     with pytest.raises(TimelineEditError, match="bloqueada"):
         locked.apply_clip_visual_preset(locked_clip.clip_id, "natural_detail")
     assert locked.document == before_locked
+
+
+def test_mask_effect_keyframes_and_glow_blend_mode_are_reversible():
+    editor = make_editor()
+    clip = add_clip(editor)
+    mask = editor.add_clip_effect(
+        clip.clip_id,
+        "ellipse_mask",
+        {"center_x": 0.5, "center_y": 0.5, "width": 0.8, "height": 0.8, "feather": 0.08, "invert": 0.0},
+        effect_id="animated-mask",
+    )
+    editor.set_clip_effect_keyframe(
+        clip.clip_id,
+        mask.effect_id,
+        1.0,
+        {"center_x": 0.2, "width": 0.4},
+        "ease_in",
+    )
+    editor.set_clip_effect_keyframe(
+        clip.clip_id,
+        mask.effect_id,
+        3.0,
+        {"center_x": 0.8, "width": 1.0},
+        "linear",
+    )
+    updated_mask = editor._find_clip(clip.clip_id)[1].effects[0]
+    assert updated_mask.parameter_at("center_x", 2.0) == pytest.approx(0.35)
+    assert len(updated_mask.keyframes) == 2
+
+    editor.update_clip_effect(clip.clip_id, mask.effect_id, blend_mode="screen")
+    with pytest.raises(TimelineEditError, match="solo se aplican"):
+        editor.update_clip_effect(clip.clip_id, mask.effect_id, blend_mode="multiply")
+
+    glow = editor.add_clip_effect(clip.clip_id, "glow", blend_mode="softlight")
+    assert glow.blend_mode == "softlight"
+    editor.update_clip_effect(clip.clip_id, glow.effect_id, blend_mode="overlay")
+    assert editor._find_clip(clip.clip_id)[1].effects[-1].blend_mode == "overlay"
+
+    editor.remove_clip_effect_keyframe(
+        clip.clip_id, mask.effect_id, 1.0, tolerance_seconds=0.01,
+    )
+    assert len(editor._find_clip(clip.clip_id)[1].effects[0].keyframes) == 1
+    assert editor.undo()
+    assert len(editor._find_clip(clip.clip_id)[1].effects[0].keyframes) == 2
+    assert editor.redo()
+    assert len(editor._find_clip(clip.clip_id)[1].effects[0].keyframes) == 1
+
+
+def test_mask_effect_keyframe_rejects_locked_tracks_and_invalid_times():
+    editor = make_editor()
+    clip = add_clip(editor)
+    mask = editor.add_clip_effect(clip.clip_id, "ellipse_mask")
+    with pytest.raises(TimelineEditError, match="duración"):
+        editor.set_clip_effect_keyframe(
+            clip.clip_id, mask.effect_id, clip.duration + 1.0, {"center_x": 0.25},
+        )
+    editor._replace_track(replace(editor._track("video-1"), locked=True))
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.set_clip_effect_keyframe(
+            clip.clip_id, mask.effect_id, 1.0, {"center_x": 0.25},
+        )
+
+
+def _animated_mask_effect(effect_id: str = "mask") -> TimelineEffect:
+    return TimelineEffect(
+        effect_id,
+        "ellipse_mask",
+        {
+            "center_x": 0.5, "center_y": 0.5, "width": 0.8,
+            "height": 0.8, "feather": 0.08, "invert": 0.0,
+        },
+        keyframes=(
+            EffectKeyframe(1.0, {"center_x": 0.2, "width": 0.4}, "ease_in"),
+            EffectKeyframe(3.0, {"center_x": 0.6, "width": 0.8}, "ease_out"),
+            EffectKeyframe(5.0, {"center_x": 0.9, "width": 1.0}),
+            EffectKeyframe(7.0, {"center_x": 0.7, "width": 0.6}),
+        ),
+    )
+
+
+def test_split_clip_splits_mask_effect_keyframes_and_preserves_boundary_values():
+    editor = make_editor()
+    clip = add_clip(editor)
+    original_effect = _animated_mask_effect()
+    # Install the animation as a single document edit so the split starts with a valid clip.
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(editor._find_clip(clip.clip_id)[1], effects=(original_effect,)),
+    )
+    right = editor.split_clip(clip.clip_id, 8.0, right_clip_id="clip-right")
+    left = editor._find_clip(clip.clip_id)[1]
+    left_effect = left.effects[0]
+    right_effect = right.effects[0]
+
+    assert max(frame.time_seconds for frame in left_effect.keyframes) <= left.duration + 1e-6
+    assert max(frame.time_seconds for frame in right_effect.keyframes) <= right.duration + 1e-6
+    assert left_effect.parameter_at("center_x", left.duration) == pytest.approx(
+        original_effect.parameter_at(3.0),
+    )
+    assert right_effect.parameter_at("center_x", 0.0) == pytest.approx(
+        original_effect.parameter_at(3.0),
+    )
+    assert right_effect.parameter_at("center_x", 1.0) == pytest.approx(
+        original_effect.parameter_at(4.0),
+    )
+
+
+def test_trim_clip_shifts_mask_keyframes_and_keeps_trim_start_snapshot():
+    editor = make_editor()
+    clip = add_clip(editor)
+    original_effect = _animated_mask_effect()
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(clip, effects=(original_effect,)),
+    )
+
+    trimmed = editor.trim_clip(clip.clip_id, 4.0, 8.0)
+    effect = trimmed.effects[0]
+
+    assert trimmed.duration == pytest.approx(4.0)
+    assert effect.keyframes[0].time_seconds == pytest.approx(0.0)
+    assert effect.parameter_at("center_x", 0.0) == pytest.approx(
+        original_effect.parameter_at(2.0),
+    )
+    assert effect.parameter_at("center_x", 1.0) == pytest.approx(
+        original_effect.parameter_at(3.0),
+    )
+    assert max(frame.time_seconds for frame in effect.keyframes) <= trimmed.duration + 1e-6
+
+
+def test_speed_retime_remaps_mask_effect_keyframes_to_new_clip_time():
+    editor = make_editor()
+    clip = add_clip(editor)
+    effect = _animated_mask_effect()
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(clip, effects=(effect,)),
+    )
+
+    changed = editor.set_clip_speed(clip.clip_id, 2.0)
+    remapped = changed.effects[0]
+
+    assert changed.duration == pytest.approx(4.0)
+    assert [frame.time_seconds for frame in remapped.keyframes] == pytest.approx(
+        [0.5, 1.5, 2.5, 3.5],
+    )
+    assert remapped.parameter_at("center_x", 1.5) == pytest.approx(
+        effect.parameter_at(3.0),
+    )
+
+
+@pytest.mark.parametrize("delta", [1.0, -1.0])
+def test_roll_edit_keeps_mask_effect_keyframes_inside_both_clips(delta):
+    editor = make_editor()
+    left = add_clip(editor)
+    right = editor.insert_clip(
+        "video-1", "asset-1", 13.0, 10.0, 18.0, clip_id="clip-right",
+    )
+    left_effect = _animated_mask_effect("left-mask")
+    right_effect = _animated_mask_effect("right-mask")
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(left, effects=(left_effect,)),
+    )
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(right, effects=(right_effect,)),
+    )
+
+    updated_left, updated_right = editor.roll_edit(
+        left.clip_id, right.clip_id, delta,
+    )
+
+    for updated in (updated_left, updated_right):
+        effect = updated.effects[0]
+        assert max(frame.time_seconds for frame in effect.keyframes) <= updated.duration + 1e-6
+    if delta > 0:
+        assert updated_right.effects[0].parameter_at("center_x", 0.0) == pytest.approx(
+            right_effect.parameter_at(1.0),
+        )
+    else:
+        assert [frame.time_seconds for frame in updated_right.effects[0].keyframes] == pytest.approx(
+            [2.0, 4.0, 6.0, 8.0],
+        )
+
+
+def test_slip_clip_keeps_mask_keyframes_in_local_timeline_time():
+    editor = make_editor()
+    clip = add_clip(editor)
+    effect = _animated_mask_effect()
+    editor._replace_clip(
+        editor._track("video-1"),
+        replace(clip, effects=(effect,)),
+    )
+
+    slipped = editor.slip_clip(clip.clip_id, 1.0)
+
+    assert slipped.source_start == pytest.approx(3.0)
+    assert slipped.source_end == pytest.approx(11.0)
+    assert slipped.effects[0].keyframes == effect.keyframes
+    assert slipped.effects[0].parameter_at("center_x", 2.0) == pytest.approx(
+        effect.parameter_at("center_x", 2.0),
+    )
+
+
+def test_split_and_trim_keep_future_only_mask_parameters_constant_until_first_keyframe():
+    params = {
+        "center_x": 0.5, "center_y": 0.5, "width": 0.8,
+        "height": 0.8, "feather": 0.08, "invert": 0.0,
+    }
+    effect = TimelineEffect(
+        "future-only-mask",
+        "ellipse_mask",
+        params,
+        keyframes=(EffectKeyframe(5.0, {"center_x": 0.9}),),
+    )
+
+    split_editor = make_editor()
+    split_clip = add_clip(split_editor)
+    split_editor._replace_clip(
+        split_editor._track("video-1"),
+        replace(split_clip, effects=(effect,)),
+    )
+    right = split_editor.split_clip(split_clip.clip_id, 8.0, right_clip_id="split-right")
+    left_effect = split_editor._find_clip(split_clip.clip_id)[1].effects[0]
+    right_effect = right.effects[0]
+
+    assert left_effect.keyframes == ()
+    assert [frame.time_seconds for frame in right_effect.keyframes] == pytest.approx([2.0])
+    assert right_effect.parameter_at("center_x", 1.0) == pytest.approx(0.5)
+    assert right_effect.parameter_at("center_x", 2.0) == pytest.approx(0.9)
+
+    trim_editor = make_editor()
+    trim_clip = add_clip(trim_editor)
+    trim_editor._replace_clip(
+        trim_editor._track("video-1"),
+        replace(trim_clip, effects=(effect,)),
+    )
+    trimmed = trim_editor.trim_clip(trim_clip.clip_id, 4.0, 8.0)
+    trimmed_effect = trimmed.effects[0]
+
+    assert [frame.time_seconds for frame in trimmed_effect.keyframes] == pytest.approx([3.0])
+    assert trimmed_effect.parameter_at("center_x", 1.0) == pytest.approx(0.5)
+    assert trimmed_effect.parameter_at("center_x", 3.0) == pytest.approx(0.9)

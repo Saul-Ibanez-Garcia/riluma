@@ -1086,3 +1086,59 @@ def test_effects_panel_exposes_glow_and_masks_with_editable_parameters(
     assert preview_requests == [True, True, True]
     assert editor_window._document_requires_rendered_preview(window.timeline_document)
     window.close()
+
+
+def test_effect_inspector_supports_glow_blend_and_animated_mask_keyframes(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "animated-mask-shot.mp4"
+    source.write_bytes(b"fake video")
+    monkeypatch.setattr(editor_window, "probe_media", lambda _path, _stream: (8.0, {"video"}))
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+    monkeypatch.setattr(window, "_prepare_timeline_preview", lambda: None)
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    clip = window._editor.insert_clip("video-1", asset.asset_id, 0.0, 0.0, 8.0)
+    window._select_clip(clip.clip_id)
+    window._select_tool("Efectos")
+
+    glow_row = next(
+        index for index in range(window.effect_library_list.count())
+        if window.effect_library_list.item(index).data(Qt.ItemDataRole.UserRole) == "glow"
+    )
+    window.effect_library_list.setCurrentRow(glow_row)
+    window._add_selected_clip_effect()
+    assert window.effect_blend_mode_combo is not None
+    window.effect_blend_mode_combo.setCurrentIndex(
+        window.effect_blend_mode_combo.findData("softlight")
+    )
+    glow = window._selected_clip().effects[0]
+    assert glow.blend_mode == "softlight"
+
+    mask_row = next(
+        index for index in range(window.effect_library_list.count())
+        if window.effect_library_list.item(index).data(Qt.ItemDataRole.UserRole) == "ellipse_mask"
+    )
+    window.effect_library_list.setCurrentRow(mask_row)
+    window._add_selected_clip_effect()
+    assert window.effect_keyframe_add_button is not None
+    window._playhead_seconds = 2.0
+    window._refresh_transform_inspector()
+    window.effect_parameter_spins["center_x"].setValue(0.25)
+    window.effect_keyframe_add_button.click()
+    mask = next(effect for effect in window._selected_clip().effects if effect.kind == "ellipse_mask")
+    assert len(mask.keyframes) == 1
+    assert mask.keyframes[0].time_seconds == pytest.approx(2.0)
+    assert mask.keyframes[0].parameter_values["center_x"] == pytest.approx(0.25)
+
+    window._playhead_seconds = 4.0
+    window._refresh_transform_inspector()
+    window.effect_parameter_spins["center_x"].setValue(0.75)
+    window.effect_keyframe_add_button.click()
+    mask = next(effect for effect in window._selected_clip().effects if effect.kind == "ellipse_mask")
+    assert len(mask.keyframes) == 2
+    assert mask.parameter_at("center_x", 3.0) == pytest.approx(0.5)
+
+    window.close()
