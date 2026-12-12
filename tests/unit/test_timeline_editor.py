@@ -400,3 +400,14 @@ def test_text_update_rejects_non_text_asset():
     editor = make_editor()
     with pytest.raises(TimelineEditError, match="no es un clip de texto"):
         editor.update_text_asset("asset-1", text_content="No")
+
+
+
+def test_add_track_accepts_an_explicit_composition_order():
+    editor = make_editor()
+
+    overlay = editor.add_track("Títulos", "overlay", order=-1)
+
+    assert overlay.order == -1
+    assert editor.document.tracks[0].track_id == "video-1"
+    assert next(track for track in editor.document.tracks if track.track_id == overlay.track_id).order < 0
