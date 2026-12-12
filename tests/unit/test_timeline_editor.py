@@ -1283,9 +1283,22 @@ def test_clip_color_grading_is_non_destructive_and_reversible():
 def test_clip_color_grading_rejects_audio_assets_and_locked_tracks():
     editor = make_editor()
     clip = add_clip(editor)
+    locked_editor = make_editor(locked=True)
+    locked_clip = TimelineClip(
+        "locked-clip", "asset-1", "video-1", 5.0, 2.0, 10.0,
+    )
+    locked_track = locked_editor.document.tracks[0]
+    locked_editor._commit(replace(
+        locked_editor.document,
+        tracks=(
+            replace(locked_track, clips=(locked_clip,)),
+            locked_editor.document.tracks[1],
+        ),
+    ))
     with pytest.raises(TimelineEditError, match="bloqueada"):
-        locked_editor = make_editor(locked=True)
-        locked_editor.set_clip_color_grading(clip.clip_id, exposure_ev=1.0)
+        locked_editor.set_clip_color_grading(
+            "locked-clip", exposure_ev=1.0,
+        )
 
     audio_asset = TimelineAsset("audio", "/media/sound.wav", "audio", 12.0)
     audio_track = TimelineTrack("audio-track", "Audio", "audio", 2)

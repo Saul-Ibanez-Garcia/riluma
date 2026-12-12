@@ -5602,12 +5602,6 @@ class RilumaEditorWindow(QMainWindow):
         self._generator_window.activateWindow()
 
     def _start_live_timeline_monitor(self) -> None:
-        if self._live_compositor is None or self.video_widget is None:
-            self.statusBar().showMessage(
-                "El monitor multipista requiere Qt Multimedia (PySide6-Addons).",
-                6000,
-            )
-            return
         if self._render_worker is not None and self._render_worker.isRunning():
             self.statusBar().showMessage("Espera a que termine la exportación.", 4000)
             return
@@ -5615,16 +5609,6 @@ class RilumaEditorWindow(QMainWindow):
         if document.duration <= 0:
             self.statusBar().showMessage("La línea de tiempo está vacía.", 3500)
             return
-        if self._preview_worker is not None and self._preview_worker.isRunning():
-            self._cancel_timeline_preview()
-            self.statusBar().showMessage(
-                "Se está cancelando la previsualización anterior. Vuelve a activar el monitor cuando termine.",
-                5000,
-            )
-            return
-        if self.player is not None:
-            self.player.pause()
-            self.player.setSource(QUrl())
         if any(
             clip.has_color_grading
             for track in document.tracks
@@ -5637,6 +5621,22 @@ class RilumaEditorWindow(QMainWindow):
             )
             self._prepare_timeline_preview()
             return
+        if self._live_compositor is None or self.video_widget is None:
+            self.statusBar().showMessage(
+                "El monitor multipista requiere Qt Multimedia (PySide6-Addons).",
+                6000,
+            )
+            return
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._cancel_timeline_preview()
+            self.statusBar().showMessage(
+                "Se está cancelando la previsualización anterior. Vuelve a activar el monitor cuando termine.",
+                5000,
+            )
+            return
+        if self.player is not None:
+            self.player.pause()
+            self.player.setSource(QUrl())
         self._active_media_path = ""
         self._image_playback_timer.stop()
         self._playing_clip_id = ""
