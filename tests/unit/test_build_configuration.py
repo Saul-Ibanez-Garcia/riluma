@@ -66,6 +66,12 @@ def test_desktop_extra_includes_qt_multimedia_addons():
     assert 'PySide6-Addons>=6.7,<7' in pyproject
 
 
+def test_vocal_separation_is_an_optional_dependency():
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'audio-separation = ["demucs>=4.0.1,<5"]' in pyproject
+
+
 def test_pyinstaller_collects_the_editor_and_multimedia_modules():
     root = Path(__file__).resolve().parents[2]
     build_script = (root / "build.py").read_text(encoding="utf-8")
