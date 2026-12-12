@@ -43,8 +43,9 @@ from reel_constants import APP_NAME, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from riluma_backend.application.timeline_editor import TimelineEditError, TimelineEditor
 from riluma_backend.application.timeline_preview import build_ungraded_document
 from riluma_backend.domain.timeline_models import (
-    SpeedKeyframe, TimelineAsset, TimelineClip, TimelineDocument,
-    TimelineMarker, TimelineTrack, TransformKeyframe,
+    EFFECT_PARAMETER_SPECS, SpeedKeyframe, TimelineAsset, TimelineClip,
+    TimelineDocument, TimelineEffect, TimelineMarker, TimelineTrack,
+    TransformKeyframe,
 )
 from .preview_worker import TimelinePreviewWorker
 from .audio_separation_worker import AudioSeparationWorker
@@ -59,6 +60,36 @@ try:
 except ImportError:  # Qt Multimedia puede no estar disponible en instalaciones mínimas.
     LiveTimelineCompositor = None
 from .render_worker import TimelineRenderWorker
+
+
+EFFECT_DISPLAY_NAMES = {
+    "gaussian_blur": "Desenfoque gaussiano",
+    "sharpen": "Nitidez",
+    "vignette": "Viñeta",
+    "grayscale": "Blanco y negro",
+    "sepia": "Sepia",
+    "film_grain": "Grano cinematográfico",
+    "hue": "Cambio de tono",
+    "invert": "Invertir colores",
+    "horizontal_flip": "Volteo horizontal",
+    "vertical_flip": "Volteo vertical",
+}
+EFFECT_PARAMETER_LABELS = {
+    "sigma": "Intensidad del desenfoque",
+    "amount": "Intensidad",
+    "degrees": "Ángulo del tono",
+}
+
+
+def _document_requires_rendered_preview(document: TimelineDocument) -> bool:
+    """Los ajustes FFmpeg necesitan el mismo compositor en monitor y exportación."""
+    return any(
+        clip.has_color_grading or any(effect.enabled for effect in clip.effects)
+        for track in document.tracks
+        if not track.hidden
+        for clip in track.clips
+        if clip.enabled
+    )
 
 
 EDITOR_STYLESHEET = """
@@ -1792,6 +1823,7 @@ class RilumaEditorWindow(QMainWindow):
         self._selected_asset_id = ""
         self._selected_clip_id = ""
         self._selected_clip_ids: set[str] = set()
+        self._effect_selected_id = ""
         self._clipboard_clips: tuple[TimelineClip, ...] = ()
         self._playing_clip_id = ""
         self._active_media_path = ""
@@ -2194,15 +2226,18 @@ class RilumaEditorWindow(QMainWindow):
         video_page = QWidget()
         audio_page = QWidget()
         text_page = QWidget()
+        effects_page = QWidget()
         video_layout = QVBoxLayout(video_page)
         audio_layout = QVBoxLayout(audio_page)
         text_layout = QVBoxLayout(text_page)
-        for page_layout in (video_layout, audio_layout, text_layout):
+        effects_layout = QVBoxLayout(effects_page)
+        for page_layout in (video_layout, audio_layout, text_layout, effects_layout):
             page_layout.setContentsMargins(10, 12, 10, 10)
             page_layout.setSpacing(10)
         self.inspector_tabs.addTab(video_page, "Vídeo")
         self.inspector_tabs.addTab(audio_page, "Audio")
         self.inspector_tabs.addTab(text_page, "Texto")
+        self.inspector_tabs.addTab(effects_page, "Efectos")
         layout.addWidget(self.inspector_tabs, 1)
 
         transform_heading = QLabel("Transformar")
@@ -2330,6 +2365,74 @@ class RilumaEditorWindow(QMainWindow):
         self.reset_color_button.clicked.connect(self._reset_clip_color_grading)
         self.reset_color_button.setEnabled(False)
         video_layout.addWidget(self.reset_color_button)
+
+        effects_heading = QLabel("Pila del clip")
+        effects_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
+        effects_layout.addWidget(effects_heading)
+        self.effects_clip_label = QLabel(
+            "Selecciona un clip de vídeo o imagen"
+        )
+        self.effects_clip_label.setObjectName("muted")
+        self.effects_clip_label.setWordWrap(True)
+        effects_layout.addWidget(self.effects_clip_label)
+
+        self.effect_stack_list = QListWidget()
+        self.effect_stack_list.setObjectName("effectStackList")
+        self.effect_stack_list.setMaximumHeight(145)
+        self.effect_stack_list.currentRowChanged.connect(
+            self._refresh_selected_effect_controls
+        )
+        effects_layout.addWidget(self.effect_stack_list)
+
+        effect_enable_row = QHBoxLayout()
+        self.effect_enabled_check = QCheckBox("Efecto activado")
+        self.effect_enabled_check.toggled.connect(
+            self._set_selected_clip_effect_enabled
+        )
+        effect_enable_row.addWidget(self.effect_enabled_check)
+        effect_enable_row.addStretch(1)
+        effects_layout.addLayout(effect_enable_row)
+
+        self.effect_parameter_widget = QWidget()
+        self.effect_parameter_form = QFormLayout(self.effect_parameter_widget)
+        self.effect_parameter_form.setContentsMargins(0, 0, 0, 0)
+        self.effect_parameter_form.setHorizontalSpacing(8)
+        self.effect_parameter_form.setVerticalSpacing(8)
+        effects_layout.addWidget(self.effect_parameter_widget)
+        self.effect_parameter_spins: dict[str, QDoubleSpinBox] = {}
+
+        effect_order_row = QHBoxLayout()
+        self.effect_move_up_button = QPushButton("↑")
+        self.effect_move_up_button.setToolTip("Mover efecto hacia arriba")
+        self.effect_move_up_button.clicked.connect(
+            lambda: self._move_selected_clip_effect(-1)
+        )
+        self.effect_move_down_button = QPushButton("↓")
+        self.effect_move_down_button.setToolTip("Mover efecto hacia abajo")
+        self.effect_move_down_button.clicked.connect(
+            lambda: self._move_selected_clip_effect(1)
+        )
+        self.effect_duplicate_button = QPushButton("Duplicar")
+        self.effect_duplicate_button.clicked.connect(
+            self._duplicate_selected_clip_effect
+        )
+        self.effect_remove_button = QPushButton("Eliminar")
+        self.effect_remove_button.clicked.connect(
+            self._remove_selected_clip_effect
+        )
+        effect_order_row.addWidget(self.effect_move_up_button)
+        effect_order_row.addWidget(self.effect_move_down_button)
+        effect_order_row.addWidget(self.effect_duplicate_button)
+        effect_order_row.addWidget(self.effect_remove_button)
+        effects_layout.addLayout(effect_order_row)
+
+        self.effect_stack_status = QLabel(
+            "Los efectos se aplican en el orden de la pila."
+        )
+        self.effect_stack_status.setObjectName("muted")
+        self.effect_stack_status.setWordWrap(True)
+        effects_layout.addWidget(self.effect_stack_status)
+        effects_layout.addStretch(1)
 
         audio_heading = QLabel("Audio")
         audio_heading.setStyleSheet("font-weight:700; color:#f1f2f4;")
@@ -2600,7 +2703,7 @@ class RilumaEditorWindow(QMainWindow):
             ("♫", "Audio", True),
             ("T", "Texto", True),
             ("CC", "Subtítulos", True),
-            ("✧", "Efectos", False),
+            ("✧", "Efectos", True),
             ("⋈", "Transiciones", True),
             ("◈", "Filtros", False),
         ]
@@ -2676,6 +2779,7 @@ class RilumaEditorWindow(QMainWindow):
         self._tool_pages["Texto"] = stack.addWidget(self._build_text_tool_panel())
         self._tool_pages["Subtítulos"] = stack.addWidget(self._build_subtitle_tool_panel())
         self._tool_pages["Transiciones"] = stack.addWidget(self._build_transition_tool_panel())
+        self._tool_pages["Efectos"] = stack.addWidget(self._build_effects_tool_panel())
         stack.setCurrentIndex(self._tool_pages["Multimedia"])
         return stack
 
@@ -2751,6 +2855,49 @@ class RilumaEditorWindow(QMainWindow):
         info.setWordWrap(True)
         layout.addWidget(info)
         layout.addStretch(1)
+        return panel
+
+    def _build_effects_tool_panel(self) -> QWidget:
+        panel, layout = self._new_tool_panel(
+            "Efectos",
+            "Añade efectos visuales al clip seleccionado. Cada efecto se guarda en el "
+            "proyecto y se puede modificar o deshacer desde el inspector.",
+        )
+        self.effect_library_list = QListWidget()
+        self.effect_library_list.setObjectName("effectLibraryList")
+        for kind, label in EFFECT_DISPLAY_NAMES.items():
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, kind)
+            self.effect_library_list.addItem(item)
+        self.effect_library_list.setCurrentRow(0)
+        self.effect_library_list.itemDoubleClicked.connect(
+            lambda _item: self._add_selected_clip_effect()
+        )
+        layout.addWidget(self.effect_library_list, 1)
+
+        self.effect_library_add_button = QPushButton("＋  Añadir al clip")
+        self.effect_library_add_button.setObjectName("accentButton")
+        self.effect_library_add_button.clicked.connect(
+            self._add_selected_clip_effect
+        )
+        self.effect_library_add_button.setEnabled(False)
+        layout.addWidget(self.effect_library_add_button)
+
+        self.effect_library_status = QLabel(
+            "Selecciona un clip de vídeo o imagen en la línea de tiempo."
+        )
+        self.effect_library_status.setObjectName("muted")
+        self.effect_library_status.setWordWrap(True)
+        layout.addWidget(self.effect_library_status)
+
+        note = QLabel(
+            "La pila y sus parámetros se administran en la pestaña Efectos "
+            "del inspector. Los cambios se procesan en la previsualización "
+            "para conservar la coincidencia con la exportación."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
         return panel
 
     def _build_transition_tool_panel(self) -> QWidget:
@@ -3067,6 +3214,8 @@ class RilumaEditorWindow(QMainWindow):
             self._set_media_filter("audio" if name == "Audio" else "all")
         elif name in self._tool_pages:
             self.tool_workspace.setCurrentIndex(self._tool_pages[name])
+        if name == "Efectos" and hasattr(self, "inspector_tabs"):
+            self.inspector_tabs.setCurrentIndex(3)
 
     def _set_media_filter(self, selected_filter: str) -> None:
         self._active_filter = selected_filter
@@ -3689,6 +3838,10 @@ class RilumaEditorWindow(QMainWindow):
                     else 1 if track is not None and (
                         track.kind == "audio" or asset.media_type == "audio"
                     )
+                    else 3 if (
+                        self.inspector_tabs.currentIndex() == 3
+                        and asset.media_type in ("video", "image")
+                    )
                     else 0
                 )
                 self.inspector_tabs.setCurrentIndex(inspector_index)
@@ -3758,6 +3911,7 @@ class RilumaEditorWindow(QMainWindow):
             else "Selecciona un clip visual o de texto"
         )
         self._refresh_audio_inspector(track, clip, asset)
+        self._refresh_effects_inspector(track, clip, asset)
         transition_clip_ids = {
             clip_id
             for transition in self._editor.document.transitions
@@ -3957,6 +4111,256 @@ class RilumaEditorWindow(QMainWindow):
             can_transform and keyframe_exists
         )
         self.keyframe_interpolation_combo.blockSignals(False)
+
+    def _refresh_effects_inspector(
+        self,
+        track: TimelineTrack | None,
+        clip: TimelineClip | None,
+        asset: TimelineAsset | None,
+    ) -> None:
+        if not hasattr(self, "effect_stack_list"):
+            return
+        selected_clip = self._selected_clip()
+        if selected_clip is None:
+            track, clip, asset = None, None, None
+        else:
+            track, clip = self._find_clip(selected_clip.clip_id)
+            asset = next(
+                (item for item in self._editor.document.assets if item.asset_id == selected_clip.asset_id),
+                None,
+            )
+        can_view = bool(
+            clip is not None
+            and track is not None
+            and asset is not None
+            and track.kind in ("video", "overlay")
+            and asset.media_type in ("video", "image")
+        )
+        can_edit = bool(can_view and not track.locked)
+        self.effects_clip_label.setText(
+            Path(asset.path).name if can_view else
+            "Selecciona un clip de vídeo o imagen"
+        )
+        if hasattr(self, "effect_library_add_button"):
+            self.effect_library_add_button.setEnabled(can_edit)
+            self.effect_library_status.setText(
+                f"{len(clip.effects)} efecto(s) en el clip seleccionado."
+                if can_view else
+                "Selecciona un clip compatible para añadir efectos."
+            )
+        self.effect_stack_list.blockSignals(True)
+        self.effect_stack_list.clear()
+        selected_row = -1
+        if can_view:
+            for index, effect in enumerate(clip.effects):
+                label = EFFECT_DISPLAY_NAMES.get(effect.kind, effect.kind)
+                if not effect.enabled:
+                    label += " · Desactivado"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, effect.effect_id)
+                self.effect_stack_list.addItem(item)
+                if effect.effect_id == self._effect_selected_id:
+                    selected_row = index
+        if selected_row < 0 and self.effect_stack_list.count():
+            selected_row = 0
+        if selected_row >= 0:
+            self.effect_stack_list.setCurrentRow(selected_row)
+            item = self.effect_stack_list.item(selected_row)
+            self._effect_selected_id = str(item.data(Qt.ItemDataRole.UserRole))
+        else:
+            self._effect_selected_id = ""
+        self.effect_stack_list.setEnabled(can_view)
+        self.effect_stack_list.blockSignals(False)
+        self._refresh_selected_effect_controls()
+
+    def _refresh_selected_effect_controls(self, _row: int = -1) -> None:
+        if not hasattr(self, "effect_stack_list"):
+            return
+        item = self.effect_stack_list.currentItem()
+        effect_id = str(item.data(Qt.ItemDataRole.UserRole)) if item else ""
+        self._effect_selected_id = effect_id
+        clip = self._selected_clip()
+        track, found_clip = self._find_clip(clip.clip_id) if clip else (None, None)
+        effect = next(
+            (value for value in found_clip.effects if value.effect_id == effect_id),
+            None,
+        ) if found_clip is not None and effect_id else None
+        can_edit = bool(effect is not None and track is not None and not track.locked)
+        self.effect_enabled_check.blockSignals(True)
+        self.effect_enabled_check.setChecked(bool(effect and effect.enabled))
+        self.effect_enabled_check.setEnabled(can_edit)
+        self.effect_enabled_check.blockSignals(False)
+
+        while self.effect_parameter_form.rowCount():
+            self.effect_parameter_form.removeRow(0)
+        self.effect_parameter_spins = {}
+        if effect is None:
+            self.effect_parameter_form.addRow(
+                QLabel("Añade o selecciona un efecto para editar sus parámetros.")
+            )
+        else:
+            specifications = EFFECT_PARAMETER_SPECS[effect.kind]
+            if not specifications:
+                self.effect_parameter_form.addRow(
+                    QLabel("Este efecto no tiene parámetros ajustables.")
+                )
+            for name, (minimum, maximum, default) in specifications.items():
+                value = effect.parameter_values.get(name, default)
+                step = max((maximum - minimum) / 100.0, 0.01)
+                spin = self._make_transform_spin(minimum, maximum, value, step, "")
+                spin.setDecimals(2)
+                spin.setEnabled(can_edit)
+                spin.editingFinished.connect(
+                    lambda parameter=name: self._apply_selected_effect_parameter(parameter)
+                )
+                self.effect_parameter_form.addRow(
+                    EFFECT_PARAMETER_LABELS.get(name, name.replace("_", " ").title()),
+                    spin,
+                )
+                self.effect_parameter_spins[name] = spin
+
+        row = self.effect_stack_list.currentRow()
+        count = self.effect_stack_list.count()
+        self.effect_move_up_button.setEnabled(can_edit and row > 0)
+        self.effect_move_down_button.setEnabled(can_edit and 0 <= row < count - 1)
+        self.effect_duplicate_button.setEnabled(can_edit)
+        self.effect_remove_button.setEnabled(can_edit)
+        self.effect_stack_status.setText(
+            f"{count} efecto(s) · orden de arriba hacia abajo"
+            if count else
+            "La pila está vacía. Añade efectos desde la biblioteca de la izquierda."
+        )
+
+    def _selected_effect_for_edit(self) -> tuple[TimelineTrack, TimelineClip, TimelineEffect] | None:
+        clip = self._selected_clip()
+        if clip is None:
+            return None
+        track, found_clip = self._find_clip(clip.clip_id)
+        if track is None or found_clip is None:
+            return None
+        effect = next(
+            (item for item in found_clip.effects if item.effect_id == self._effect_selected_id),
+            None,
+        )
+        if effect is None:
+            return None
+        return track, found_clip, effect
+
+    def _add_selected_clip_effect(self) -> None:
+        clip = self._selected_clip()
+        item = self.effect_library_list.currentItem()
+        if clip is None or item is None:
+            return
+        kind = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        try:
+            effect = self._editor.add_clip_effect(clip.clip_id, kind)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo añadir el efecto: {exc}", 5000)
+            return
+        self._effect_selected_id = effect.effect_id
+        self._after_clip_effect_edit()
+        self.statusBar().showMessage(
+            f"Efecto añadido: {EFFECT_DISPLAY_NAMES.get(kind, kind)}.", 3500,
+        )
+
+    def _apply_selected_effect_parameter(self, parameter: str) -> None:
+        selected = self._selected_effect_for_edit()
+        spin = self.effect_parameter_spins.get(parameter)
+        if selected is None or spin is None:
+            return
+        _track, clip, effect = selected
+        try:
+            self._editor.update_clip_effect(
+                clip.clip_id, effect.effect_id, parameters={parameter: spin.value()},
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo actualizar el efecto: {exc}", 5000)
+            self._refresh_transform_inspector()
+            return
+        self._after_clip_effect_edit()
+
+    def _set_selected_clip_effect_enabled(self, enabled: bool) -> None:
+        selected = self._selected_effect_for_edit()
+        if selected is None:
+            return
+        _track, clip, effect = selected
+        try:
+            self._editor.update_clip_effect(
+                clip.clip_id, effect.effect_id, enabled=bool(enabled),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo cambiar el efecto: {exc}", 5000)
+            self._refresh_transform_inspector()
+            return
+        self._after_clip_effect_edit()
+
+    def _move_selected_clip_effect(self, offset: int) -> None:
+        selected = self._selected_effect_for_edit()
+        if selected is None:
+            return
+        _track, clip, effect = selected
+        try:
+            current = next(
+                index for index, item in enumerate(clip.effects)
+                if item.effect_id == effect.effect_id
+            )
+            self._editor.move_clip_effect(
+                clip.clip_id, effect.effect_id, current + int(offset),
+            )
+        except (TypeError, ValueError, TimelineEditError, StopIteration) as exc:
+            self.statusBar().showMessage(f"No se pudo mover el efecto: {exc}", 4500)
+            return
+        self._after_clip_effect_edit()
+
+    def _duplicate_selected_clip_effect(self) -> None:
+        selected = self._selected_effect_for_edit()
+        if selected is None:
+            return
+        _track, clip, effect = selected
+        try:
+            duplicate = self._editor.add_clip_effect(
+                clip.clip_id, effect.kind, effect.parameter_values,
+                enabled=effect.enabled,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo duplicar el efecto: {exc}", 4500)
+            return
+        self._effect_selected_id = duplicate.effect_id
+        self._after_clip_effect_edit()
+        self.statusBar().showMessage("Efecto duplicado.", 3500)
+
+    def _remove_selected_clip_effect(self) -> None:
+        selected = self._selected_effect_for_edit()
+        if selected is None:
+            return
+        _track, clip, effect = selected
+        try:
+            self._editor.remove_clip_effect(clip.clip_id, effect.effect_id)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo eliminar el efecto: {exc}", 4500)
+            return
+        self._effect_selected_id = ""
+        self._after_clip_effect_edit()
+        self.statusBar().showMessage("Efecto eliminado.", 3500)
+
+    def _after_clip_effect_edit(self) -> None:
+        """Actualiza el proyecto, el historial, la lista y el monitor compuesto."""
+        self._stop_live_timeline_monitor()
+        self._refresh_timeline()
+        self._refresh_transform_inspector()
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._preview_refresh_pending = True
+            self._preview_worker.cancel()
+            self.statusBar().showMessage(
+                "Actualizando efectos cuando termine la previsualización anterior…",
+                4500,
+            )
+            return
+        self._invalidate_timeline_preview()
+        if _document_requires_rendered_preview(self._editor.document):
+            self._prepare_timeline_preview()
+        else:
+            self._start_live_timeline_monitor()
 
     def _refresh_audio_inspector(
         self,
@@ -4635,11 +5039,7 @@ class RilumaEditorWindow(QMainWindow):
         self._stop_live_timeline_monitor()
         self._invalidate_timeline_preview()
         self._refresh_timeline()
-        if any(
-            item.has_color_grading
-            for candidate in self._editor.document.tracks
-            for item in candidate.clips
-        ):
+        if _document_requires_rendered_preview(self._editor.document):
             self._prepare_timeline_preview()
         else:
             self._start_live_timeline_monitor()
@@ -5685,14 +6085,9 @@ class RilumaEditorWindow(QMainWindow):
         if document.duration <= 0:
             self.statusBar().showMessage("La línea de tiempo está vacía.", 3500)
             return
-        if any(
-            clip.has_color_grading
-            for track in document.tracks
-            for clip in track.clips
-            if clip.enabled and not track.hidden
-        ):
+        if _document_requires_rendered_preview(document):
             self.statusBar().showMessage(
-                "El color se muestra mediante la previsualización renderizada para conservar los ajustes.",
+                "El color y los efectos se muestran mediante la previsualización renderizada para conservar los ajustes.",
                 5000,
             )
             self._prepare_timeline_preview()
@@ -5861,7 +6256,7 @@ class RilumaEditorWindow(QMainWindow):
         self.preview_note.setText(
             "Vista original · sin corrección de color"
             if self._color_before_preview
-            else "Montaje completo · bloques en caché"
+            else "Montaje completo · color y efectos procesados · bloques en caché"
         )
         self.play_button.setText("▶")
         self.player.setPosition(int(self._playhead_seconds * 1000))

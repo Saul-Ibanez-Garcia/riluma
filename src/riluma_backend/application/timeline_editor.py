@@ -1140,6 +1140,7 @@ class TimelineEditor:
         parameters: Mapping[str, float] | None = None,
         *,
         effect_id: str | None = None,
+        enabled: bool = True,
     ) -> TimelineEffect:
         """Añade un efecto visual al final de la pila de un clip."""
         track, clip = self._find_clip(clip_id)
@@ -1148,7 +1149,10 @@ class TimelineEditor:
             raise TimelineEditError("Los efectos solo se aplican a vídeo e imágenes.")
         try:
             effect = TimelineEffect(
-                effect_id=effect_id or uuid4().hex, kind=kind, parameters=parameters or {},
+                effect_id=effect_id or uuid4().hex,
+                kind=kind,
+                parameters=parameters or {},
+                enabled=enabled,
             )
             updated_clip = replace(clip, effects=(*clip.effects, effect))
         except (TypeError, ValueError) as exc:

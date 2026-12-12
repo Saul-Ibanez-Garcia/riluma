@@ -1,102 +1,106 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2026-12-12T04:08:00Z",
+  "updated_at_utc": "2026-12-12T04:21:00Z",
   "repository": "Saul-Ibanez-Garcia/riluma",
   "default_branch": "main",
   "baseline": {
-    "main_sha": "de0ba3aeb2e7aa425aa47ed327002daab903d589",
-    "main_commit_message": "Merge PR #36: Añadir hoja de ruta y continuidad persistente del desarrollo",
-    "main_updated_at_utc": "2026-12-12T03:56:30Z"
+    "main_sha": "40b62b86bcd1835e323c08815ab99364c8d41977",
+    "main_commit_message": "Merge PR #37: Implementar motor base no destructivo de efectos por clip",
+    "main_updated_at_utc": "2026-12-12T04:09:48Z"
   },
   "last_delivery": {
-    "id": "DELIVERY-0036",
-    "title": "Hoja de ruta y continuidad persistente entre conversaciones y entregas",
+    "id": "DELIVERY-0037",
+    "title": "Motor base no destructivo de efectos por clip",
     "status": "merged",
-    "pull_request": 36,
-    "implementation_commit": "2414de66c7b3699c14b241f97a3b16c6978e07c8",
-    "merge_commit": "de0ba3aeb2e7aa425aa47ed327002daab903d589",
-    "merged_at_utc": "2026-12-12T03:56:30Z",
+    "pull_request": 37,
+    "implementation_commit": "8c834d369bb055c08813a6ffdbadbf4937b7f073",
+    "merge_commit": "40b62b86bcd1835e323c08815ab99364c8d41977",
+    "merged_at_utc": "2026-12-12T04:09:48Z",
     "summary": [
-      "Hoja de ruta de producto con fases y criterios de aceptación.",
-      "Estado persistente WORK_STATE y protocolo WORK_CONTINUITY.",
-      "AGENTS.md, registro de entregas y validador integrado en CI."
+      "Modelo TimelineEffect con parámetros validados y pila persistente por clip.",
+      "Operaciones de añadir, modificar, activar/desactivar, reordenar y eliminar con undo/redo.",
+      "Diez efectos visuales conectados a preview y exportación FFmpeg."
     ],
     "validation": {
-      "workflow_run_id": 48927923879,
+      "workflow_run_id": 48928516217,
       "ci_status": "queued",
       "ci_conclusion": null,
-      "checked_at_utc": "2026-12-12T03:58:00Z",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48927923879"
+      "checked_at_utc": "2026-12-12T04:13:00Z",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48928516217"
     }
   },
   "active_delivery": {
-    "title": "Motor base no destructivo de efectos por clip",
-    "branch": "feat/non-destructive-clip-effects",
+    "title": "Panel funcional de efectos y filtros en el inspector",
+    "branch": "feat/effects-inspector-panel",
     "status": "review",
-    "pull_request": 37,
-    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/37",
+    "pull_request": 38,
+    "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
     "validation": {
-      "status": "consultar CI de la cabeza actual de la PR",
-      "workflow_url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions"
+      "workflow_run_id": 48929883961,
+      "ci_status": "queued",
+      "ci_conclusion": null,
+      "checked_at_utc": "2026-12-12T04:20:00Z",
+      "checked_head_sha": "5c6cde28353b68c1772d58d434d8d4933e32ca45",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/actions/runs/48929883961",
+      "local_tests": "not_run: checkout was unavailable because this workspace could not resolve github.com"
     }
   },
   "current_focus": {
     "id": "FX-003",
-    "title": "Crear el panel funcional de Efectos y Filtros en el inspector",
+    "title": "Panel funcional de Efectos y Filtros",
     "priority": "P0",
-    "status": "next",
-    "rationale": "La pila, persistencia, operaciones reversibles y renderer base ya están implementados en la PR #37; el siguiente corte es exponerlos de forma funcional en Qt.",
+    "status": "in_progress",
+    "rationale": "Biblioteca, pila, edición de parámetros, activación, orden, duplicación, eliminación y routing a preview FFmpeg están en PR #38; falta CI y fusión.",
     "related_roadmap": "docs/DEVELOPMENT_ROADMAP.md"
   },
   "next_actions": [
     {
-      "id": "FX-003",
-      "title": "Crear el panel funcional de Efectos y Filtros",
-      "goal": "Añadir, configurar, activar, reordenar, duplicar y eliminar efectos desde el inspector.",
-      "acceptance_criteria": [
-        "El panel solo ofrece los tipos soportados por TimelineEffect.",
-        "Editar parámetros y alternar activación actualiza la pila persistida.",
-        "Reordenar, duplicar y eliminar actualiza preview y exportación.",
-        "Cada acción participa en undo/redo y guarda en el proyecto.",
-        "Pruebas de integración Qt."
-      ]
-    },
-    {
       "id": "FX-004",
-      "title": "Añadir presets y efectos de composición",
-      "goal": "Aplicar presets reutilizables y ampliar el motor con efectos multi-capa.",
+      "title": "Añadir presets visuales y efectos de composición",
+      "goal": "Crear combinaciones reutilizables y ampliar el motor más allá de filtros de un solo flujo.",
       "acceptance_criteria": [
-        "Presets contienen solo tipos y parámetros validados.",
-        "Aplicar un preset crea acciones reversibles.",
-        "Los efectos multi-capa tienen preview y exportación probados."
+        "Cada preset declara solo tipos y parámetros disponibles.",
+        "Aplicar un preset crea una operación reversible.",
+        "El usuario puede previsualizar y reemplazar un preset sin duplicar involuntariamente la pila.",
+        "Glow y máscaras tienen resultado coherente en preview y exportación."
       ]
     },
     {
       "id": "SUB-001",
       "title": "Subtítulos sincronizados desde la timeline",
-      "goal": "Conectar transcripción existente con el proyecto multipista.",
+      "goal": "Conectar los motores de transcripción existentes con el proyecto multipista.",
       "acceptance_criteria": [
         "Transcribir audio de clip o secuencia.",
         "Insertar segmentos como clips de texto alineados.",
         "Corregir texto y tiempo sin modificar medios originales.",
         "Ejecución fuera del hilo UI y cancelación."
       ]
+    },
+    {
+      "id": "TR-001",
+      "title": "Ampliar biblioteca de transiciones",
+      "goal": "Añadir barridos, deslizamientos y zoom con parámetros editables.",
+      "acceptance_criteria": [
+        "Transiciones válidas en pares contiguos con duración editable.",
+        "Undo/redo y serialización compatibles.",
+        "Monitor y exportación producen el mismo resultado."
+      ]
     }
   ],
   "known_constraints": [
     "Riluma está en beta; no declarar paridad completa con CapCut.",
-    "La PR #36 está fusionada; su CI asociada seguía queued en la última consulta.",
-    "El panel Efectos/Filtros permanece pendiente hasta integrar los servicios en Qt.",
-    "La primera pila de efectos opera solo sobre clips visuales; no procesa audio.",
-    "IA avanzada depende de modelos, dependencias opcionales y hardware.",
+    "PR #37 está fusionada; la ejecución CI 48928516217 seguía queued en la última consulta.",
+    "El panel de efectos de la PR #38 aún debe pasar revisión y CI antes de marcarse como terminado.",
+    "Los diez efectos actuales son filtros de clip de vídeo/imagen; no procesan audio ni usan composición multi-capa.",
+    "La pestaña Efectos usa preview FFmpeg si hay corrección de color o efectos en el documento.",
     "Documentar licencias y procedencia de dependencias, modelos, LUT, fuentes y recursos."
   ],
   "open_pull_requests": [
     {
-      "number": 37,
-      "title": "Implementar motor base no destructivo de efectos por clip",
-      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/37",
-      "branch": "feat/non-destructive-clip-effects",
+      "number": 38,
+      "title": "Añadir panel de efectos al inspector del editor",
+      "url": "https://github.com/Saul-Ibanez-Garcia/riluma/pull/38",
+      "branch": "feat/effects-inspector-panel",
       "status": "open",
       "draft": true
     }

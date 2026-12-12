@@ -195,7 +195,7 @@ def test_capcut_workspace_opens_only_implemented_tool_panels(qapp):
     assert window.tool_buttons_by_name["Texto"].isEnabled()
     assert window.tool_buttons_by_name["Subtítulos"].isEnabled()
     assert window.tool_buttons_by_name["Transiciones"].isEnabled()
-    assert not window.tool_buttons_by_name["Efectos"].isEnabled()
+    assert window.tool_buttons_by_name["Efectos"].isEnabled()
     assert not window.tool_buttons_by_name["Filtros"].isEnabled()
 
     window._select_tool("Audio")
@@ -213,10 +213,14 @@ def test_capcut_workspace_opens_only_implemented_tool_panels(qapp):
     window._select_tool("Transiciones")
     assert window.tool_workspace.currentIndex() == window._tool_pages["Transiciones"]
 
+    window._select_tool("Efectos")
+    assert window.tool_workspace.currentIndex() == window._tool_pages["Efectos"]
+    assert window.inspector_tabs.currentIndex() == 3
+
     assert "background: #1d1f23" in window.styleSheet()
-    assert window.inspector_tabs.count() == 3
-    assert [window.inspector_tabs.tabText(i) for i in range(3)] == [
-        "Vídeo", "Audio", "Texto",
+    assert window.inspector_tabs.count() == 4
+    assert [window.inspector_tabs.tabText(i) for i in range(4)] == [
+        "Vídeo", "Audio", "Texto", "Efectos",
     ]
 
     window.close()
@@ -825,5 +829,167 @@ def test_color_grading_controls_apply_to_video_and_request_rendered_preview(
     assert reset_clip.contrast == pytest.approx(1.0)
     assert reset_clip.saturation == pytest.approx(1.0)
     assert window.color_exposure_spin.value() == pytest.approx(0.0)
+
+    window.close()
+
+
+
+def test_effects_panel_adds_configures_reorders_duplicates_and_removes_effects(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    source = tmp_path / "effects-shot.mp4"
+    source.write_bytes(b"fake video")
+    monkeypatch.setattr(
+        editor_window, "probe_media",
+        lambda _path, _stream: (8.0, {"video", "audio"}),
+    )
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    preview_requests = []
+    monkeypatch.setattr(
+        window, "_prepare_timeline_preview",
+        lambda: preview_requests.append(True),
+    )
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+
+    assert window._register_asset(source)
+    asset = window.timeline_document.assets[0]
+    clip = window._editor.insert_clip(
+        "video-1", asset.asset_id, 0.0, 0.0, 8.0,
+    )
+    window._select_clip(clip.clip_id)
+    window._select_tool("Efectos")
+
+    assert window.inspector_tabs.currentIndex() == 3
+    assert window.effect_library_list.count() == 10
+    assert window.effect_library_add_button.isEnabled()
+
+    window.effect_library_list.setCurrentRow(0)
+    window.effect_library_add_button.click()
+    current = window._selected_clip()
+    assert len(current.effects) == 1
+    blur = current.effects[0]
+    assert blur.kind == "gaussian_blur"
+    assert window.effect_stack_list.count() == 1
+    assert "sigma" in window.effect_parameter_spins
+    assert preview_requests == [True]
+
+    window.effect_parameter_spins["sigma"].setValue(2.5)
+    window._apply_selected_effect_parameter("sigma")
+    updated = window._selected_clip().effects[0]
+    assert updated.parameter_values["sigma"] == pytest.approx(2.5)
+    assert preview_requests == [True, True]
+
+    window.effect_enabled_check.setChecked(False)
+    assert not window._selected_clip().effects[0].enabled
+    assert preview_requests == [True, True]
+    assert not editor_window._document_requires_rendered_preview(window.timeline_document)
+
+    window._duplicate_selected_clip_effect()
+    assert len(window._selected_clip().effects) == 2
+    duplicated_id = window._effect_selected_id
+    assert duplicated_id != blur.effect_id
+    assert not window._selected_clip().effects[-1].enabled
+
+    window._move_selected_clip_effect(-1)
+    assert window._selected_clip().effects[0].effect_id == duplicated_id
+
+    window._remove_selected_clip_effect()
+    assert len(window._selected_clip().effects) == 1
+    assert window._selected_clip().effects[0].effect_id == blur.effect_id
+
+    assert window._editor.undo()
+    assert len(window._selected_clip().effects) == 2
+    assert window._editor.redo()
+    assert len(window._selected_clip().effects) == 1
+
+    window.close()
+
+
+def test_effects_panel_disables_mutations_for_locked_tracks_and_audio_clips(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    from dataclasses import replace
+
+    audio_path = tmp_path / "audio-only.wav"
+    audio_path.write_bytes(b"fake audio")
+    monkeypatch.setattr(
+        editor_window, "probe_media",
+        lambda _path, _stream: (8.0, {"audio"}),
+    )
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+
+    assert window._register_asset(audio_path)
+    audio_asset = window.timeline_document.assets[0]
+    audio_clip = window._editor.insert_clip(
+        "audio-1", audio_asset.asset_id, 0.0, 0.0, 8.0,
+    )
+    window._select_clip(audio_clip.clip_id)
+    window._select_tool("Efectos")
+    assert not window.effect_library_add_button.isEnabled()
+    assert window.effect_stack_list.count() == 0
+
+    video_path = tmp_path / "locked-video.mp4"
+    video_path.write_bytes(b"fake video")
+    video_asset = TimelineAsset("locked-video", str(video_path), "video", 8.0)
+    window._editor.add_asset(video_asset)
+    visual_clip = window._editor.insert_clip(
+        "video-1", video_asset.asset_id, 0.0, 0.0, 8.0,
+    )
+    window._editor._commit(replace(
+        window.timeline_document,
+        tracks=tuple(
+            replace(track, locked=True) if track.track_id == "video-1" else track
+            for track in window.timeline_document.tracks
+        ),
+    ))
+    window._select_clip(visual_clip.clip_id)
+    assert not window.effect_library_add_button.isEnabled()
+    assert not window.effect_enabled_check.isEnabled()
+
+    window.close()
+
+
+
+def test_effects_inspector_tracks_selected_clip_not_the_clip_playing_in_monitor(
+    qapp, tmp_path: Path, monkeypatch,
+):
+    first_path = tmp_path / "selected-shot.mp4"
+    second_path = tmp_path / "playing-shot.mp4"
+    first_path.write_bytes(b"first video")
+    second_path.write_bytes(b"second video")
+    monkeypatch.setattr(
+        editor_window, "probe_media",
+        lambda _path, _stream: (8.0, {"video"}),
+    )
+    window = RilumaEditorWindow()
+    monkeypatch.setattr(window, "_show_asset_preview", lambda _asset: None)
+    monkeypatch.setattr(window, "_start_live_timeline_monitor", lambda: None)
+
+    assert window._register_asset(first_path)
+    first_asset = next(a for a in window.timeline_document.assets if a.path.endswith("selected-shot.mp4"))
+    first_clip = window._editor.insert_clip(
+        "video-1", first_asset.asset_id, 0.0, 0.0, 4.0,
+    )
+    assert window._register_asset(second_path)
+    second_asset = next(a for a in window.timeline_document.assets if a.path.endswith("playing-shot.mp4"))
+    second_clip = window._editor.insert_clip(
+        "video-1", second_asset.asset_id, 4.0, 0.0, 4.0,
+    )
+    effect = window._editor.add_clip_effect(
+        first_clip.clip_id, "gaussian_blur", {"sigma": 3.0},
+    )
+    window._select_clip(first_clip.clip_id)
+
+    # Mientras se reproduce el segundo clip, el inspector de efectos debe seguir
+    # apuntando al clip seleccionado, no a la fuente que está sonando.
+    window._playing_clip_id = second_clip.clip_id
+    window._monitor_asset_id = second_asset.asset_id
+    window._refresh_transform_inspector()
+
+    assert window._selected_clip().clip_id == first_clip.clip_id
+    assert window.effect_stack_list.count() == 1
+    assert window.effect_stack_list.item(0).data(Qt.ItemDataRole.UserRole) == effect.effect_id
 
     window.close()
