@@ -559,6 +559,72 @@ class TimelineEditor:
         self._replace_track(updated)
         return updated
 
+    def set_clip_audio_processing(
+        self,
+        clip_id: str,
+        *,
+        normalize: bool | None = None,
+        target_lufs: float | None = None,
+        noise_reduction: float | None = None,
+        voice_denoise_model_path: str | None = None,
+    ) -> TimelineClip:
+        """Configura normalización y reducción local de ruido con undo/redo."""
+        track, clip = self._find_clip(clip_id)
+        self._require_unlocked(track)
+        changes = {
+            key: value
+            for key, value in {
+                "audio_normalize": normalize,
+                "audio_target_lufs": target_lufs,
+                "audio_noise_reduction": noise_reduction,
+                "voice_denoise_model_path": voice_denoise_model_path,
+            }.items()
+            if value is not None
+        }
+        if not changes:
+            return clip
+        try:
+            updated = replace(clip, **changes)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_clip(track, updated)
+        return updated
+
+    def set_track_audio_routing(
+        self,
+        track_id: str,
+        *,
+        role: str | None = None,
+        ducking_enabled: bool | None = None,
+        ducking_threshold: float | None = None,
+        ducking_ratio: float | None = None,
+        ducking_attack_ms: int | None = None,
+        ducking_release_ms: int | None = None,
+    ) -> TimelineTrack:
+        """Define si una pista es voz/música y cómo se activa el ducking."""
+        track = self._track(track_id)
+        self._require_unlocked(track)
+        changes = {
+            key: value
+            for key, value in {
+                "audio_role": role,
+                "ducking_enabled": ducking_enabled,
+                "ducking_threshold": ducking_threshold,
+                "ducking_ratio": ducking_ratio,
+                "ducking_attack_ms": ducking_attack_ms,
+                "ducking_release_ms": ducking_release_ms,
+            }.items()
+            if value is not None
+        }
+        if not changes:
+            return track
+        try:
+            updated = replace(track, **changes)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        self._replace_track(updated)
+        return updated
+
     def set_clip_audio_keyframe(
         self,
         clip_id: str,
