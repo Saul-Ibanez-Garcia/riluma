@@ -88,8 +88,8 @@ def _keyframe_expression(
 def _drawtext_escape(value: str) -> str:
     """Escapa texto para las capas de opciones y filtergraph de FFmpeg."""
     escaped = str(value).replace("\\\\", "\\\\\\\\")
-    escaped = escaped.replace("\\r\\n", "\\n").replace("\\r", "\\n")
-    escaped = escaped.replace("\\n", "\\\\n")
+    escaped = escaped.replace("\r\n", "\n").replace("\r", "\n")
+    escaped = escaped.replace("\n", "\\n")
     for character in ("'", ":", ",", "[", "]", ";", "%"):
         escaped = escaped.replace(character, "\\" + character)
     return escaped
