@@ -608,3 +608,162 @@ def test_audio_processing_and_track_routing_are_reversible():
     assert restored.voice_denoise_model_path == ""
     assert editor.redo()
     assert editor.document.tracks[0].clips[0].audio_normalize is True
+
+def test_clip_group_metadata_is_backward_compatible_and_serializable():
+    legacy = TimelineClip.from_mapping({
+        "clip_id": "legacy",
+        "asset_id": "asset-1",
+        "track_id": "video-1",
+        "timeline_start": 0.0,
+        "source_start": 0.0,
+        "source_end": 2.0,
+    })
+    assert legacy.group_id == ""
+
+    grouped = replace(legacy, group_id="group-123")
+    assert grouped.to_mapping()["group_id"] == "group-123"
+    assert TimelineClip.from_mapping(grouped.to_mapping()) == grouped
+
+
+def test_grouping_expands_selection_and_undoes_as_one_operation():
+    editor = make_editor()
+    add_clip(editor)
+    second = editor.insert_clip(
+        "video-1", "asset-1", 16.0, 10.0, 15.0, clip_id="clip-2",
+    )
+
+    grouped = editor.group_clips(["clip-1", "clip-2"])
+    assert len(grouped) == 2
+    assert grouped[0].group_id
+    assert grouped[0].group_id == grouped[1].group_id
+
+    moved = editor.move_clips(["clip-1"], 3.0)
+    assert {clip.clip_id for clip in moved} == {"clip-1", "clip-2"}
+    assert editor._find_clip("clip-1")[1].timeline_start == pytest.approx(8.0)
+    assert editor._find_clip("clip-2")[1].timeline_start == pytest.approx(19.0)
+
+    assert editor.undo()
+    assert editor._find_clip("clip-1")[1].timeline_start == pytest.approx(5.0)
+    assert editor._find_clip("clip-2")[1].timeline_start == pytest.approx(16.0)
+    assert editor.undo()
+    assert all(not clip.group_id for track in editor.document.tracks for clip in track.clips)
+
+
+def test_ungrouping_a_member_clears_the_entire_group():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("video-1", "asset-1", 16.0, 10.0, 15.0, clip_id="clip-2")
+    editor.group_clips(["clip-1", "clip-2"])
+
+    ungrouped = editor.ungroup_clips(["clip-2"])
+
+    assert {clip.clip_id for clip in ungrouped} == {"clip-1", "clip-2"}
+    assert all(not clip.group_id for clip in ungrouped)
+    assert editor.undo()
+    assert editor._find_clip("clip-1")[1].group_id == editor._find_clip("clip-2")[1].group_id
+
+
+def test_copy_and_paste_preserve_relative_positions_and_duplicate_group():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("video-1", "asset-1", 18.0, 10.0, 15.0, clip_id="clip-2")
+    editor.group_clips(["clip-1", "clip-2"])
+
+    copied = editor.copy_clips(["clip-1"])
+    assert {clip.clip_id for clip in copied} == {"clip-1", "clip-2"}
+    pasted = editor.paste_clips(copied, 30.0)
+
+    assert len(pasted) == 2
+    assert pasted[0].timeline_start == pytest.approx(30.0)
+    assert pasted[1].timeline_start == pytest.approx(43.0)
+    assert len({clip.clip_id for clip in pasted}) == 2
+    assert len({clip.group_id for clip in pasted}) == 1
+    assert pasted[0].group_id
+    assert pasted[0].group_id != copied[0].group_id
+    assert editor.undo()
+    assert len(editor.document.tracks[0].clips) == 2
+    assert editor.redo()
+    assert len(editor.document.tracks[0].clips) == 4
+
+
+def test_paste_rejects_locked_destination_tracks_without_changing_history():
+    editor = make_editor()
+    add_clip(editor)
+    copied = editor.copy_clips(["clip-1"])
+    locked = replace(editor.document.tracks[0], locked=True)
+    editor = TimelineEditor(replace(
+        editor.document,
+        tracks=(locked, editor.document.tracks[1]),
+    ))
+    before = editor.document
+
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.paste_clips(copied, 20.0)
+
+    assert editor.document == before
+    assert not editor.can_undo
+
+
+def test_remove_multiple_clips_is_one_reversible_operation_and_expands_groups():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("video-1", "asset-1", 16.0, 10.0, 15.0, clip_id="clip-2")
+    editor.group_clips(["clip-1", "clip-2"])
+
+    removed = editor.remove_clips(["clip-1"])
+
+    assert {clip.clip_id for clip in removed} == {"clip-1", "clip-2"}
+    assert editor.document.tracks[0].clips == ()
+    assert editor.undo()
+    assert len(editor.document.tracks[0].clips) == 2
+    assert editor.document.tracks[0].clips[0].group_id
+
+
+def test_ripple_delete_closes_multiple_gaps_on_one_track():
+    editor = make_editor()
+    add_clip(editor)  # 5..13
+    editor.insert_clip("video-1", "asset-1", 18.0, 10.0, 15.0, clip_id="clip-2")  # 18..23
+    editor.insert_clip("video-1", "asset-1", 26.0, 0.0, 5.0, clip_id="clip-3")  # 26..31
+    editor.insert_clip("audio-1", "asset-1", 0.0, 0.0, 4.0, clip_id="audio-1")
+
+    removed = editor.ripple_delete_clips(["clip-1", "clip-2"])
+
+    assert {clip.clip_id for clip in removed} == {"clip-1", "clip-2"}
+    assert editor._find_clip("clip-3")[1].timeline_start == pytest.approx(13.0)
+    assert editor._find_clip("audio-1")[1].timeline_start == pytest.approx(0.0)
+    assert editor.undo()
+    assert editor._find_clip("clip-3")[1].timeline_start == pytest.approx(26.0)
+
+
+def test_ripple_delete_rejects_overlaps_and_cross_track_selections():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("video-1", "asset-1", 10.0, 10.0, 12.0, clip_id="overlap")
+    editor.insert_clip("audio-1", "asset-1", 20.0, 0.0, 2.0, clip_id="audio-clip")
+
+    before = editor.document
+    with pytest.raises(TimelineEditError, match="se solapa"):
+        editor.ripple_delete_clips(["clip-1"])
+    assert editor.document == before
+
+    with pytest.raises(TimelineEditError, match="misma pista"):
+        editor.ripple_delete_clips(["clip-1", "audio-clip"])
+    assert editor.document == before
+
+
+def test_clip_grouping_and_bulk_move_respect_locked_tracks():
+    editor = make_editor()
+    add_clip(editor)
+    editor.insert_clip("video-1", "asset-1", 16.0, 10.0, 15.0, clip_id="clip-2")
+    locked = replace(editor.document.tracks[0], locked=True)
+    editor = TimelineEditor(replace(
+        editor.document,
+        tracks=(locked, editor.document.tracks[1]),
+    ))
+
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.group_clips(["clip-1", "clip-2"])
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.move_clips(["clip-1"], 1.0)
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        editor.ripple_delete_clips(["clip-1"])
