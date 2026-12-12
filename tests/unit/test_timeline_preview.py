@@ -12,6 +12,7 @@ from riluma_backend.application.timeline_preview import (
 )
 from riluma_backend.domain.timeline_models import (
     AudioKeyframe,
+    SpeedKeyframe,
     TimelineAsset,
     TimelineClip,
     TimelineDocument,
@@ -365,3 +366,38 @@ def test_incremental_preview_falls_back_for_music_ducking(
     assert result == output
     assert len(calls) == 1
     assert calls[0][0] == document
+
+
+
+def test_preview_segment_preserves_speed_curve_boundaries(tmp_path: Path):
+    asset = TimelineAsset("speed-asset", "/tmp/speed-preview.mp4", "video", 12.0)
+    clip = TimelineClip(
+        "speed-clip", "speed-asset", "video-1", 3.0, 1.0, 11.0,
+        speed_keyframes=(
+            SpeedKeyframe(0.0, 1.0),
+            SpeedKeyframe(4.0, 2.0),
+            SpeedKeyframe(8.0, 1.5),
+            SpeedKeyframe(10.0, 1.5),
+        ),
+    )
+    track = TimelineTrack("video-1", "Vídeo 1", "video", 0, (clip,))
+    document = TimelineDocument("Speed preview", assets=(asset,), tracks=(track,))
+    preview_start = clip.timeline_start + clip.timeline_time_at_source_offset(2.0)
+    preview_end = clip.timeline_start + clip.timeline_time_at_source_offset(8.0)
+
+    segment = timeline_preview.build_preview_segment_document(
+        document, preview_start, preview_end,
+        cache_directory=tmp_path / "speed-cache",
+    )
+    segment_clip = segment.tracks[0].clips[0]
+
+    assert segment_clip.timeline_start == pytest.approx(0.0)
+    assert segment_clip.source_start == pytest.approx(3.0)
+    assert segment_clip.source_end == pytest.approx(9.0)
+    assert [frame.time_seconds for frame in segment_clip.speed_keyframes] == pytest.approx([
+        0.0, 2.0, 6.0,
+    ])
+    assert [frame.playback_rate for frame in segment_clip.speed_keyframes] == pytest.approx([
+        1.5, 2.0, 1.5,
+    ])
+    assert segment_clip.duration == pytest.approx(preview_end - preview_start, abs=1e-5)
