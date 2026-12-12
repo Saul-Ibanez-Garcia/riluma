@@ -792,7 +792,7 @@ def test_insert_clips_ripple_splits_existing_clips_and_moves_all_tracks_and_mark
     editor = make_editor()
     add_clip(editor)
     editor.insert_clip("audio-1", "asset-1", 4.0, 0.0, 8.0, clip_id="audio-under")
-    editor.add_marker(6.0, "corte")
+    editor.add_marker(8.0, "corte")
     incoming = TimelineClip(
         "incoming", "asset-1", "video-1", 0.0, 0.0, 3.0,
     )
@@ -806,7 +806,7 @@ def test_insert_clips_ripple_splits_existing_clips_and_moves_all_tracks_and_mark
     audio = sorted(editor._track("audio-1").clips, key=lambda item: item.timeline_start)
     assert [clip.timeline_start for clip in audio] == pytest.approx([4.0, 10.0])
     assert [clip.timeline_end for clip in audio] == pytest.approx([7.0, 15.0])
-    assert editor.document.markers[0].time_seconds == pytest.approx(9.0)
+    assert editor.document.markers[0].time_seconds == pytest.approx(11.0)
     assert editor.undo()
     assert editor._find_clip("clip-1")[1].duration == pytest.approx(8.0)
     assert editor._find_clip("audio-under")[1].duration == pytest.approx(8.0)
