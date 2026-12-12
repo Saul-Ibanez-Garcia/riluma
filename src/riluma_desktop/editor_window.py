@@ -323,7 +323,7 @@ class TimelineCanvas(QWidget):
         elif self._drag_mode == "trim_left":
             minimum = max(
                 -clip.timeline_start,
-                -clip.source_start / clip.speed_rate_at_elapsed(0.0),
+                -clip.source_start / clip.playback_rate,
             )
             raw_delta = min(clip.duration - 0.05, max(minimum, raw_delta))
         elif self._drag_mode == "trim_right":
@@ -358,7 +358,7 @@ class TimelineCanvas(QWidget):
             if asset is not None and asset.duration_seconds is not None:
                 maximum = (
                     asset.duration_seconds - clip.source_end
-                ) / clip.playback_rate
+                ) / clip.speed_rate_at_elapsed(clip.duration)
             snapped_delta = min(maximum, max(minimum, snapped_delta))
 
         if guide is not None:
@@ -1302,19 +1302,20 @@ class TimelineCanvas(QWidget):
                     clip.clip_id, start, released_target_track_id,
                 )
         elif mode == "trim_left":
-            source_start = max(
-                0.0,
-                min(
-                    clip.source_end - 0.05,
-                    clip.source_start + delta * clip.speed_rate_at_elapsed(0.0),
-                ),
+            source_start = (
+                clip.source_position_at_elapsed(delta)
+                if delta >= 0.0
+                else clip.source_start + delta * clip.playback_rate
             )
+            source_start = max(0.0, min(clip.source_end - 0.05, source_start))
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
         elif mode == "trim_right":
-            source_end = max(
-                clip.source_start + 0.05,
-                clip.source_end + delta * clip.speed_rate_at_elapsed(clip.duration),
+            source_end = (
+                clip.source_position_at_elapsed(clip.duration + delta)
+                if delta <= 0.0
+                else clip.source_end + delta * clip.speed_rate_at_elapsed(clip.duration)
             )
+            source_end = max(clip.source_start + 0.05, source_end)
             self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
         self.update()
         event.accept()
