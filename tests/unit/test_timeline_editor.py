@@ -901,3 +901,111 @@ def test_global_ripple_delete_rejects_locked_tracks_and_transition_overlap_atomi
     with pytest.raises(TimelineEditError, match="transiciones"):
         transition_editor.ripple_delete_all_tracks(["out"])
 
+
+
+
+def test_move_group_between_compatible_tracks_preserves_relative_rows_and_undoes():
+    video_asset = TimelineAsset(
+        "video", "/media/video.mp4", "video", duration_seconds=20.0,
+    )
+    audio_asset = TimelineAsset(
+        "audio", "/media/audio.wav", "audio", duration_seconds=20.0,
+    )
+    video_1 = TimelineTrack("video-1", "Vídeo 1", "video", 0)
+    audio_1 = TimelineTrack("audio-1", "Audio 1", "audio", 1)
+    video_2 = TimelineTrack("video-2", "Vídeo 2", "video", 2)
+    audio_2 = TimelineTrack("audio-2", "Audio 2", "audio", 3)
+    video_clip = TimelineClip(
+        "video-clip", "video", "video-1", 4.0, 0.0, 5.0,
+        group_id="paired-group",
+    )
+    audio_clip = TimelineClip(
+        "audio-clip", "audio", "audio-1", 6.0, 0.0, 5.0,
+        group_id="paired-group",
+    )
+    editor = TimelineEditor(TimelineDocument(
+        name="Movimiento vertical",
+        assets=(video_asset, audio_asset),
+        tracks=(
+            replace(video_1, clips=(video_clip,)),
+            replace(audio_1, clips=(audio_clip,)),
+            video_2,
+            audio_2,
+        ),
+    ))
+
+    moved = editor.move_clips_between_tracks(
+        ["video-clip"],
+        2.0,
+        anchor_clip_id="video-clip",
+        target_track_id="video-2",
+    )
+
+    assert {clip.clip_id for clip in moved} == {"video-clip", "audio-clip"}
+    assert editor._find_clip("video-clip")[0].track_id == "video-2"
+    assert editor._find_clip("audio-clip")[0].track_id == "audio-2"
+    assert editor._find_clip("video-clip")[1].timeline_start == pytest.approx(6.0)
+    assert editor._find_clip("audio-clip")[1].timeline_start == pytest.approx(8.0)
+    assert editor._find_clip("video-clip")[1].group_id == "paired-group"
+
+    assert editor.undo()
+    assert editor._find_clip("video-clip")[0].track_id == "video-1"
+    assert editor._find_clip("audio-clip")[0].track_id == "audio-1"
+    assert editor._find_clip("video-clip")[1].timeline_start == pytest.approx(4.0)
+
+
+def test_move_group_between_tracks_rejects_incompatible_or_locked_destinations_atomically():
+    video_asset = TimelineAsset(
+        "video", "/media/video.mp4", "video", duration_seconds=20.0,
+    )
+    audio_asset = TimelineAsset(
+        "audio", "/media/audio.wav", "audio", duration_seconds=20.0,
+    )
+    video_1 = TimelineTrack("video-1", "Vídeo 1", "video", 0)
+    audio_1 = TimelineTrack("audio-1", "Audio 1", "audio", 1)
+    video_2 = TimelineTrack("video-2", "Vídeo 2", "video", 2)
+    audio_2 = TimelineTrack("audio-2", "Audio 2", "audio", 3)
+    video_clip = TimelineClip(
+        "video-clip", "video", "video-1", 4.0, 0.0, 5.0,
+        group_id="paired-group",
+    )
+    audio_clip = TimelineClip(
+        "audio-clip", "audio", "audio-1", 6.0, 0.0, 5.0,
+        group_id="paired-group",
+    )
+    base = TimelineDocument(
+        name="Validación de movimiento",
+        assets=(video_asset, audio_asset),
+        tracks=(
+            replace(video_1, clips=(video_clip,)),
+            replace(audio_1, clips=(audio_clip,)),
+            video_2,
+            audio_2,
+        ),
+    )
+    editor = TimelineEditor(base)
+    with pytest.raises(TimelineEditError, match="no es compatible"):
+        editor.move_clips_between_tracks(
+            ["video-clip", "audio-clip"],
+            1.0,
+            anchor_clip_id="video-clip",
+            target_track_id="audio-1",
+        )
+    assert editor.document == base
+    assert not editor.can_undo
+
+    locked_audio_2 = replace(audio_2, locked=True)
+    locked_document = replace(
+        base,
+        tracks=(base.tracks[0], base.tracks[1], base.tracks[2], locked_audio_2),
+    )
+    locked_editor = TimelineEditor(locked_document)
+    with pytest.raises(TimelineEditError, match="bloqueada"):
+        locked_editor.move_clips_between_tracks(
+            ["video-clip"],
+            1.0,
+            anchor_clip_id="video-clip",
+            target_track_id="video-2",
+        )
+    assert locked_editor.document == locked_document
+    assert not locked_editor.can_undo

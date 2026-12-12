@@ -7,8 +7,9 @@ import math
 from uuid import uuid4
 
 from ..domain.timeline_models import (
-    AudioKeyframe, TimelineAsset, TimelineClip, TimelineDocument, TimelineMarker,
-    TimelineTrack, TimelineTransition, TransformKeyframe,
+    TRACK_MEDIA_TYPES, AudioKeyframe, TimelineAsset, TimelineClip,
+    TimelineDocument, TimelineMarker, TimelineTrack, TimelineTransition,
+    TransformKeyframe,
 )
 
 
@@ -301,6 +302,11 @@ class TimelineEditor:
         self._require_transition_free(clip_id)
         destination = self._track(target_track_id or source_track.track_id)
         self._require_unlocked(destination)
+        asset = self._asset(clip.asset_id)
+        if asset.media_type not in TRACK_MEDIA_TYPES[destination.kind]:
+            raise TimelineEditError(
+                f"El medio '{asset.asset_id}' no es compatible con la pista '{destination.name}'."
+            )
         updated_clip = replace(
             clip, track_id=destination.track_id, timeline_start=timeline_start,
         )
@@ -924,6 +930,91 @@ class TimelineEditor:
             tracks.append(replace(track, clips=tuple(clips)) if changed else track)
         self._commit(replace(self._document, tracks=tuple(tracks)))
         return tuple(updated)
+
+
+    def move_clips_between_tracks(
+        self,
+        clip_ids: Iterable[str],
+        delta_seconds: float,
+        *,
+        anchor_clip_id: str,
+        target_track_id: str,
+    ) -> tuple[TimelineClip, ...]:
+        """Mueve una selección conservando su desplazamiento relativo entre filas."""
+        expanded = self._expand_group_clip_ids(clip_ids)
+        selected = set(expanded)
+        anchor_id = str(anchor_clip_id or "").strip()
+        if anchor_id not in selected:
+            raise TimelineEditError("El clip de referencia debe formar parte de la selección.")
+        try:
+            delta = float(delta_seconds)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("El desplazamiento no es numérico.") from exc
+        if not math.isfinite(delta):
+            raise TimelineEditError("El desplazamiento debe ser finito.")
+
+        ordered_tracks = sorted(self._document.tracks, key=lambda item: item.order)
+        track_indices = {
+            track.track_id: index for index, track in enumerate(ordered_tracks)
+        }
+        anchor_track, _anchor = self._find_clip(anchor_id)
+        destination = self._track(target_track_id)
+        row_delta = track_indices[destination.track_id] - track_indices[anchor_track.track_id]
+        if row_delta == 0:
+            return self.move_clips(expanded, delta)
+
+        moved_by_id: dict[str, TimelineClip] = {}
+        for source_track in self._document.tracks:
+            for clip in source_track.clips:
+                if clip.clip_id not in selected:
+                    continue
+                self._require_unlocked(source_track)
+                self._require_transition_free(clip.clip_id)
+                source_index = track_indices[source_track.track_id]
+                destination_index = source_index + row_delta
+                if not 0 <= destination_index < len(ordered_tracks):
+                    raise TimelineEditError(
+                        "El movimiento dejaría un clip fuera de las pistas disponibles."
+                    )
+                target_track = ordered_tracks[destination_index]
+                self._require_unlocked(target_track)
+                asset = self._asset(clip.asset_id)
+                if asset.media_type not in TRACK_MEDIA_TYPES[target_track.kind]:
+                    raise TimelineEditError(
+                        f"El medio '{asset.asset_id}' no es compatible con la pista '{target_track.name}'."
+                    )
+                next_start = clip.timeline_start + delta
+                if next_start < -1e-6:
+                    raise TimelineEditError(
+                        "El movimiento dejaría un clip antes del inicio de la línea de tiempo."
+                    )
+                moved_by_id[clip.clip_id] = replace(
+                    clip,
+                    track_id=target_track.track_id,
+                    timeline_start=max(0.0, next_start),
+                )
+
+        updated_tracks: list[TimelineTrack] = []
+        for track in self._document.tracks:
+            retained = [
+                clip for clip in track.clips
+                if clip.clip_id not in selected
+            ]
+            additions = [
+                moved for moved in moved_by_id.values()
+                if moved.track_id == track.track_id
+            ]
+            if additions or len(retained) != len(track.clips):
+                clips = tuple(sorted(
+                    (*retained, *additions),
+                    key=lambda item: (item.timeline_start, item.clip_id),
+                ))
+                updated_tracks.append(replace(track, clips=clips))
+            else:
+                updated_tracks.append(track)
+
+        self._commit(replace(self._document, tracks=tuple(updated_tracks)))
+        return tuple(moved_by_id[clip_id] for clip_id in expanded)
 
     def move_clips(
         self,

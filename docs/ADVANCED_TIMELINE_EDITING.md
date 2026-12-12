@@ -50,3 +50,14 @@ Para evitar desincronizaciones, Ripple Delete se limita a clips de una misma pis
 
 - **Pegar con inserción** (`Ctrl+Shift+V`): inserta el contenido del portapapeles y desplaza de forma sincronizada las pistas que quedan después del punto de pegado.
 - **Pegar sobrescribiendo** (`Ctrl+Alt+V`): sustituye los intervalos correspondientes en las pistas incluidas en el portapapeles, sin mover clips posteriores.
+
+
+## Selección por marco y movimiento entre pistas
+
+- Arrastra desde un espacio vacío de la línea de tiempo para dibujar un marco de selección. El marco puede abarcar varias pistas y selecciona cualquier clip que intersecte el rectángulo.
+- **Mayús + arrastrar** desde un espacio vacío añade los clips encontrados a la selección actual.
+- **Ctrl + arrastrar** desde un espacio vacío alterna la selección de los clips encontrados.
+- Los miembros de un grupo se incorporan juntos cuando el marco toca cualquiera de ellos.
+- Arrastra un clip o grupo seleccionado hacia otra fila para cambiar de pista. En selecciones de varias pistas se conserva el desplazamiento vertical relativo entre todos sus miembros.
+- Cada destino se valida por compatibilidad de medio y bloqueo. Si una sola pista destino no admite el clip o está bloqueada, se cancela toda la operación sin modificar el proyecto.
+- Los clips que participan en transiciones conservan la protección existente: no se pueden mover hasta retirar la transición.

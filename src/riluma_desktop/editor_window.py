@@ -142,6 +142,7 @@ class TimelineCanvas(QWidget):
     playhead_changed = Signal(float)
     clip_move_requested = Signal(str, float, str)
     clips_move_requested = Signal(list, float)
+    clips_move_between_tracks_requested = Signal(list, float, str, str)
     clip_trim_requested = Signal(str, float, float)
     marker_selected = Signal(str)
     marker_rename_requested = Signal(str, str)
@@ -166,6 +167,12 @@ class TimelineCanvas(QWidget):
         self._drag_origin = QPoint()
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = ""
+        self._marquee_active = False
+        self._marquee_origin = QPoint()
+        self._marquee_current = QPoint()
+        self._marquee_base_selection: set[str] = set()
+        self._marquee_control = False
+        self._marquee_additive = False
         self._snap_enabled = True
         self._snap_tolerance_pixels = 9.0
         self._snap_guide_seconds: float | None = None
@@ -625,33 +632,65 @@ class TimelineCanvas(QWidget):
             )
 
         if self._drag_clip is not None:
-            original = self._clip_rects.get(self._drag_clip.clip_id)
-            if original is not None:
-                rectangle, _clip = original
-                track_rows = {
-                    track.track_id: row
-                    for row, track in enumerate(tracks)
-                }
-                row = track_rows.get(
-                    self._drag_target_track_id,
-                    track_rows.get(self._drag_clip.track_id, 0),
+            track_rows = {
+                track.track_id: row
+                for row, track in enumerate(tracks)
+            }
+            delta_pixels = self._drag_delta_seconds * self._pixels_per_second
+            if self._drag_mode == "move" and len(self._selected_clip_ids) > 1:
+                source_row = track_rows.get(self._drag_clip.track_id, 0)
+                target_row = track_rows.get(
+                    self._drag_target_track_id, source_row,
                 )
-                top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT + 7
-                delta_pixels = self._drag_delta_seconds * self._pixels_per_second
-                preview = QRectF(rectangle)
-                if self._drag_mode == "move":
-                    preview.translate(delta_pixels, top - preview.top())
-                elif self._drag_mode == "trim_left":
-                    original_width = preview.width()
-                    preview.setLeft(preview.left() + delta_pixels)
-                    preview.setTop(top)
-                    preview.setWidth(max(5.0, original_width - delta_pixels))
-                elif self._drag_mode == "trim_right":
-                    preview.setTop(top)
-                    preview.setWidth(max(5.0, preview.width() + delta_pixels))
+                row_delta = target_row - source_row
+                preview_clips = [
+                    (clip_id, self._clip_rects[clip_id][0],
+                     self._clip_rects[clip_id][1])
+                    for clip_id in self._selected_clip_ids
+                    if clip_id in self._clip_rects
+                ]
                 painter.setBrush(QColor(20, 174, 188, 35))
                 painter.setPen(QPen(QColor("#0b9eaa"), 2, Qt.PenStyle.DashLine))
-                painter.drawRoundedRect(preview, 6, 6)
+                for _clip_id, rectangle, preview_clip in preview_clips:
+                    row = track_rows.get(preview_clip.track_id, 0) + row_delta
+                    if not 0 <= row < len(tracks):
+                        continue
+                    top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT + 7
+                    preview = QRectF(rectangle)
+                    preview.translate(delta_pixels, top - preview.top())
+                    painter.drawRoundedRect(preview, 6, 6)
+            else:
+                original = self._clip_rects.get(self._drag_clip.clip_id)
+                if original is not None:
+                    rectangle, _clip = original
+                    row = track_rows.get(
+                        self._drag_target_track_id,
+                        track_rows.get(self._drag_clip.track_id, 0),
+                    )
+                    top = self.RULER_HEIGHT + row * self.TRACK_HEIGHT + 7
+                    preview = QRectF(rectangle)
+                    if self._drag_mode == "move":
+                        preview.translate(delta_pixels, top - preview.top())
+                    elif self._drag_mode == "trim_left":
+                        original_width = preview.width()
+                        preview.setLeft(preview.left() + delta_pixels)
+                        preview.setTop(top)
+                        preview.setWidth(max(5.0, original_width - delta_pixels))
+                    elif self._drag_mode == "trim_right":
+                        preview.setTop(top)
+                        preview.setWidth(max(5.0, preview.width() + delta_pixels))
+                    painter.setBrush(QColor(20, 174, 188, 35))
+                    painter.setPen(QPen(QColor("#0b9eaa"), 2, Qt.PenStyle.DashLine))
+                    painter.drawRoundedRect(preview, 6, 6)
+
+        if self._marquee_active:
+            marquee = QRectF(
+                QPointF(self._marquee_origin),
+                QPointF(self._marquee_current),
+            ).normalized()
+            painter.setBrush(QColor(99, 102, 241, 48))
+            painter.setPen(QPen(QColor("#a5b4fc"), 1, Qt.PenStyle.DashLine))
+            painter.drawRect(marquee)
 
         if self._snap_guide_seconds is not None:
             guide_x = (
@@ -729,6 +768,22 @@ class TimelineCanvas(QWidget):
             return
         found = self._clip_at(point)
         if found is None:
+            if point.y() > self.RULER_HEIGHT and point.x() >= self.LABEL_WIDTH:
+                modifiers = event.modifiers()
+                self._marquee_active = True
+                self._marquee_origin = point
+                self._marquee_current = point
+                self._marquee_base_selection = set(self._selected_clip_ids)
+                self._marquee_control = bool(
+                    modifiers & Qt.KeyboardModifier.ControlModifier
+                )
+                self._marquee_additive = bool(
+                    modifiers & Qt.KeyboardModifier.ShiftModifier
+                )
+                self.setCursor(Qt.CursorShape.CrossCursor)
+                self.update()
+                event.accept()
+                return
             self._selected_clip_ids.clear()
             self._selected_clip_id = ""
             self._selection_anchor_id = ""
@@ -832,7 +887,58 @@ class TimelineCanvas(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if event.button() != Qt.MouseButton.LeftButton or self._drag_clip is None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._marquee_active:
+            self._marquee_current = event.position().toPoint()
+            rectangle = QRectF(
+                QPointF(self._marquee_origin),
+                QPointF(self._marquee_current),
+            ).normalized().adjusted(-2.0, -2.0, 2.0, 2.0)
+            intersected = {
+                clip_id
+                for clip_id, (clip_rectangle, _clip) in self._clip_rects.items()
+                if rectangle.intersects(clip_rectangle)
+            }
+            group_ids = {
+                clip.group_id
+                for track in self._document.tracks
+                for clip in track.clips
+                if clip.clip_id in intersected and clip.group_id
+            }
+            if group_ids:
+                intersected.update(
+                    clip.clip_id
+                    for track in self._document.tracks
+                    for clip in track.clips
+                    if clip.group_id in group_ids
+                )
+            if self._marquee_control:
+                selected_ids = self._marquee_base_selection.symmetric_difference(intersected)
+            elif self._marquee_additive:
+                selected_ids = self._marquee_base_selection | intersected
+            else:
+                selected_ids = intersected
+            ordered_selection = [
+                clip.clip_id
+                for track in sorted(self._document.tracks, key=lambda item: item.order)
+                for clip in sorted(track.clips, key=lambda item: (item.timeline_start, item.clip_id))
+                if clip.clip_id in selected_ids
+            ]
+            self._selected_clip_ids = set(ordered_selection)
+            if self._selected_clip_id not in self._selected_clip_ids:
+                self._selected_clip_id = ordered_selection[0] if ordered_selection else ""
+            self._selection_anchor_id = self._selected_clip_id
+            self._marquee_active = False
+            self._marquee_base_selection.clear()
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            if self._selected_clip_id:
+                self.clip_selected.emit(self._selected_clip_id)
+            self.clip_selection_changed.emit(ordered_selection)
+            self.update()
+            event.accept()
+            return
+        if self._drag_clip is None:
             return
         clip = self._drag_clip
         self._update_drag_preview(event.position().toPoint())
@@ -840,25 +946,40 @@ class TimelineCanvas(QWidget):
         target_track = self._track_at(int(event.position().y()))
         mode = self._drag_mode
         preview_track_id = self._drag_target_track_id
+        released_target_track_id = (
+            target_track.track_id if target_track
+            else preview_track_id or clip.track_id
+        )
         self._drag_clip = None
         self._drag_mode = ""
         self._snap_guide_seconds = None
         self._drag_delta_seconds = 0.0
         self._drag_target_track_id = ""
-        if abs(delta) < 0.025 and mode == "move":
+        if (
+            abs(delta) < 0.025
+            and mode == "move"
+            and released_target_track_id == clip.track_id
+        ):
             self.update()
             event.accept()
             return
         if mode == "move":
             if len(self._selected_clip_ids) > 1:
-                self.clips_move_requested.emit(sorted(self._selected_clip_ids), delta)
+                track_id = released_target_track_id
+                if track_id != clip.track_id:
+                    self.clips_move_between_tracks_requested.emit(
+                        sorted(self._selected_clip_ids),
+                        delta,
+                        clip.clip_id,
+                        track_id,
+                    )
+                else:
+                    self.clips_move_requested.emit(sorted(self._selected_clip_ids), delta)
             else:
                 start = max(0.0, clip.timeline_start + delta)
-                track_id = (
-                    target_track.track_id if target_track
-                    else preview_track_id or clip.track_id
+                self.clip_move_requested.emit(
+                    clip.clip_id, start, released_target_track_id,
                 )
-                self.clip_move_requested.emit(clip.clip_id, start, track_id)
         elif mode == "trim_left":
             source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
@@ -905,6 +1026,11 @@ class TimelineCanvas(QWidget):
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._marquee_active:
+            self._marquee_current = event.position().toPoint()
+            self.update()
+            event.accept()
+            return
         if self._drag_clip is not None:
             self._update_drag_preview(event.position().toPoint())
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -2366,6 +2492,9 @@ class RilumaEditorWindow(QMainWindow):
         self.timeline.playhead_changed.connect(self._seek_timeline)
         self.timeline.clip_move_requested.connect(self._move_clip)
         self.timeline.clips_move_requested.connect(self._move_clips)
+        self.timeline.clips_move_between_tracks_requested.connect(
+            self._move_clips_between_tracks
+        )
         self.timeline.clip_trim_requested.connect(self._trim_clip)
         self.timeline.marker_selected.connect(self._select_timeline_marker)
         self.timeline.marker_rename_requested.connect(self._rename_timeline_marker)
@@ -4149,6 +4278,27 @@ class RilumaEditorWindow(QMainWindow):
     def _move_clips(self, clip_ids: list[str], delta_seconds: float) -> None:
         try:
             self._editor.move_clips(clip_ids, delta_seconds)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _move_clips_between_tracks(
+        self,
+        clip_ids: list[str],
+        delta_seconds: float,
+        anchor_clip_id: str,
+        target_track_id: str,
+    ) -> None:
+        try:
+            self._editor.move_clips_between_tracks(
+                clip_ids,
+                delta_seconds,
+                anchor_clip_id=anchor_clip_id,
+                target_track_id=target_track_id,
+            )
         except (ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(str(exc), 4500)
             self._refresh_timeline()
