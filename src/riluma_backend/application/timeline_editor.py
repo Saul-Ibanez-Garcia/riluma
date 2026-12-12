@@ -449,18 +449,27 @@ class TimelineEditor:
                 frame for frame in left.speed_keyframes
                 if frame.time_seconds <= new_left_source_duration + 1e-6
             )
-            updated_left = replace(
+            candidate_left = replace(
                 left,
                 source_end=new_left_end,
                 speed_keyframes=left_speed_keys,
+                keyframes=(),
+                audio_keyframes=(),
+                fade_in_seconds=0.0,
+                fade_out_seconds=0.0,
+            )
+            updated_left = replace(
+                candidate_left,
                 keyframes=tuple(
                     frame for frame in left.keyframes
-                    if frame.time_seconds <= left.duration + max(0.0, delta) + 1e-6
+                    if frame.time_seconds <= candidate_left.duration + 1e-6
                 ),
                 audio_keyframes=tuple(
                     frame for frame in left.audio_keyframes
-                    if frame.time_seconds <= left.duration + max(0.0, delta) + 1e-6
+                    if frame.time_seconds <= candidate_left.duration + 1e-6
                 ),
+                fade_in_seconds=left.fade_in_seconds,
+                fade_out_seconds=left.fade_out_seconds,
             )
             left_fade_in = min(left.fade_in_seconds, updated_left.duration)
             left_fade_out = min(left.fade_out_seconds, updated_left.duration)
