@@ -408,77 +408,143 @@ class TimelineEditor:
             left_track.clips,
             key=lambda item: (item.timeline_start, item.clip_id),
         )
-        try:
-            left_index = next(
-                i for i, item in enumerate(ordered)
-                if item.clip_id == left_clip_id
-            )
-        except StopIteration as exc:
-            raise TimelineEditError("No se encontró el clip izquierdo del Roll.") from exc
-        if left_index + 1 >= len(ordered) or ordered[left_index + 1].clip_id != right_clip_id:
+        left_index = next(
+            (i for i, item in enumerate(ordered) if item.clip_id == left_clip_id),
+            -1,
+        )
+        if left_index < 0 or left_index + 1 >= len(ordered) or ordered[left_index + 1].clip_id != right_clip_id:
             raise TimelineEditError("Roll requiere dos clips consecutivos de la misma pista.")
-        if not math.isclose(
-            left.timeline_end, right.timeline_start, abs_tol=1e-4,
-        ):
+        if not math.isclose(left.timeline_end, right.timeline_start, abs_tol=1e-4):
             raise TimelineEditError("Roll requiere clips contiguos sin huecos ni solapamientos.")
+
         try:
             delta = float(delta_seconds)
             if not math.isfinite(delta):
                 raise ValueError("El desplazamiento Roll debe ser finito.")
-            minimum = max(
-                1.0 / self._document.frame_rate,
-                -left.duration + 1.0 / self._document.frame_rate,
-                -right.duration + 1.0 / self._document.frame_rate,
-            )
-            maximum = min(
-                (self._asset(left.asset_id).duration_seconds - left.source_end)
-                / left.playback_rate_at_source_offset(left.source_end - left.source_start)
-                if self._asset(left.asset_id).duration_seconds is not None else float("inf"),
-                (right.source_end - right.source_start - 0.05)
-                / right.playback_rate_at_source_offset(0.0),
-            )
-            if delta < minimum - 1e-6 or delta > maximum + 1e-6:
-                raise ValueError("El Roll supera los límites de fuente de alguno de los clips.")
             left_rate = left.playback_rate_at_source_offset(
                 left.source_end - left.source_start,
             )
             right_rate = right.playback_rate_at_source_offset(0.0)
-            new_left_end = left.source_end + delta * left_rate
-            new_right_start = right.source_start + delta * right_rate
-            if new_left_end <= left.source_start + 0.05:
-                raise ValueError("El Roll dejaría el clip izquierdo demasiado corto.")
-            if new_right_start >= right.source_end - 0.05:
-                raise ValueError("El Roll dejaría el clip derecho demasiado corto.")
+            left_asset = self._asset(left.asset_id)
+            minimum_delta = max(
+                -(left.source_end - left.source_start - 0.05) / left_rate,
+                -right.source_start / right_rate,
+            )
+            maximum_delta = min(
+                (
+                    (left_asset.duration_seconds - left.source_end) / left_rate
+                    if left_asset.duration_seconds is not None else float("inf")
+                ),
+                (right.source_end - right.source_start - 0.05) / right_rate,
+            )
+            if delta < minimum_delta - 1e-6 or delta > maximum_delta + 1e-6:
+                raise ValueError("El Roll supera los límites de fuente de alguno de los clips.")
 
-            updated_left = replace(left, source_end=new_left_end)
+            new_left_end = left.source_end + delta * left_rate
+            right_source_delta = delta * right_rate
+            new_right_start = right.source_start + right_source_delta
+            new_left_source_duration = new_left_end - left.source_start
+            new_right_source_duration = right.source_end - new_right_start
+            left_speed_keys = tuple(
+                frame for frame in left.speed_keyframes
+                if frame.time_seconds <= new_left_source_duration + 1e-6
+            )
+            updated_left = replace(
+                left,
+                source_end=new_left_end,
+                speed_keyframes=left_speed_keys,
+                keyframes=tuple(
+                    frame for frame in left.keyframes
+                    if frame.time_seconds <= left.duration + max(0.0, delta) + 1e-6
+                ),
+                audio_keyframes=tuple(
+                    frame for frame in left.audio_keyframes
+                    if frame.time_seconds <= left.duration + max(0.0, delta) + 1e-6
+                ),
+            )
+            left_fade_in = min(left.fade_in_seconds, updated_left.duration)
+            left_fade_out = min(left.fade_out_seconds, updated_left.duration)
+            if left_fade_in + left_fade_out > updated_left.duration:
+                left_fade_out = max(0.0, updated_left.duration - left_fade_in)
+            updated_left = replace(
+                updated_left,
+                fade_in_seconds=left_fade_in,
+                fade_out_seconds=left_fade_out,
+            )
+
             right_changes: dict[str, object] = {
                 "source_start": new_right_start,
                 "timeline_start": right.timeline_start + delta,
             }
             if delta >= 0.0:
-                right_changes["keyframes"] = (
-                    (replace(right.transform_at(delta), time_seconds=0.0),)
-                    + tuple(
-                        replace(frame, time_seconds=frame.time_seconds - delta)
-                        for frame in right.keyframes
-                        if frame.time_seconds > delta + 1e-6
-                    )
-                    if right.keyframes else ()
+                removed_output_time = delta
+                speed_rate_at_new_start = right.playback_rate_at_source_offset(
+                    right_source_delta,
                 )
+                speed_interpolation = next(
+                    (
+                        frame.interpolation
+                        for frame in reversed(right.speed_keyframes)
+                        if frame.time_seconds <= right_source_delta + 1e-6
+                    ),
+                    "linear",
+                )
+                right_changes["playback_rate"] = speed_rate_at_new_start
+                right_changes["speed_keyframes"] = (
+                    SpeedKeyframe(
+                        0.0, speed_rate_at_new_start, speed_interpolation,
+                    ),
+                    *(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - right_source_delta,
+                        )
+                        for frame in right.speed_keyframes
+                        if frame.time_seconds > right_source_delta + 1e-6
+                    ),
+                ) if right.speed_keyframes else ()
+                right_changes["keyframes"] = (
+                    (
+                        replace(
+                            right.transform_at(removed_output_time),
+                            time_seconds=0.0,
+                        ),
+                    )
+                    + tuple(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - removed_output_time,
+                        )
+                        for frame in right.keyframes
+                        if frame.time_seconds > removed_output_time + 1e-6
+                    )
+                ) if right.keyframes else ()
                 if right.audio_keyframes:
-                    right_changes["volume"] = right.audio_volume_at(delta)
+                    right_volume = right.audio_volume_at(removed_output_time)
+                    right_changes["volume"] = right_volume
                     right_changes["audio_keyframes"] = (
-                        AudioKeyframe(0.0, right.audio_volume_at(delta)),
+                        AudioKeyframe(0.0, right_volume),
                         *(
-                            replace(frame, time_seconds=frame.time_seconds - delta)
+                            replace(
+                                frame,
+                                time_seconds=frame.time_seconds - removed_output_time,
+                            )
                             for frame in right.audio_keyframes
-                            if frame.time_seconds > delta + 1e-6
+                            if frame.time_seconds > removed_output_time + 1e-6
                         ),
                     )
                 right_changes["fade_in_seconds"] = max(
-                    0.0, right.fade_in_seconds - delta,
+                    0.0, right.fade_in_seconds - removed_output_time,
                 )
             else:
+                source_extension = -right_source_delta
+                right_changes["speed_keyframes"] = tuple(
+                    replace(
+                        frame,
+                        time_seconds=frame.time_seconds + source_extension,
+                    )
+                    for frame in right.speed_keyframes
+                )
                 right_changes["keyframes"] = tuple(
                     replace(frame, time_seconds=frame.time_seconds - delta)
                     for frame in right.keyframes
@@ -488,7 +554,14 @@ class TimelineEditor:
                     for frame in right.audio_keyframes
                 )
                 right_changes["fade_in_seconds"] = 0.0
+
             updated_right = replace(right, **right_changes)
+            frame_duration = 1.0 / self._document.frame_rate
+            if (
+                updated_left.duration < frame_duration
+                or updated_right.duration < frame_duration
+            ):
+                raise ValueError("Roll debe conservar al menos un fotograma en cada clip.")
             updated_clips = tuple(
                 updated_left if clip.clip_id == left_clip_id
                 else updated_right if clip.clip_id == right_clip_id
