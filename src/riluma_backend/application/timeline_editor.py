@@ -994,6 +994,412 @@ class TimelineEditor:
         ))
         return tuple(removed)
 
+
+    def insert_clips_ripple(
+        self,
+        incoming_clips: Iterable[TimelineClip],
+        timeline_start: float,
+    ) -> tuple[TimelineClip, ...]:
+        """Inserta una secuencia y abre el mismo espacio en todas las pistas."""
+        pasted, target_start, insert_duration = self._prepare_incoming_clips(
+            incoming_clips, timeline_start,
+        )
+        tolerance = 1e-6
+        for transition in self._document.transitions:
+            for clip_id in (transition.from_clip_id, transition.to_clip_id):
+                _track, clip = self._find_clip(clip_id)
+                if clip.timeline_start + tolerance < target_start < clip.timeline_end - tolerance:
+                    raise TimelineEditError(
+                        "No se puede insertar dentro de un clip que participa en una transición."
+                    )
+
+        incoming_by_track: dict[str, list[TimelineClip]] = {}
+        for clip in pasted:
+            incoming_by_track.setdefault(clip.track_id, []).append(clip)
+
+        updated_tracks: list[TimelineTrack] = []
+        for track in self._document.tracks:
+            changed = False
+            shifted_clips: list[TimelineClip] = []
+            for clip in track.clips:
+                if clip.timeline_end <= target_start + tolerance:
+                    shifted_clips.append(clip)
+                    continue
+                changed = True
+                if clip.timeline_start >= target_start - tolerance:
+                    shifted_clips.append(replace(
+                        clip, timeline_start=clip.timeline_start + insert_duration,
+                    ))
+                    continue
+
+                left = self._clip_segment(
+                    clip, clip.timeline_start, target_start, clip_id=clip.clip_id,
+                )
+                right = self._clip_segment(
+                    clip, target_start, clip.timeline_end, clip_id=str(uuid4()),
+                )
+                shifted_clips.extend((
+                    left,
+                    replace(
+                        right,
+                        timeline_start=target_start + insert_duration,
+                    ),
+                ))
+            if changed:
+                self._require_unlocked(track)
+            additions = incoming_by_track.get(track.track_id, ())
+            updated_tracks.append(replace(
+                track,
+                clips=tuple(sorted(
+                    (*shifted_clips, *additions),
+                    key=lambda item: (item.timeline_start, item.clip_id),
+                )),
+            ))
+
+        markers = tuple(
+            replace(marker, time_seconds=marker.time_seconds + insert_duration)
+            if marker.time_seconds >= target_start - tolerance else marker
+            for marker in self._document.markers
+        )
+        try:
+            updated = replace(
+                self._document,
+                tracks=tuple(updated_tracks),
+                markers=markers,
+            )
+            self._commit(updated)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return pasted
+
+    def overwrite_clips(
+        self,
+        incoming_clips: Iterable[TimelineClip],
+        timeline_start: float,
+    ) -> tuple[TimelineClip, ...]:
+        """Sobrescribe los intervalos entrantes sin desplazar el contenido posterior."""
+        pasted, _target_start, _span = self._prepare_incoming_clips(
+            incoming_clips, timeline_start,
+        )
+        incoming_by_track: dict[str, list[TimelineClip]] = {}
+        intervals_by_track: dict[str, list[tuple[float, float]]] = {}
+        for clip in pasted:
+            incoming_by_track.setdefault(clip.track_id, []).append(clip)
+            intervals_by_track.setdefault(clip.track_id, []).append(
+                (clip.timeline_start, clip.timeline_end)
+            )
+        merged_by_track = {
+            track_id: self._merge_time_intervals(intervals)
+            for track_id, intervals in intervals_by_track.items()
+        }
+
+        for transition in self._document.transitions:
+            for clip_id in (transition.from_clip_id, transition.to_clip_id):
+                track, clip = self._find_clip(clip_id)
+                intervals = merged_by_track.get(track.track_id, ())
+                if any(
+                    clip.timeline_start < end - 1e-6
+                    and clip.timeline_end > start + 1e-6
+                    for start, end in intervals
+                ):
+                    raise TimelineEditError(
+                        "No se puede sobrescribir un clip que participa en una transición."
+                    )
+
+        updated_tracks: list[TimelineTrack] = []
+        for track in self._document.tracks:
+            intervals = merged_by_track.get(track.track_id)
+            if not intervals:
+                updated_tracks.append(track)
+                continue
+            self._require_unlocked(track)
+            remaining: list[TimelineClip] = []
+            for clip in track.clips:
+                remaining.extend(self._subtract_clip_intervals(clip, intervals))
+            remaining.extend(incoming_by_track[track.track_id])
+            updated_tracks.append(replace(
+                track,
+                clips=tuple(sorted(
+                    remaining,
+                    key=lambda item: (item.timeline_start, item.clip_id),
+                )),
+            ))
+
+        try:
+            self._commit(replace(self._document, tracks=tuple(updated_tracks)))
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return pasted
+
+    def ripple_delete_all_tracks(
+        self,
+        clip_ids: Iterable[str],
+    ) -> tuple[TimelineClip, ...]:
+        """Elimina los intervalos seleccionados en toda la línea de tiempo y la sincroniza."""
+        selected_ids = set(self._expand_group_clip_ids(clip_ids))
+        selected_clips = [
+            clip
+            for track in self._document.tracks
+            for clip in track.clips
+            if clip.clip_id in selected_ids
+        ]
+        intervals = self._merge_time_intervals(
+            (clip.timeline_start, clip.timeline_end) for clip in selected_clips
+        )
+        if not intervals:
+            raise TimelineEditError("Selecciona al menos un clip.")
+
+        for transition in self._document.transitions:
+            for clip_id in (transition.from_clip_id, transition.to_clip_id):
+                _track, clip = self._find_clip(clip_id)
+                if any(
+                    clip.timeline_start < end - 1e-6
+                    and clip.timeline_end > start + 1e-6
+                    for start, end in intervals
+                ):
+                    raise TimelineEditError(
+                        "Ripple Delete global no puede cortar clips que participan en transiciones."
+                    )
+
+        removed: list[TimelineClip] = []
+        updated_tracks: list[TimelineTrack] = []
+        for track in self._document.tracks:
+            updated_clips: list[TimelineClip] = []
+            changed = False
+            for clip in track.clips:
+                segments = self._subtract_clip_intervals(clip, intervals)
+                if not segments:
+                    removed.append(clip)
+                    changed = True
+                    continue
+                if len(segments) != 1 or segments[0] != clip:
+                    changed = True
+                for segment in segments:
+                    shifted_start = self._compress_time(segment.timeline_start, intervals)
+                    if shifted_start < segment.timeline_start - 1e-6:
+                        changed = True
+                        segment = replace(segment, timeline_start=shifted_start)
+                    updated_clips.append(segment)
+            if changed:
+                self._require_unlocked(track)
+            updated_tracks.append(replace(
+                track,
+                clips=tuple(sorted(
+                    updated_clips,
+                    key=lambda item: (item.timeline_start, item.clip_id),
+                )),
+            ))
+
+        markers = tuple(
+            replace(
+                marker,
+                time_seconds=self._compress_time(marker.time_seconds, intervals),
+            )
+            for marker in self._document.markers
+        )
+        try:
+            self._commit(replace(
+                self._document,
+                tracks=tuple(updated_tracks),
+                markers=markers,
+            ))
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+        return tuple(removed)
+
+    def _prepare_incoming_clips(
+        self,
+        incoming_clips: Iterable[TimelineClip],
+        timeline_start: float,
+    ) -> tuple[tuple[TimelineClip, ...], float, float]:
+        try:
+            source_clips = tuple(incoming_clips)
+            target_start = float(timeline_start)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TimelineEditError("Los clips entrantes o el destino no son válidos.") from exc
+        if not source_clips or any(not isinstance(item, TimelineClip) for item in source_clips):
+            raise TimelineEditError("No hay clips válidos para insertar.")
+        if not math.isfinite(target_start) or target_start < 0.0:
+            raise TimelineEditError("La posición de edición debe ser válida y no negativa.")
+
+        source_ids = {clip.clip_id for clip in source_clips}
+        if any(
+            transition.from_clip_id in source_ids or transition.to_clip_id in source_ids
+            for transition in self._document.transitions
+        ):
+            raise TimelineEditError(
+                "Quita primero las transiciones asociadas antes de insertar estos clips."
+            )
+        origin = min(clip.timeline_start for clip in source_clips)
+        latest_end = max(clip.timeline_end for clip in source_clips)
+        span = latest_end - origin
+        if span <= 1e-6:
+            raise TimelineEditError("La secuencia entrante debe tener una duración positiva.")
+
+        groups: dict[str, str] = {}
+        tracks_by_id = {track.track_id: track for track in self._document.tracks}
+        pasted: list[TimelineClip] = []
+        for source in source_clips:
+            destination = tracks_by_id.get(source.track_id)
+            if destination is None:
+                raise TimelineEditError(
+                    f"No existe la pista de destino '{source.track_id}'."
+                )
+            self._require_unlocked(destination)
+            self._asset(source.asset_id)
+            group_id = groups.setdefault(source.group_id, str(uuid4())) if source.group_id else ""
+            try:
+                pasted.append(replace(
+                    source,
+                    clip_id=str(uuid4()),
+                    timeline_start=target_start + source.timeline_start - origin,
+                    group_id=group_id,
+                ))
+            except (TypeError, ValueError) as exc:
+                raise TimelineEditError(str(exc)) from exc
+        return tuple(pasted), target_start, span
+
+    @staticmethod
+    def _merge_time_intervals(
+        intervals: Iterable[tuple[float, float]],
+    ) -> list[tuple[float, float]]:
+        ordered = sorted((float(start), float(end)) for start, end in intervals)
+        merged: list[tuple[float, float]] = []
+        for start, end in ordered:
+            if merged and start <= merged[-1][1] + 1e-6:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        return merged
+
+    @staticmethod
+    def _compress_time(
+        time_seconds: float,
+        intervals: Iterable[tuple[float, float]],
+    ) -> float:
+        removed = sum(
+            max(0.0, min(time_seconds, end) - start)
+            for start, end in intervals
+        )
+        return max(0.0, time_seconds - removed)
+
+    def _subtract_clip_intervals(
+        self,
+        clip: TimelineClip,
+        intervals: Iterable[tuple[float, float]],
+    ) -> list[TimelineClip]:
+        """Devuelve los fragmentos del clip que quedan fuera de los intervalos dados."""
+        pieces: list[tuple[float, float]] = []
+        cursor = clip.timeline_start
+        end_of_clip = clip.timeline_end
+        for start, end in intervals:
+            if end <= cursor + 1e-6:
+                continue
+            if start >= end_of_clip - 1e-6:
+                break
+            if start > cursor + 1e-6:
+                pieces.append((cursor, min(start, end_of_clip)))
+            cursor = max(cursor, end)
+            if cursor >= end_of_clip - 1e-6:
+                break
+        if cursor < end_of_clip - 1e-6:
+            pieces.append((cursor, end_of_clip))
+        if len(pieces) == 1 and math.isclose(
+            pieces[0][0], clip.timeline_start, abs_tol=1e-6
+        ) and math.isclose(pieces[0][1], clip.timeline_end, abs_tol=1e-6):
+            return [clip]
+        return [
+            self._clip_segment(
+                clip, start, end,
+                clip_id=clip.clip_id if index == 0 else str(uuid4()),
+            )
+            for index, (start, end) in enumerate(pieces)
+            if end - start > 1e-6
+        ]
+
+    @staticmethod
+    def _clip_segment(
+        clip: TimelineClip,
+        timeline_start: float,
+        timeline_end: float,
+        *,
+        clip_id: str,
+    ) -> TimelineClip:
+        """Crea un segmento con fuente, keyframes y fundidos ajustados al nuevo tramo."""
+        start_offset = max(0.0, timeline_start - clip.timeline_start)
+        end_offset = min(clip.duration, timeline_end - clip.timeline_start)
+        segment_duration = end_offset - start_offset
+        if segment_duration <= 1e-6:
+            raise TimelineEditError("El fragmento resultante sería demasiado corto.")
+
+        source_start = clip.source_start + start_offset * clip.playback_rate
+        source_end = clip.source_start + end_offset * clip.playback_rate
+        changes = {
+            "clip_id": clip_id,
+            "timeline_start": timeline_start,
+            "source_start": source_start,
+            "source_end": source_end,
+        }
+        if clip.keyframes:
+            initial = clip.transform_at(start_offset)
+            changes.update({
+                "position_x": initial.position_x,
+                "position_y": initial.position_y,
+                "scale_x": initial.scale_x,
+                "scale_y": initial.scale_y,
+                "rotation_degrees": initial.rotation_degrees,
+                "opacity": initial.opacity,
+                "keyframes": (
+                    replace(initial, time_seconds=0.0),
+                    *(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - start_offset,
+                        )
+                        for frame in clip.keyframes
+                        if start_offset + 1e-6 < frame.time_seconds < end_offset - 1e-6
+                    ),
+                ),
+            })
+        if clip.audio_keyframes:
+            initial_volume = clip.audio_volume_at(start_offset)
+            interpolation = next(
+                (
+                    frame.interpolation for frame in reversed(clip.audio_keyframes)
+                    if frame.time_seconds <= start_offset + 1e-6
+                ),
+                "linear",
+            )
+            changes.update({
+                "volume": initial_volume,
+                "audio_keyframes": (
+                    AudioKeyframe(0.0, initial_volume, interpolation),
+                    *(
+                        replace(
+                            frame,
+                            time_seconds=frame.time_seconds - start_offset,
+                        )
+                        for frame in clip.audio_keyframes
+                        if start_offset + 1e-6 < frame.time_seconds < end_offset - 1e-6
+                    ),
+                ),
+            })
+        fade_in = max(0.0, min(
+            segment_duration, clip.fade_in_seconds - start_offset,
+        ))
+        fade_out_start = clip.duration - clip.fade_out_seconds
+        fade_out = max(0.0, min(
+            segment_duration, end_offset - max(start_offset, fade_out_start),
+        ))
+        if fade_in + fade_out > segment_duration:
+            fade_out = max(0.0, segment_duration - fade_in)
+        changes["fade_in_seconds"] = fade_in
+        changes["fade_out_seconds"] = fade_out
+        try:
+            return replace(clip, **changes)
+        except (TypeError, ValueError) as exc:
+            raise TimelineEditError(str(exc)) from exc
+
     def ripple_delete_clips(self, clip_ids: Iterable[str]) -> tuple[TimelineClip, ...]:
         """Elimina clips de una misma pista y cierra sus huecos sin tocar las demás pistas."""
         expanded = self._expand_group_clip_ids(clip_ids)
