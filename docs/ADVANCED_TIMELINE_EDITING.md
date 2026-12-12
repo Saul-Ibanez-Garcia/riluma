@@ -61,3 +61,19 @@ Para evitar desincronizaciones, Ripple Delete se limita a clips de una misma pis
 - Arrastra un clip o grupo seleccionado hacia otra fila para cambiar de pista. En selecciones de varias pistas se conserva el desplazamiento vertical relativo entre todos sus miembros.
 - Cada destino se valida por compatibilidad de medio y bloqueo. Si una sola pista destino no admite el clip o está bloqueada, se cancela toda la operación sin modificar el proyecto.
 - Los clips que participan en transiciones conservan la protección existente: no se pueden mover hasta retirar la transición.
+
+
+## Curvas de velocidad, Slip y Roll
+
+El inspector muestra una sección **Velocidad** para clips de vídeo y audio.
+
+- **Aplicar global** fija una velocidad constante entre 0.1x y 16x y elimina los puntos de curva existentes.
+- **Añadir punto** crea o actualiza un punto de velocidad en la posición del cabezal. Los tiempos de estos puntos se guardan en segundos de fuente relativos al inicio del recorte.
+- La curva entre puntos admite interpolación lineal, acelerar, desacelerar y suave. Los puntos y el trazo de velocidad aparecen dentro del bloque del clip.
+- Arrastrar un punto de velocidad en horizontal cambia su posición; arrastrarlo en vertical cambia su rapidez. Los cambios se reflejan en la previsualización y en la exportación, tanto para vídeo como para el audio asociado.
+- Arrastrar los rombos de transformación sobre el clip mueve el keyframe al fotograma más cercano. El inspector y el monitor se actualizan con la nueva posición.
+- **Alt + arrastrar el cuerpo** aplica *Slip*: cambia el tramo del archivo fuente utilizado sin mover ni cambiar la duración del clip.
+- **Alt + arrastrar un borde compartido** aplica *Roll*: desplaza el corte entre dos clips contiguos conservando el inicio y el final del conjunto.
+- Slip y Roll respetan límites del archivo, pistas bloqueadas y transiciones. Cada operación se registra como una sola acción de deshacer/rehacer.
+
+Las curvas se conservan al recortar, dividir, cortar con Ripple y generar segmentos de previsualización. La curva de vídeo y su audio integrado usan la misma conversión fuente/tiempo para mantener la sincronía.
