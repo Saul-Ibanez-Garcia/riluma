@@ -329,6 +329,7 @@ def test_live_monitor_includes_overlay_titles_and_subtitles(qapp):
     subtitle = TimelineAsset(
         "subtitle", "", "text", 4.0,
         text_content="Subtítulo en vivo", font_size=42,
+        background_color="#000000",
     )
     title_clip = TimelineClip("title-clip", "title", "overlay-1", 0, 0, 4)
     subtitle_clip = TimelineClip("subtitle-clip", "subtitle", "subtitle-1", 0, 0, 4)
