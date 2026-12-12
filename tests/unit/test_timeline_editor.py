@@ -483,3 +483,16 @@ def test_crossfade_rejects_a_gap_between_clips_and_a_locked_track():
     )
     with pytest.raises(TimelineEditError, match="bloqueada"):
         locked.add_transition("clip-1", "clip-2", 0.5)
+
+
+
+def test_crossfade_duration_must_be_at_least_one_frame():
+    editor = make_editor()
+    outgoing = add_clip(editor)
+    editor.insert_clip(
+        "video-1", "asset-1", outgoing.timeline_end, 10.0, 15.0,
+        clip_id="clip-2",
+    )
+
+    with pytest.raises(TimelineEditError, match="al menos un fotograma"):
+        editor.add_transition("clip-1", "clip-2", 0.001)
