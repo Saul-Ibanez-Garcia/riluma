@@ -361,9 +361,12 @@ def _integrate_speed_curve(
     for interval_start, interval_end in zip(boundaries, boundaries[1:]):
         steps = 32
         step = (interval_end - interval_start) / steps
+        end_probe = interval_end - min(
+            1e-8, (interval_end - interval_start) * 1e-6,
+        )
         weighted = (
             1.0 / _speed_rate_at(interval_start, base_rate, keyframes)
-            + 1.0 / _speed_rate_at(interval_end, base_rate, keyframes)
+            + 1.0 / _speed_rate_at(end_probe, base_rate, keyframes)
         )
         for index in range(1, steps):
             coefficient = 4.0 if index % 2 else 2.0
