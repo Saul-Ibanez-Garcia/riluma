@@ -869,9 +869,8 @@ def test_global_ripple_delete_cuts_all_tracks_moves_markers_and_is_reversible():
 
     assert any(clip.clip_id == "clip-1" for clip in removed)
     audio = sorted(editor._track("audio-1").clips, key=lambda item: item.timeline_start)
-    assert [(clip.timeline_start, clip.timeline_end) for clip in audio] == pytest.approx([
-        (3.0, 5.0),
-    ])
+    assert [clip.timeline_start for clip in audio] == pytest.approx([3.0])
+    assert [clip.timeline_end for clip in audio] == pytest.approx([5.0])
     assert editor._find_clip("later")[1].timeline_start == pytest.approx(12.0)
     assert editor.document.markers[0].time_seconds == pytest.approx(16.0)
     assert editor.undo()
