@@ -1628,14 +1628,26 @@ class RilumaEditorWindow(QMainWindow):
         audio_form.addRow("Función de pista", self.audio_role_combo)
         self.audio_ducking_check = QCheckBox("Atenuar música cuando habla la voz")
         audio_form.addRow("", self.audio_ducking_check)
+        self.audio_ducking_threshold_spin = self._make_transform_spin(
+            0.001, 0.2, 0.025, 0.005, "",
+        )
         self.audio_ducking_ratio_spin = self._make_transform_spin(
             1.0, 20.0, 5.0, 0.5, ":1",
+        )
+        self.audio_ducking_attack_spin = self._make_transform_spin(
+            1.0, 1000.0, 24.0, 5.0, " ms",
+        )
+        self.audio_ducking_release_spin = self._make_transform_spin(
+            10.0, 5000.0, 440.0, 25.0, " ms",
         )
         self.audio_ducking_attenuation_spin = self._make_transform_spin(
             0.0, 30.0, 12.0, 1.0, " dB",
         )
+        audio_form.addRow("Umbral de voz", self.audio_ducking_threshold_spin)
         audio_form.addRow("Ratio de ducking", self.audio_ducking_ratio_spin)
-        audio_form.addRow("Reducción de música", self.audio_ducking_attenuation_spin)
+        audio_form.addRow("Ataque", self.audio_ducking_attack_spin)
+        audio_form.addRow("Liberación", self.audio_ducking_release_spin)
+        audio_form.addRow("Reducción máxima", self.audio_ducking_attenuation_spin)
         self.audio_normalize_check = QCheckBox("Normalizar volumen del clip")
         audio_form.addRow("", self.audio_normalize_check)
         self.audio_target_lufs_spin = self._make_transform_spin(
@@ -1702,7 +1714,16 @@ class RilumaEditorWindow(QMainWindow):
         self.audio_ducking_check.toggled.connect(
             lambda _checked: self._apply_track_audio_routing()
         )
+        self.audio_ducking_threshold_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
         self.audio_ducking_ratio_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_attack_spin.editingFinished.connect(
+            self._apply_track_audio_routing
+        )
+        self.audio_ducking_release_spin.editingFinished.connect(
             self._apply_track_audio_routing
         )
         self.audio_ducking_attenuation_spin.editingFinished.connect(
@@ -1751,7 +1772,10 @@ class RilumaEditorWindow(QMainWindow):
             self.remove_audio_keyframe_button,
             self.audio_role_combo,
             self.audio_ducking_check,
+            self.audio_ducking_threshold_spin,
             self.audio_ducking_ratio_spin,
+            self.audio_ducking_attack_spin,
+            self.audio_ducking_release_spin,
             self.audio_ducking_attenuation_spin,
             self.audio_normalize_check,
             self.audio_target_lufs_spin,
@@ -2854,7 +2878,16 @@ class RilumaEditorWindow(QMainWindow):
         self.audio_ducking_check.setEnabled(
             can_edit_track and track.audio_role == "music"
         )
+        self.audio_ducking_threshold_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
         self.audio_ducking_ratio_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_ducking_attack_spin.setEnabled(
+            can_edit_track and track.audio_role == "music"
+        )
+        self.audio_ducking_release_spin.setEnabled(
             can_edit_track and track.audio_role == "music"
         )
         self.audio_ducking_attenuation_spin.setEnabled(
@@ -2877,7 +2910,10 @@ class RilumaEditorWindow(QMainWindow):
             (self.audio_fade_out_spin, clip.fade_out_seconds),
             (self.audio_target_lufs_spin, clip.audio_target_lufs),
             (self.audio_noise_reduction_spin, clip.audio_noise_reduction * 100.0),
+            (self.audio_ducking_threshold_spin, track.ducking_threshold),
             (self.audio_ducking_ratio_spin, track.ducking_ratio),
+            (self.audio_ducking_attack_spin, track.ducking_attack_ms),
+            (self.audio_ducking_release_spin, track.ducking_release_ms),
             (self.audio_ducking_attenuation_spin, track.ducking_attenuation_db),
         ):
             spin.blockSignals(True)
@@ -2995,8 +3031,11 @@ class RilumaEditorWindow(QMainWindow):
                 ducking_enabled=(
                     self.audio_ducking_check.isChecked() and role == "music"
                 ),
+                ducking_threshold=self.audio_ducking_threshold_spin.value(),
                 ducking_ratio=self.audio_ducking_ratio_spin.value(),
                 ducking_attenuation_db=self.audio_ducking_attenuation_spin.value(),
+                ducking_attack_ms=round(self.audio_ducking_attack_spin.value()),
+                ducking_release_ms=round(self.audio_ducking_release_spin.value()),
             )
         except (TypeError, ValueError, TimelineEditError) as exc:
             self.statusBar().showMessage(f"No se pudo ajustar la mezcla: {exc}", 5000)
