@@ -322,7 +322,7 @@ class TimelineCanvas(QWidget):
         elif self._drag_mode == "trim_left":
             minimum = max(
                 -clip.timeline_start,
-                -clip.source_start / clip.playback_rate,
+                -clip.source_start / clip.speed_rate_at_elapsed(0.0),
             )
             raw_delta = min(clip.duration - 0.05, max(minimum, raw_delta))
         elif self._drag_mode == "trim_right":
@@ -335,7 +335,7 @@ class TimelineCanvas(QWidget):
             if asset is not None and asset.duration_seconds is not None:
                 maximum = (
                     asset.duration_seconds - clip.source_end
-                ) / clip.playback_rate
+                ) / clip.speed_rate_at_elapsed(clip.duration)
             raw_delta = min(maximum, max(minimum, raw_delta))
 
         snapped_delta, guide = self._snap_delta(clip, raw_delta, self._drag_mode)
@@ -1297,10 +1297,19 @@ class TimelineCanvas(QWidget):
                     clip.clip_id, start, released_target_track_id,
                 )
         elif mode == "trim_left":
-            source_start = max(0.0, min(clip.source_end - 0.05, clip.source_start + delta * clip.playback_rate))
+            source_start = max(
+                0.0,
+                min(
+                    clip.source_end - 0.05,
+                    clip.source_start + delta * clip.speed_rate_at_elapsed(0.0),
+                ),
+            )
             self.clip_trim_requested.emit(clip.clip_id, source_start, clip.source_end)
         elif mode == "trim_right":
-            source_end = max(clip.source_start + 0.05, clip.source_end + delta * clip.playback_rate)
+            source_end = max(
+                clip.source_start + 0.05,
+                clip.source_end + delta * clip.speed_rate_at_elapsed(clip.duration),
+            )
             self.clip_trim_requested.emit(clip.clip_id, clip.source_start, source_end)
         self.update()
         event.accept()
@@ -3625,6 +3634,55 @@ class RilumaEditorWindow(QMainWindow):
             else "Selecciona un clip visual o de texto"
         )
         self._refresh_audio_inspector(track, clip, asset)
+        speed_editable = bool(
+            clip is not None
+            and track is not None
+            and asset is not None
+            and asset.media_type in ("video", "audio")
+            and not track.locked
+        )
+        speed_frame = None
+        if speed_editable:
+            local_speed_time = self._clip_local_time(clip)
+            source_offset = clip.source_offset_at_timeline_time(local_speed_time)
+            current_speed = clip.playback_rate_at_source_offset(source_offset)
+            speed_tolerance = (
+                0.5 / self._editor.document.frame_rate
+            ) * current_speed
+            speed_frame = next(
+                (
+                    frame for frame in clip.speed_keyframes
+                    if abs(frame.time_seconds - source_offset) <= speed_tolerance + 1e-6
+                ),
+                None,
+            )
+            self.speed_rate_spin.blockSignals(True)
+            self.speed_rate_spin.setValue(
+                speed_frame.playback_rate if speed_frame else current_speed
+            )
+            self.speed_rate_spin.blockSignals(False)
+            self.speed_interpolation_combo.blockSignals(True)
+            interpolation_index = self.speed_interpolation_combo.findData(
+                speed_frame.interpolation if speed_frame else "linear"
+            )
+            self.speed_interpolation_combo.setCurrentIndex(max(0, interpolation_index))
+            self.speed_interpolation_combo.blockSignals(False)
+            self.add_speed_keyframe_button.setEnabled(True)
+            self.add_speed_keyframe_button.setText(
+                "◇ Actualizar punto" if speed_frame else "◇ Añadir punto"
+            )
+            self.remove_speed_keyframe_button.setEnabled(speed_frame is not None)
+            self.speed_interpolation_combo.setEnabled(speed_frame is not None)
+            self.speed_rate_spin.setEnabled(True)
+            self.speed_keyframe_count_label.setText(
+                f"{len(clip.speed_keyframes)} puntos · {current_speed:.2f}x"
+            )
+        else:
+            self.speed_rate_spin.setEnabled(False)
+            self.speed_interpolation_combo.setEnabled(False)
+            self.add_speed_keyframe_button.setEnabled(False)
+            self.remove_speed_keyframe_button.setEnabled(False)
+            self.speed_keyframe_count_label.setText("Selecciona vídeo o audio")
         if clip is not None:
             local_time = self._clip_local_time(clip)
             self.keyframe_count_label.setText(
@@ -4134,6 +4192,142 @@ class RilumaEditorWindow(QMainWindow):
         self.statusBar().showMessage(
             "Curva de interpolación actualizada.", 3500,
         )
+
+    def _add_current_speed_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        source_offset = clip.source_offset_at_timeline_time(
+            self._clip_local_time(clip),
+        )
+        try:
+            self._editor.set_clip_speed_keyframe(
+                clip.clip_id,
+                source_offset,
+                self.speed_rate_spin.value(),
+                str(self.speed_interpolation_combo.currentData() or "linear"),
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(
+                f"No se pudo actualizar la curva de velocidad: {exc}", 4500,
+            )
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Punto de velocidad actualizado.", 3000)
+
+    def _remove_current_speed_keyframe(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        source_offset = clip.source_offset_at_timeline_time(
+            self._clip_local_time(clip),
+        )
+        tolerance = (
+            0.5 / self._editor.document.frame_rate
+        ) * clip.speed_rate_at_elapsed(self._clip_local_time(clip))
+        try:
+            self._editor.remove_clip_speed_keyframe(
+                clip.clip_id,
+                source_offset,
+                tolerance_seconds=tolerance,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Punto de velocidad eliminado.", 3000)
+
+    def _set_current_speed_keyframe_interpolation(self, _index: int) -> None:
+        clip = self._selected_clip()
+        if clip is None or not clip.speed_keyframes:
+            return
+        local_time = self._clip_local_time(clip)
+        source_offset = clip.source_offset_at_timeline_time(local_time)
+        tolerance = (
+            0.5 / self._editor.document.frame_rate
+        ) * clip.speed_rate_at_elapsed(local_time)
+        try:
+            self._editor.set_clip_speed_keyframe_interpolation(
+                clip.clip_id,
+                source_offset,
+                str(self.speed_interpolation_combo.currentData() or "linear"),
+                tolerance_seconds=tolerance,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            self._refresh_transform_inspector()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _move_clip_keyframe(
+        self, clip_id: str, old_time: float, new_time: float,
+    ) -> None:
+        try:
+            self._editor.move_clip_keyframe(
+                clip_id,
+                old_time,
+                new_time,
+                tolerance_seconds=0.5 / self._editor.document.frame_rate,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _move_clip_speed_keyframe(
+        self,
+        clip_id: str,
+        old_offset: float,
+        new_offset: float,
+        playback_rate: float,
+    ) -> None:
+        clip = self._find_clip(clip_id)[1]
+        tolerance = (
+            0.5 / self._editor.document.frame_rate
+        ) * (clip.playback_rate if clip is not None else 1.0)
+        try:
+            self._editor.move_clip_speed_keyframe(
+                clip_id,
+                old_offset,
+                new_offset,
+                playback_rate,
+                tolerance_seconds=tolerance,
+            )
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+
+    def _slip_clip(self, clip_id: str, delta_source_seconds: float) -> None:
+        try:
+            self._editor.slip_clip(clip_id, delta_source_seconds)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo aplicar Slip: {exc}", 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Slip aplicado: contenido movido sin desplazar el clip.", 3000)
+
+    def _roll_edit(
+        self, left_clip_id: str, right_clip_id: str, delta_seconds: float,
+    ) -> None:
+        try:
+            self._editor.roll_edit(left_clip_id, right_clip_id, delta_seconds)
+        except (TypeError, ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(f"No se pudo aplicar Roll: {exc}", 4500)
+            self._refresh_timeline()
+            return
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage("Roll aplicado: corte compartido desplazado.", 3000)
 
     def _add_current_keyframe(self) -> None:
         clip = self._selected_clip()
@@ -4759,7 +4953,9 @@ class RilumaEditorWindow(QMainWindow):
                     self._show_asset_preview(asset)
                 if self.player is not None:
                     self._playing_clip_id = clip.clip_id
-                    source_time = clip.source_start + (self._playhead_seconds - clip.timeline_start) * clip.playback_rate
+                    source_time = clip.source_position_at_elapsed(
+                        self._playhead_seconds - clip.timeline_start
+                    )
                     self.player.setPosition(int(source_time * 1000))
         self._refresh_timeline()
 
@@ -5018,7 +5214,9 @@ class RilumaEditorWindow(QMainWindow):
             return
         self._playhead_seconds = max(
             0.0,
-            clip.timeline_start + (source_time - clip.source_start) / clip.playback_rate,
+            clip.timeline_start + clip.timeline_time_at_source_offset(
+                source_time - clip.source_start
+            ),
         )
         self.timeline.set_state(
             self._editor.document, clip.clip_id, self._playhead_seconds,
