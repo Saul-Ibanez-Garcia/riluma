@@ -2395,10 +2395,15 @@ class RilumaEditorWindow(QMainWindow):
         edit_specs = (
             ("Copiar clips", "copy", self._copy_selected_clips, "Ctrl+C"),
             ("Pegar clips", "paste", self._paste_selected_clips, "Ctrl+V"),
+            ("Pegar con inserción", "paste_insert", self._paste_clips_with_insert, "Ctrl+Shift+V"),
+            ("Pegar sobrescribiendo", "paste_overwrite", self._paste_clips_overwrite, "Ctrl+Alt+V"),
+            ("Insertar medio · ripple", "insert", self._insert_selected_asset, "Ctrl+Shift+I"),
+            ("Sobrescribir medio", "overwrite", self._overwrite_selected_asset, "Ctrl+Shift+O"),
             ("Duplicar selección", "duplicate", self._duplicate_selected_clips, "Ctrl+D"),
             ("Agrupar clips", "group", self._group_selected_clips, "Ctrl+G"),
             ("Desagrupar clips", "ungroup", self._ungroup_selected_clips, "Ctrl+Shift+G"),
             ("Ripple Delete · cerrar hueco", "ripple_delete", self._ripple_delete_selected_clips, "Shift+Delete"),
+            ("Ripple Delete global", "ripple_delete_global", self._ripple_delete_all_tracks_selected_clips, "Ctrl+Shift+Delete"),
             ("Eliminar selección", "delete", self._delete_selected_clips, "Delete"),
         )
         self.edit_actions: dict[str, QAction] = {}
@@ -2732,13 +2737,14 @@ class RilumaEditorWindow(QMainWindow):
             "Texto editable" if asset.media_type == "text" else Path(asset.path).name
         )
 
-    def _insert_selected_asset(self) -> None:
+    def _selected_asset_clip(self) -> TimelineClip | None:
         asset = next(
             (item for item in self._editor.document.assets if item.asset_id == self._selected_asset_id),
             None,
         )
         if asset is None:
-            return
+            self.statusBar().showMessage("Selecciona primero un medio de la biblioteca.", 3000)
+            return None
         kind = (
             "audio" if asset.media_type == "audio"
             else "subtitle" if asset.media_type == "text"
@@ -2748,33 +2754,87 @@ class RilumaEditorWindow(QMainWindow):
             (track for track in self._editor.document.tracks if track.kind == kind),
             key=lambda item: item.order,
         )
-        if not tracks:
-            track = self._add_track(kind)
-        else:
-            track = tracks[0]
-        track_end = max(
-            (item.timeline_end for item in track.clips if item.enabled),
-            default=0.0,
+        track = tracks[0] if tracks else self._add_track(kind)
+        duration = float(asset.duration_seconds or 5.0)
+        return TimelineClip(
+            clip_id="incoming-library-asset",
+            asset_id=asset.asset_id,
+            track_id=track.track_id,
+            timeline_start=0.0,
+            source_start=0.0,
+            source_end=duration,
+            label=(
+                f"Texto: {' '.join(asset.text_content.split())[:24]}"
+                if asset.media_type == "text" else Path(asset.path).name
+            ),
         )
-        start = max(0.0, self._playhead_seconds, track_end)
+
+    def _insert_selected_asset(self) -> None:
+        clip = self._selected_asset_clip()
+        if clip is None:
+            return
+        asset = next(
+            item for item in self._editor.document.assets
+            if item.asset_id == clip.asset_id
+        )
+        start = max(0.0, self._playhead_seconds)
         try:
-            clip = self._editor.insert_clip(
-                track.track_id, asset.asset_id, start, 0.0,
-                float(asset.duration_seconds or 5.0),
-                label=(
-                    f"Texto: {' '.join(asset.text_content.split())[:24]}"
-                    if asset.media_type == "text" else Path(asset.path).name
-                ),
-            )
+            inserted = self._editor.insert_clips_ripple((clip,), start)
         except (ValueError, TimelineEditError) as exc:
             QMessageBox.warning(self, "No se pudo insertar el medio", str(exc))
             return
+        self._selected_clip_ids = {item.clip_id for item in inserted}
+        self._selected_clip_id = inserted[0].clip_id
         self._invalidate_timeline_preview()
-        self._selected_clip_id = clip.clip_id
         self._playhead_seconds = start
         self._show_asset_preview(asset)
         self._refresh_timeline()
-        self.statusBar().showMessage(f"Insertado: {Path(asset.path).name}", 3500)
+        self.statusBar().showMessage(
+            f"Insertado en {self._format_time(start)}; las pistas posteriores se desplazaron.",
+            4000,
+        )
+
+    def _overwrite_selected_asset(self) -> None:
+        clip = self._selected_asset_clip()
+        if clip is None:
+            return
+        start = max(0.0, self._playhead_seconds)
+        try:
+            inserted = self._editor.overwrite_clips((clip,), start)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids = {item.clip_id for item in inserted}
+        self._selected_clip_id = inserted[0].clip_id
+        self._invalidate_timeline_preview()
+        self._playhead_seconds = start
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"Medio sobrescrito en {self._format_time(start)} sin desplazar el resto.",
+            4000,
+        )
+
+    def _ripple_delete_all_tracks_selected_clips(self) -> None:
+        clip_ids = self._selected_clip_ids_for_edit()
+        if not clip_ids:
+            self.statusBar().showMessage("Selecciona clips para Ripple Delete global.", 3500)
+            return
+        try:
+            removed = self._editor.ripple_delete_all_tracks(clip_ids)
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids.clear()
+        self._selected_clip_id = ""
+        self._playhead_seconds = min(
+            self._playhead_seconds, self._editor.document.duration,
+        )
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"Ripple Delete global aplicado; {len(removed)} clip(s) retirados por completo.",
+            4500,
+        )
 
     def _add_track(self, kind: str) -> TimelineTrack:
         count = sum(track.kind == kind for track in self._editor.document.tracks) + 1
@@ -4021,6 +4081,52 @@ class RilumaEditorWindow(QMainWindow):
         self._refresh_timeline()
         self.statusBar().showMessage(f"{len(removed)} clip(s) eliminados.", 3000)
 
+    def _paste_clips_with_insert(self) -> None:
+        if not self._clipboard_clips:
+            self.statusBar().showMessage("El portapapeles de Riluma está vacío.", 3000)
+            return
+        try:
+            inserted = self._editor.insert_clips_ripple(
+                self._clipboard_clips, self._playhead_seconds,
+            )
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in inserted}
+        self._selected_clip_id = min(
+            inserted, key=lambda item: (item.timeline_start, item.clip_id)
+        ).clip_id
+        self._playhead_seconds = min(clip.timeline_start for clip in inserted)
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"{len(inserted)} clip(s) pegados con inserción multipista.",
+            3500,
+        )
+
+    def _paste_clips_overwrite(self) -> None:
+        if not self._clipboard_clips:
+            self.statusBar().showMessage("El portapapeles de Riluma está vacío.", 3000)
+            return
+        try:
+            inserted = self._editor.overwrite_clips(
+                self._clipboard_clips, self._playhead_seconds,
+            )
+        except (ValueError, TimelineEditError) as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self._selected_clip_ids = {clip.clip_id for clip in inserted}
+        self._selected_clip_id = min(
+            inserted, key=lambda item: (item.timeline_start, item.clip_id)
+        ).clip_id
+        self._playhead_seconds = min(clip.timeline_start for clip in inserted)
+        self._invalidate_timeline_preview()
+        self._refresh_timeline()
+        self.statusBar().showMessage(
+            f"{len(inserted)} clip(s) pegados sobrescribiendo sus intervalos.",
+            3500,
+        )
+
     def _ripple_delete_selected_clips(self) -> None:
         clip_ids = self._selected_clip_ids_for_edit()
         if not clip_ids:
@@ -4084,7 +4190,19 @@ class RilumaEditorWindow(QMainWindow):
         self.edit_actions["ripple_delete"].setEnabled(
             has_selection and same_track and not selection_has_transition
         )
-        self.edit_actions["paste"].setEnabled(bool(self._clipboard_clips))
+        has_clipboard = bool(self._clipboard_clips)
+        self.edit_actions["paste"].setEnabled(has_clipboard)
+        self.edit_actions["paste_insert"].setEnabled(has_clipboard)
+        self.edit_actions["paste_overwrite"].setEnabled(has_clipboard)
+        has_selected_asset = any(
+            asset.asset_id == self._selected_asset_id
+            for asset in self._editor.document.assets
+        )
+        self.edit_actions["insert"].setEnabled(has_selected_asset)
+        self.edit_actions["overwrite"].setEnabled(has_selected_asset)
+        self.edit_actions["ripple_delete_global"].setEnabled(
+            has_selection and not selection_has_transition
+        )
 
     def _trim_clip(self, clip_id: str, source_start: float, source_end: float) -> None:
         try:
